@@ -1423,8 +1423,8 @@ function openValueSheet(key) {
     b.onkeydown = (e) => { const keys = Object.keys(RECIPE_FIELDS), i = keys.indexOf(tab); if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) { e.preventDefault(); chooseTab(keys[e.key === "Home" ? 0 : e.key === "End" ? 2 : (i + (e.key === "ArrowRight" ? 1 : 2)) % 3]); $(`#value-tab-${tab}`).focus(); } };
   });
   let drag = null;
-  ruler.onpointerdown = (e) => { if (e.button !== 0) return; const f = recipeField(tab, recipe); drag = { id: e.pointerId, x: e.clientX, value: draft[f.field] }; ruler.setPointerCapture(e.pointerId); ruler.focus(); };
-  ruler.onpointermove = (e) => { if (drag?.id === e.pointerId) setValue(drag.value + (e.clientX - drag.x) / 12 * recipeField(tab, recipe).step); };
+  ruler.onpointerdown = (e) => { if (e.button !== 0) return; e.preventDefault(); const f = recipeField(tab, recipe); drag = { id: e.pointerId, x: e.clientX, value: draft[f.field] }; ruler.setPointerCapture(e.pointerId); ruler.focus(); };
+  ruler.onpointermove = (e) => { if (drag?.id === e.pointerId) setValue(drag.value - (e.clientX - drag.x) / 12 * recipeField(tab, recipe).step); };
   ruler.onpointerup = ruler.onpointercancel = ruler.onlostpointercapture = () => { drag = null; };
   ruler.onkeydown = (e) => {
     const f = recipeField(tab, recipe), d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];

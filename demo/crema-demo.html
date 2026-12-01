@@ -858,7 +858,7 @@ body.pouring #controls { position: relative; z-index: 5; }
 .value-number { text-align: center; font: calc(var(--t-hero) - var(--t-xl)) var(--font-mono); font-variant-numeric: tabular-nums; }
 .value-number small { font-size: var(--t-xl); margin-left: var(--s-8); }
 .value-caption { text-align: center; font-size: var(--t-s); min-height: var(--s-24); }
-.value-ruler { position: relative; height: calc(var(--hit) + var(--s-8)); overflow: hidden; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); touch-action: none; cursor: ew-resize; }
+.value-ruler { position: relative; height: calc(var(--hit) + var(--s-8)); overflow: hidden; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); touch-action: none; user-select: none; -webkit-user-select: none; cursor: ew-resize; }
 .ruler-ticks { position: absolute; inset: var(--s-12) 0; background: repeating-linear-gradient(to right, var(--muted) 0 1px, transparent 1px var(--s-12)); background-position-x: var(--ruler-offset, 0px); }
 .ruler-marker { position: absolute; left: 50%; top: var(--s-4); bottom: var(--s-4); border-left: var(--s-4) solid var(--accent); }
 .value-limits { display: flex; justify-content: space-between; font-size: var(--t-xs); color: var(--muted); margin-top: var(--s-4); }
@@ -6825,8 +6825,8 @@ function openValueSheet(key) {
     b.onkeydown = (e) => { const keys = Object.keys(RECIPE_FIELDS), i = keys.indexOf(tab); if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) { e.preventDefault(); chooseTab(keys[e.key === "Home" ? 0 : e.key === "End" ? 2 : (i + (e.key === "ArrowRight" ? 1 : 2)) % 3]); $(`#value-tab-${tab}`).focus(); } };
   });
   let drag = null;
-  ruler.onpointerdown = (e) => { if (e.button !== 0) return; const f = recipeField(tab, recipe); drag = { id: e.pointerId, x: e.clientX, value: draft[f.field] }; ruler.setPointerCapture(e.pointerId); ruler.focus(); };
-  ruler.onpointermove = (e) => { if (drag?.id === e.pointerId) setValue(drag.value + (e.clientX - drag.x) / 12 * recipeField(tab, recipe).step); };
+  ruler.onpointerdown = (e) => { if (e.button !== 0) return; e.preventDefault(); const f = recipeField(tab, recipe); drag = { id: e.pointerId, x: e.clientX, value: draft[f.field] }; ruler.setPointerCapture(e.pointerId); ruler.focus(); };
+  ruler.onpointermove = (e) => { if (drag?.id === e.pointerId) setValue(drag.value - (e.clientX - drag.x) / 12 * recipeField(tab, recipe).step); };
   ruler.onpointerup = ruler.onpointercancel = ruler.onlostpointercapture = () => { drag = null; };
   ruler.onkeydown = (e) => {
     const f = recipeField(tab, recipe), d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
