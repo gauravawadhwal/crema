@@ -19,6 +19,7 @@ const fs = require('node:fs');
     const rulerOffset = (p = page) => p.locator('#valueRuler').evaluate(el => parseFloat(el.style.getPropertyValue('--ruler-offset')) || 0);
     const rulerOffsetDelta = (beforePx, afterPx) => ((afterPx - beforePx) % 120 + 180) % 120 - 60;
     const dragRuler = async (p, dx, cdp) => {
+      await p.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))));
       const box = await p.locator('#valueRuler').boundingBox();
       const cx = Math.round(box.x + box.width / 2), cy = Math.round(box.y + box.height / 2);
       const steps = 6;
