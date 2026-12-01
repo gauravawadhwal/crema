@@ -16,13 +16,50 @@ const fs = require('node:fs');
     const before = await recipe();
     const open = key => page.click(`[data-value="${key}"]`);
     const value = () => page.locator('#valueRuler').getAttribute('aria-valuenow').then(Number);
+    const rulerOffset = (p = page) => p.locator('#valueRuler').evaluate(el => parseFloat(el.style.getPropertyValue('--ruler-offset')) || 0);
+    const rulerOffsetDelta = (beforePx, afterPx) => ((afterPx - beforePx) % 120 + 180) % 120 - 60;
+    const dragRuler = async (p, dx, cdp) => {
+      const box = await p.locator('#valueRuler').boundingBox();
+      const cx = Math.round(box.x + box.width / 2), cy = Math.round(box.y + box.height / 2);
+      const steps = 6;
+      if (cdp) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy, id: 1 }] });
+        for (let i = 1; i <= steps; i++) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: Math.round(cx + dx * i / steps), y: cy, id: 1 }] });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else {
+        await p.mouse.move(cx, cy); await p.mouse.down();
+        for (let i = 1; i <= steps; i++) await p.mouse.move(cx + dx * i / steps, cy);
+        await p.mouse.up();
+      }
+    };
+    const assertRulerDirection = async (p, label, cdp) => {
+      const pv = () => p.locator('#valueRuler').getAttribute('aria-valuenow').then(Number);
+      for (const [tab, step] of [['dose', 0.5], ['yield', 1], ['temp', 0.5]]) {
+        await p.click(`[data-value-tab="${tab}"]`);
+        const start = await pv(), off0 = await rulerOffset(p);
+        await dragRuler(p, -36, cdp);
+        const afterLeft = await pv(), offLeft = await rulerOffset(p);
+        assert.equal(afterLeft, start + 3 * step, `${label} ${tab}: dragging ruler left increases value`);
+        assert.equal(rulerOffsetDelta(off0, offLeft), -36, `${label} ${tab}: ruler ticks move left with left drag`);
+        await dragRuler(p, 36, cdp);
+        const afterRight = await pv(), offRight = await rulerOffset(p);
+        assert.equal(afterRight, start, `${label} ${tab}: dragging ruler right decreases value`);
+        assert.equal(rulerOffsetDelta(offLeft, offRight), 36, `${label} ${tab}: ruler ticks move right with right drag`);
+      }
+    };
     await open('temp');
     assert.equal(await page.locator('[data-value-tab="temp"]').getAttribute('aria-selected'), 'true');
     const temp = await value();
-    const box = await page.locator('#valueRuler').boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 31, box.y + box.height / 2); await page.mouse.up();
-    assert.equal(await value(), temp + 1.5, 'drag snaps to half a degree');
+    await dragRuler(page, -31);
+    assert.equal(await value(), temp + 1.5, 'left drag increases and snaps to half a degree');
+    await dragRuler(page, 31);
+    assert.equal(await value(), temp, 'right drag decreases and snaps back');
+    await assertRulerDirection(page, 'tablet mouse');
+    await page.click('[data-value-tab="temp"]');
+    await page.locator('#valueRuler').press('ArrowRight'); assert.equal(await value(), temp + 0.5, 'ArrowRight still increases');
+    await page.locator('#valueRuler').press('ArrowLeft'); assert.equal(await value(), temp, 'ArrowLeft still decreases');
     await page.locator('#valueRuler').press('End'); assert.equal(await value(), 100);
     await page.click('#valuePlus'); assert.equal(await value(), 100);
     await page.locator('#valueRuler').press('Home'); assert.equal(await value(), 60);
@@ -202,7 +239,7 @@ const fs = require('node:fs');
         assert.equal(await tp.locator('#nextShot .coffee-meta .muted.small').textContent(), 'Load a profile to brew without a bag');
 
         // No-change guard: other pointer/bindRepeat/re-rendering controls execute once per touch tap.
-        // Value sheet steppers (#valuePlus/#valueMinus), ruler tap, and handle tap.
+        // Value sheet steppers (#valuePlus/#valueMinus), ruler tap, ruler drag direction (touch & mouse), and handle tap.
         await tp.locator('[data-value="dose"]').tap();
         await tp.waitForSelector('#valuePlus');
         const tv = () => tp.locator('#valueRuler').getAttribute('aria-valuenow').then(Number);
@@ -216,6 +253,9 @@ const fs = require('node:fs');
         await tp.locator('#valueRuler').tap();
         await tp.waitForTimeout(100);
         assert.equal(await tv(), dose0, `${cfg.label} value sheet ruler tap does not step`);
+        const tcdp = await tctx.newCDPSession(tp);
+        await assertRulerDirection(tp, `${cfg.label} touch`, tcdp);
+        await assertRulerDirection(tp, `${cfg.label} mouse`);
         await tp.locator('.value-handle').tap();
         await tp.locator('#sheetBack').waitFor({ state: 'hidden' });
         assert.equal(await tp.inputValue('#grindInput'), '1.05', `${cfg.label} value sheet handle tap closes cleanly`);
