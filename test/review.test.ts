@@ -37,6 +37,7 @@ describe("shot review backend", () => {
   it("uses rules with truthful provenance when the model fails", async () => {
     const result = await reviewShot(provider(new Error("provider unavailable")), reviewFixture("clean"));
     expect(result.source).toBe("rules");
+    expect(result.sourceDetails).toEqual({ provider: "rules", model: null, reasoningEffort: null });
     expect(result.review.summary).toBeTruthy();
   });
 
@@ -48,6 +49,36 @@ describe("shot review backend", () => {
     expect(result.source).toBe("mock");
     expect(result.review.askTaste).toBe(true);
     expect(result.review.nextShot).toBeNull();
+  });
+
+  it("attributes curve and note contributions to the providers that supplied them", async () => {
+    const codex: LlmProvider = {
+      id: "codex-cli", billing: "test", model: "gpt-6-luna", reasoningEffort: "low",
+      async structured(req) {
+        if (req.schemaName === "ReviewNotes") throw new Error("provider unavailable");
+        return req.schema.parse({ rewrites: [{ slot: "headline", text: "The machine held the planned flow.", evidenceIds: [] }] });
+      },
+    };
+    const claude: LlmProvider = {
+      id: "claude-cli", billing: "test", model: "opus",
+      async structured(req) {
+        req.onUsage?.({ model: "claude-opus-5-5" });
+        return req.schema.parse(note("sharply sour"));
+      },
+    };
+    const app = createApp({ llm: new ProviderChain([codex, claude]) });
+    const response = await app.request("/api/review", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(reviewFixture("notes-sour")) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      source: "codex-cli",
+      sourceDetails: {
+        provider: "codex-cli", model: "gpt-6-luna", reasoningEffort: "low",
+        notes: { provider: "claude-cli", model: "claude-opus-5-5", reasoningEffort: null },
+      },
+      coach: { headline: { sentence: "The machine held the planned flow." } },
+      review: { nextShot: { grindDelta: "finer" } },
+    });
   });
 
   it("accepts incomplete history and sends only the computed mechanical comparison", async () => {

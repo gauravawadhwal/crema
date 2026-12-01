@@ -49,12 +49,20 @@ export interface LlmProvider {
   readonly billing: string;
   /** The model this provider asks for, when it is configurable. */
   readonly model?: string;
+  /** The reasoning effort this provider asks for, when it is configurable. */
+  readonly reasoningEffort?: string;
   structured<T extends z.ZodType>(req: StructuredRequest<T>): Promise<z.infer<T>>;
   /** Speech to text, for providers whose model takes audio. Returns "" when nothing was said. */
   transcribe?(req: TranscribeRequest): Promise<string>;
 }
 
 export type ProviderId = "claude-cli" | "codex-cli" | "anthropic-api" | "gemini-api" | "mock";
+
+export interface ModelSource {
+  provider: string;
+  model: string | null;
+  reasoningEffort: string | null;
+}
 
 export class ProviderError extends Error {
   constructor(

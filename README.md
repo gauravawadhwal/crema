@@ -153,12 +153,12 @@ The server is stateless: it answers questions and stores nothing but cached prod
 
 | Method | Path | Does |
 |---|---|---|
-| `GET` | `/api/config` | provider chain, `voice` (the provider that transcribes, or null), and the Decaid address when `DECAID_URL` is set |
+| `GET` | `/api/config` | provider chain with configured model and effort where available, `voice` (the provider that transcribes, or null), and the Decaid address when `DECAID_URL` is set |
 | `POST` | `/api/identify` | multipart `images[]` (at most 4, 20 MB each), `query`, `description` (with `today`, YYYY-MM-DD), `url`, `offline` → coffee record and product photo result |
 | `POST` | `/api/transcribe` | multipart `audio` (WAV, up to 4 MB) → `{text, provider}`. Needs `GEMINI_API_KEY`; 501 without one |
 | `POST` | `/api/recommend` | `{bean, profileTitles?, history?, preferences?}` → recipe chosen by the AI among the installed profiles |
 | `POST` | `/api/dialin` | `{bean, recipe, shot, feedback, history?}` → `{advice, source}` |
-| `POST` | `/api/review` | Recorded profile/curves, optional taste and earlier shots → `{review, curve, taste, source, evidence}` (curve read first, taste alignment after); saved by the client in Decaid |
+| `POST` | `/api/review` | Recorded profile/curves, optional taste and earlier shots → `{coach, review, curve, taste, source, sourceDetails, evidence}`. The client saves the review and its source details in Decaid |
 | `POST` | `/api/images/cache` | `{url}` → a cached copy of a roaster's product photo |
 | `POST` | `/api/images/refetch` | `{url}` with a roaster's product page → `found` with the cached image path and source URL, `missing`, or `failed` |
 | `GET` | `/api/images/:file` | cached product photos |

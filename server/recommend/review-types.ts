@@ -1,3 +1,4 @@
+import type { ModelSource } from "../llm/types.js";
 import type { ProfileLike } from "../profiles/curve.js";
 import type { BeanInfo, DialInAdvice, TasteFeedback } from "../schema.js";
 import type { ReviewEvidence, ReviewTraceSummary } from "./review-evidence.js";
@@ -106,10 +107,15 @@ export interface TasteAlignment {
 interface LegacyReviewResult { review: ShotReviewData; source: string; evidence: ReviewEvidence }
 export interface ReviewResult extends LegacyReviewResult { curve: CurveReview; taste: TasteAlignment }
 export type { CoachMechanics, CoachReview } from "../schema.js";
-export interface CoachReviewResult extends ReviewResult { coach: import("../schema.js").CoachReview }
+export interface CoachReviewResult extends ReviewResult {
+  coach: import("../schema.js").CoachReview;
+  sourceDetails: ModelSource & { notes?: ModelSource };
+}
 export const SHOT_REVIEW_VERSION = 4;
 export type SavedReview =
   | { version: 1; review: ShotReviewData; source: string; createdAt: string }
   | (LegacyReviewResult & { version: 2; createdAt: string })
   | (ReviewResult & { version: 3; createdAt: string })
-  | (CoachReviewResult & { version: typeof SHOT_REVIEW_VERSION; createdAt: string });
+  | (Omit<CoachReviewResult, "sourceDetails"> & {
+      version: typeof SHOT_REVIEW_VERSION; createdAt: string; sourceDetails?: CoachReviewResult["sourceDetails"];
+    });

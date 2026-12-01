@@ -130,7 +130,7 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
       crema: true,
       ai: true,
       shotReviewVersion: SHOT_REVIEW_VERSION,
-      providers: llm.providers.map((p) => ({ id: p.id, billing: p.billing })),
+      providers: llm.providers.map((p) => ({ id: p.id, billing: p.billing, model: p.model, reasoningEffort: p.reasoningEffort })),
       // Which provider turns speech into text, or null when none can (no GEMINI_API_KEY).
       voice: llm.transcribers[0]?.id ?? null,
       decaidUrl,

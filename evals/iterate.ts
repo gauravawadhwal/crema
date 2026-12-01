@@ -13,6 +13,7 @@ import { CasePolicies, legacyDev, seededDev, syntheticPanel, templates } from ".
 import { CliPin, IsolatedCli, makeQuotaReader, Sandbox, vendorOf } from "./lib/iteration/providers.js";
 import { develop, type DevReport, type Pins } from "./lib/iteration/runner.js";
 import { assertPrivateDirectory, Budget, Meter, readJson, saveJson } from "./lib/iteration/runtime.js";
+import { IterationSubjectPin } from "./lib/iteration/subject.js";
 
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const commitId = z.string().regex(/^[a-f0-9]{40}$/);
@@ -26,7 +27,7 @@ const Plan = z.strictObject({
   // regressions are always included in the larger paired check.
   balancedTemplates: z.array(z.string()).min(14),
   casePolicies: CasePolicies.default({}),
-  subject: CliPin,
+  subject: IterationSubjectPin,
   proposer: CliPin,
   judge: CliPin.refine(pin => (pin.provider === "claude-cli" || pin.provider === "agy-cli") && /^claude-opus-\d/.test(pin.model)),
   calibration: z.strictObject({ file: absolutePath, sha }),
@@ -75,10 +76,13 @@ function fingerprints(agy = false) {
   };
 }
 
-function devMarkdown(report: DevReport) {
+const subjectLabel = (subject: CliPin) => `${subject.provider}:${subject.model} (reasoning effort ${subject.effort})`;
+
+function devMarkdown(report: DevReport, subject: CliPin) {
   return [
     "# Crema shot review gym", "",
     `Commit \`${report.pins.commit}\` · dataset \`${report.pins.dataset}\` · scorer \`${report.pins.scorer}\``, "",
+    `Subject ${subjectLabel(subject)}`, "",
     ...[...report.screens.map(result => ({ stage: "Screen", result })), ...(report.finalist ? [{ stage: "Dev", result: report.finalist }] : [])]
       .flatMap(({ stage, result: p }) => [
         `## ${stage} · ${p.candidate.id}`, "", p.candidate.hypothesis, "",
@@ -144,6 +148,7 @@ async function realRound(command: "dev" | "locked", args: { plan?: string; lock?
   }
   const pins: Pins = { commit: plan.commit, scorer, dataset: digest(all.map(c => c.hash)),
     subject: plan.subject, proposer: plan.proposer, judge: { pin: plan.judge, calibration: plan.calibration.sha, judgeCode, status: calibration.status } };
+  console.log(`Shot review gym (${command}) on ${subjectLabel(plan.subject)}`);
   const binding = digest({ pins, plan });
   const work = mkdtempSync(join(dir, "model-"));
   try {
@@ -162,7 +167,7 @@ async function realRound(command: "dev" | "locked", args: { plan?: string; lock?
       if (existsSync(devReport)) throw new Error("This round has already released a dev decision");
       const report = await develop(run, screen, dev, asServerProvider(proposer), binding);
       saveJson(devReport, report);
-      writeFileSync(join(dir, "dev.md"), devMarkdown(report), { mode: 0o600, flag: "wx" });
+      writeFileSync(join(dir, "dev.md"), devMarkdown(report, plan.subject), { mode: 0o600, flag: "wx" });
       console.log(report.finalist?.accepted ? `Dev nominee ${report.finalist.candidate.id} · ${digest(report)}` : "No dev nominee");
     } else {
       if (!args.lock) throw new Error("Specify one custodian lock file");

@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { run, stageImages } from "./cli-util.js";
+import { resolveCodexSettings } from "./codex-settings.js";
 import { extractJson, jsonSchemaFor, ProviderError, type LlmProvider, type StructuredRequest, type Usage } from "./types.js";
 
 /**
@@ -11,13 +12,15 @@ import { extractJson, jsonSchemaFor, ProviderError, type LlmProvider, type Struc
 export class CodexCliProvider implements LlmProvider {
   readonly id = "codex-cli" as const;
   readonly billing = "ChatGPT subscription (via Codex CLI)";
+  readonly model: string;
+  readonly reasoningEffort: string;
 
   constructor(
     private readonly bin = process.env.CODEX_BIN ?? "codex",
-    readonly model = process.env.CODEX_MODEL, // undefined = Codex default
-    // low | medium | high …; undefined = the user's Codex config. Extraction needs little reasoning.
-    private readonly effort = process.env.CODEX_REASONING_EFFORT,
-  ) {}
+    model?: string,
+  ) {
+    ({ model: this.model, reasoningEffort: this.reasoningEffort } = resolveCodexSettings({ model }));
+  }
 
   async structured<T extends z.ZodType>(req: StructuredRequest<T>): Promise<z.infer<T>> {
     const staged = await stageImages(req.images);
@@ -36,8 +39,8 @@ export class CodexCliProvider implements LlmProvider {
         schemaFile,
         "-o",
         outFile,
-        ...(this.model ? ["-m", this.model] : []),
-        ...(this.effort && /^[a-z]+$/.test(this.effort) ? ["-c", `model_reasoning_effort="${this.effort}"`] : []),
+        "-m", this.model,
+        "-c", `model_reasoning_effort="${this.reasoningEffort}"`,
         ...staged.files.flatMap((f) => ["-i", path.join(staged.dir, f)]),
         // -i takes several files, so without "--" it swallows the prompt as another image
         // and Codex waits for a prompt on stdin. Photos never reached Codex before this.
@@ -67,7 +70,7 @@ export class CodexCliProvider implements LlmProvider {
  * Codex's turn.completed event reports input (including cached), cached input,
  * output and reasoning tokens. Reasoning is billed as output, so both count.
  */
-function reportUsage(stdout: string, model: string | undefined, onUsage?: (usage: Usage) => void) {
+function reportUsage(stdout: string, model: string, onUsage?: (usage: Usage) => void) {
   if (!onUsage) return;
   for (const line of stdout.split("\n").reverse()) {
     if (!line.includes('"turn.completed"')) continue;

@@ -3453,6 +3453,7 @@ var CremaEngine = (() => {
       narrative: null
     };
   }
+  var rulesReviewSource = { provider: "rules", model: null, reasoningEffort: null };
   function finishReview(input, stage, curve, source, notes, mechanics = rulesCoachMechanics(stage, curve), repeat2 = repeatRecommendation(stage)) {
     const knownEspresso = stage.profile === "espresso";
     const hiddenCap = stage.evidence.analysis.facts.phaseEvidence.phases.some((p) => p.hiddenFlowPlateau);
@@ -3470,15 +3471,23 @@ var CremaEngine = (() => {
       coachConflict ? `${recommendation.action} ${recommendation.compare}` : legacyNextShot ? null : alignment.check
     ].filter(Boolean).join(" ");
     const review = { summary, issues: curve.issues, wentWell: curve.wentWell, confidence: curve.confidence, nextShot: legacyNextShot, askTaste };
-    return { review, curve, taste: alignment, coach: { ...mechanics, taste, recommendation }, source, evidence: projectReviewEvidence(stage.evidence) };
+    return {
+      review,
+      curve,
+      taste: alignment,
+      coach: { ...mechanics, taste, recommendation },
+      source: source.provider,
+      sourceDetails: { ...source, ...notes && { notes: notes.source } },
+      evidence: projectReviewEvidence(stage.evidence)
+    };
   }
   function rulesReview(input, evidence2 = buildReviewEvidence(input)) {
     const stage = curveStageInput(input, evidence2);
-    return finishReview(input, stage, rulesCurveReview(stage), "rules").review;
+    return finishReview(input, stage, rulesCurveReview(stage), rulesReviewSource).review;
   }
   function rulesReviewResult(input, fullTrace) {
     const stage = curveStageInput(input, buildReviewEvidence(input, fullTrace));
-    return finishReview(input, stage, rulesCurveReview(stage), "rules");
+    return finishReview(input, stage, rulesCurveReview(stage), rulesReviewSource);
   }
 
   // server/control/shot.ts

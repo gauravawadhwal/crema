@@ -54,6 +54,9 @@ export class RecordingProvider<P extends EvalProvider = EvalProvider> implements
   get model() {
     return this.inner.model;
   }
+  get reasoningEffort() {
+    return this.inner.reasoningEffort;
+  }
 
   async structured<T extends z.ZodType>(req: StructuredRequest<T>): Promise<z.infer<T>> {
     const systemHash = hash(req.system);
