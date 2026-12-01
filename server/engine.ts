@@ -18,6 +18,6 @@ export { fullReviewTrace, summarizeReviewTrace, REVIEW_EVIDENCE_VERSION, REVIEW_
 export { historyCurveSentence } from "./recommend/review-history.js";
 export {
   adoptPatch, afterStartSent, bagRemaining, gramsUsed, isStarting, loadDecision, near, NOT_READY, reconcileOutcome, recipeMatches,
-  mergeRecord, recommendPatch, saveBeanPatch, pruneNewRows, sameGrind, shotAcrossOnLoss, shotRunning, snapshotDecision, socketFrame, socketLost, startGate, startSettled, startSteps, trackNewRows, waitingForRecipe,
+  mergeRecord, recommendPatch, saveBeanPatch, refetchImagePatch, productImageMessage, pruneNewRows, sameGrind, shotAcrossOnLoss, shotRunning, snapshotDecision, socketFrame, socketLost, startGate, startSettled, startSteps, trackNewRows, waitingForRecipe,
   plainError, steadyWeightFlow, stepProgress, stepTimes, stopReason,
 } from "./control/index.js";

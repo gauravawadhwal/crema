@@ -993,20 +993,20 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
     });
     check(!noPhoto.productImage && !noPhoto.imageUrl, `a photo the server couldn't fetch isn't saved with the coffee (${JSON.stringify(noPhoto)})`);
     check(noPhoto.tile === "Z", "a picture that fails to load falls back to the initial tile");
-    // A working manufacturer photo replaces the bag photo; a broken one leaves the bag photo as the picture.
+    // A cached manufacturer photo and the chosen bag photo can coexist.
     const bagPhoto = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     const cacheStub = (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ path: "/api/images/packshot.png" }) });
     await page.route(/\/api\/images\/cache$/, cacheStub);
     const withPack = await page.evaluate(async (photo) => {
       const info = JSON.parse(JSON.stringify(S.current.info));
-      info.name = { value: "Packshot Wins", source: "bag" }; info.imageUrl = "https://roaster.example/packshot.jpg";
+      info.name = { value: "Keep Both Photos", source: "bag" }; info.imageUrl = "https://roaster.example/packshot.jpg";
       const { id } = await S.api.saveBean(info, photo, "photo");
       const b = (await S.api.shelf()).find((x) => x.id === id);
       await S.api.setBeanState(id, { finished: true });
       return { productImage: b?.productImage ?? null, photo: b?.photo ?? null, art: b?.art ?? null };
     }, bagPhoto);
     await page.unroute(/\/api\/images\/cache$/, cacheStub);
-    check(!!withPack.productImage && withPack.photo === null && withPack.art === "product", `a working product photo replaces the bag photo (${JSON.stringify(withPack).slice(0, 160)})`);
+    check(!!withPack.productImage && withPack.photo === bagPhoto && withPack.art === "photo", "saving a chosen bag photo retains the cached product photo");
     const photoOnly = await page.evaluate(async (photo) => {
       const info = JSON.parse(JSON.stringify(S.current.info));
       info.name = { value: "Photo Fallback", source: "bag" }; info.imageUrl = "https://127.0.0.1/placeholder.jpg";
@@ -1016,6 +1016,75 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
       return { productImage: b?.productImage ?? null, photo: b?.photo ?? null, art: b?.art ?? null };
     }, bagPhoto);
     check(!photoOnly.productImage && photoOnly.photo === bagPhoto && photoOnly.art === "photo", "a product photo that can't be fetched falls back to the bag photo");
+
+    const previousBag = await S(() => S.current.key);
+    const reviewInfo = await S(() => JSON.parse(JSON.stringify(S.current.info)));
+    const shop = "https://roaster.example/coffee";
+    reviewInfo.productUrl = shop;
+    reviewInfo.name = { value: "Picker Coffee", source: "bag" };
+    const initialImage = { status: "found", imageUrl: "https://roaster.example/first.png", path: "/api/images/first.png" };
+    let reviewImage = { status: "failed" };
+    const identifyRoute = /\/api\/identify$/;
+    const refetchRoute = /\/api\/images\/refetch$/;
+    const photoRoute = /\/api\/images\/(first|new)\.png$/;
+    let refetchImage = { status: "missing" };
+    const refetchUrls = [];
+    const upload = Buffer.from(bagPhoto.split(",")[1], "base64");
+    await page.route(identifyRoute, (route) => route.fulfill({ json: { info: { ...reviewInfo, imageUrl: reviewImage.imageUrl ?? null }, image: reviewImage } }));
+    await page.route(refetchRoute, (route) => {
+      refetchUrls.push(route.request().postDataJSON().url);
+      return route.fulfill({ json: refetchImage });
+    });
+    await page.route(photoRoute, (route) => route.fulfill({ contentType: "image/png", body: upload }));
+    await page.goto(`http://localhost:${SKIN}/?full#add`);
+    await page.click("#mode-photo");
+    await page.setInputFiles("#photoInput", { name: "bag.png", mimeType: "image/png", buffer: upload });
+    const review = async (text) => {
+      await page.click("#identifyBtn");
+      await page.getByText(text, { exact: true }).waitFor();
+    };
+    await review("Couldn't load the roaster's photo. Your photo will be used.");
+    reviewImage = { status: "missing" };
+    await review("No product photo found on the roaster's page. Your photo will be used.");
+    reviewImage = initialImage;
+    await review("Roaster's photo found.");
+    const preview = page.locator("#bagArtPreview img");
+    check(await page.getByRole("radio", { name: "Roaster's photo" }).isChecked() && (await preview.getAttribute("src")).endsWith(initialImage.path), "the review defaults to the cached roaster photo");
+    await page.locator(".art-pick label").filter({ hasText: "Your photo" }).click();
+    const pickedPhoto = await preview.getAttribute("src");
+    check(await page.getByRole("radio", { name: "Your photo" }).isChecked() && pickedPhoto.startsWith("data:image/jpeg"), "choosing your photo changes the preview");
+    await page.click("#saveBean");
+    await page.waitForFunction(() => location.hash === "#profiles" && S.current?.info.name.value === "Picker Coffee");
+    const picked = await S(() => ({ id: S.current.id, key: S.current.key }));
+    const storedImage = () => page.evaluate(async (id) => {
+      const b = (await S.api.shelf()).find((row) => row.id === id);
+      return { photo: b.photo, productImage: b.productImage, art: b.art, imageUrl: b.info.imageUrl };
+    }, picked.id);
+    check(JSON.stringify(await storedImage()) === JSON.stringify({ photo: pickedPhoto, productImage: initialImage.path, art: "photo", imageUrl: initialImage.imageUrl }), "the picker choice and both photos survive saving");
+    await page.locator('[data-view="shelf"]').click();
+    const card = page.locator(".bean-card").filter({ hasText: "Picker Coffee" });
+    check(await card.locator(".bag img").getAttribute("src") === pickedPhoto, "the Shelf renders the photo chosen in review");
+    await page.getByRole("button", { name: "More actions for Picker Coffee" }).click();
+    const refetch = async (message) => {
+      await page.getByRole("button", { name: "Refetch image" }).click();
+      await page.waitForFunction((text) => document.querySelector("#refetchImageStatus")?.textContent === text, message);
+    };
+    await refetch("No product photo found on the roaster's page.");
+    refetchImage = { status: "failed" };
+    await refetch("Couldn't load the roaster's photo.");
+    check((await storedImage()).art === "photo" && (await storedImage()).productImage === initialImage.path, "unsuccessful refetches leave the chosen art and cached image in place");
+    refetchImage = { status: "found", imageUrl: "https://roaster.example/new.png", path: "/api/images/new.png" };
+    await refetch("Roaster's photo found.");
+    await refetch("Roaster's photo found.");
+    check(JSON.stringify(await storedImage()) === JSON.stringify({ photo: pickedPhoto, productImage: refetchImage.path, art: "product", imageUrl: refetchImage.imageUrl }), "successful refetches update the cached image and keep the owner's photo");
+    check(refetchUrls.length === 4 && refetchUrls.every((url) => url === shop), "refetch uses the saved product URL on every attempt");
+    check((await card.locator(".bag img").getAttribute("src")) === `http://localhost:${CREMA}${refetchImage.path}`, "the tablet renders the refetched image from the Crema server");
+    await page.click("#sheetClose");
+    await page.unroute(identifyRoute); await page.unroute(refetchRoute); await page.unroute(photoRoute);
+    await page.evaluate(async ({ id, previous }) => {
+      await S.api.setBeanState(id, { finished: true });
+      await refreshShelf(); await selectBean(previous, { quiet: true });
+    }, { id: picked.id, previous: previousBag });
     // Boot starts on the coffee the machine holds, not the one last viewed here.
     const onMachine = await S(() => S.current.id);
     await S(() => loadOntoMachine(true));

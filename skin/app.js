@@ -322,6 +322,17 @@ function makeLiveApi(conn) {
   const D = (p) => `${conn.decaid}/api/v1${p}`;
   const C = (p) => `${conn.crema}${p}`;
   const wsBase = conn.decaidWs;
+  // Older servers return a remote image URL without checking that it can be cached.
+  const cacheProductImage = async (imageUrl) => {
+    if (!imageUrl) return { status: "unchecked" };
+    if (conn.crema == null || !/^https?:/.test(imageUrl)) return { status: "found", imageUrl, path: imageUrl };
+    try {
+      const { path } = await post(C("/api/images/cache"), { url: imageUrl });
+      return { status: "found", imageUrl, path };
+    } catch {
+      return { status: "failed" };
+    }
+  };
 
   // ---- Crema's data in Decaid's key-value store ----
   const kvUrl = (key) => D(`/store/${KV_NS}/${encodeURIComponent(key)}`);
@@ -569,7 +580,8 @@ function makeLiveApi(conn) {
       if (query) fd.set("query", query); if (url) fd.set("url", url); if (offline) fd.set("offline", "true");
       // The tablet's own date, so "roasted last Tuesday" resolves in the user's time zone.
       if (description) { fd.set("description", description); fd.set("today", new Date().toLocaleDateString("en-CA")); }
-      return (await cremaCall(() => j(C("/api/identify"), { method: "POST", body: fd, timeoutMs: AI_WAIT.identify }))).info;
+      const { info, image } = await cremaCall(() => j(C("/api/identify"), { method: "POST", body: fd, timeoutMs: AI_WAIT.identify }));
+      return { info, image: image ?? await cacheProductImage(info.imageUrl) };
     },
 
     async transcribe(wav) {
@@ -578,7 +590,7 @@ function makeLiveApi(conn) {
       return (await cremaCall(() => j(C("/api/transcribe"), { method: "POST", body: fd, timeoutMs: AI_WAIT.transcribe }))).text;
     },
 
-    async saveBean(info, photo, art) {
+    async saveBean(info, photo, art, image) {
       const all = await j(D("/beans?includeArchived=true"));
       let bean = all.find((b) => b.roaster === info.roaster.value && b.name === info.name.value);
       if (!bean) {
@@ -593,19 +605,23 @@ function makeLiveApi(conn) {
       const batch = await post(D(`/beans/${bean.id}/batches`), {
         roastDate: info.roastDate.value ? `${info.roastDate.value}T00:00:00Z` : null, roastLevel: info.roastLevel.value, weight: info.weightGrams,
       });
-      // Keep a copy of the roaster's photo on the Crema server when there is one, so it shows offline.
-      let productImage = info.imageUrl || null;
-      if (productImage && conn.crema != null && /^https?:/.test(productImage)) {
-        // The server couldn't fetch it (a dead link, a shop placeholder): don't keep a
-        // picture that will show as broken; the bag photo or the initial tile stands in.
-        try { productImage = conn.crema + (await post(C("/api/images/cache"), { url: productImage })).path; }
-        catch { productImage = null; info = { ...info, imageUrl: null }; if (art === "product") art = photo ? "photo" : null; }
-      }
-      // Re-read and merge: a reference shot or recipe another device wrote meanwhile stays.
-      // A working manufacturer photo replaces the bag photo, which is kept only when there is none.
-      if (productImage) { photo = null; art = "product"; } else art = photo ? "photo" : null;
-      await patchRecord(bean.id, (fresh) => E.saveBeanPatch(fresh, { info, photo: photo || null, productImage, art: art || null, batchId: batch.id, now: new Date().toISOString() }));
-      return { id: bean.id, batch: batch.id, key: batch.id, anotherBag: !!prev };
+      image ??= await cacheProductImage(info.imageUrl);
+      const productImage = image.status === "found" ? image.path : null;
+      if (!productImage && info.imageUrl) info = { ...info, imageUrl: null };
+      art = productImage ? (photo && art === "photo" ? "photo" : "product") : (photo ? "photo" : null);
+      await patchRecord(bean.id, (fresh) => E.saveBeanPatch(fresh, { info, photo: photo || null, productImage, art, batchId: batch.id, now: new Date().toISOString() }));
+      return { id: bean.id, batch: batch.id, key: batch.id, anotherBag: !!prev, imageStatus: image.status };
+    },
+    async refetchBeanImage(beanId) {
+      const url = (await recordOf(beanId))?.info?.productUrl;
+      if (!url || conn.crema == null) return "failed";
+      let image;
+      try { image = await post(C("/api/images/refetch"), { url }, { timeoutMs: 30000 }); }
+      catch { return "failed"; }
+      if (image?.status === "missing") return "missing";
+      if (image?.status !== "found") return "failed";
+      const next = await patchRecord(beanId, (fresh) => E.refetchImagePatch(fresh, url, image));
+      return next?.info?.productUrl === url ? "found" : "failed";
     },
     // Another bag of a coffee on the shelf (or finished): a new batch, same record.
     async addBag(beanId, { roastDate = null, weight = null } = {}) {
@@ -1096,8 +1112,9 @@ function legendHtml(withGhost, withPlan = false, removable = false, brief = fals
 
 /* ================= bag art + rest ================= */
 function artSrc(b) {
-  const product = b.productImage || b.info?.imageUrl;
-  return product || b.photo;
+  let product = b.productImage || b.info?.imageUrl;
+  if (product?.startsWith("/api/images/") && S.api?.info.server) product = S.api.info.server + product;
+  return b.art === "photo" ? b.photo || product : product || b.photo;
 }
 function bagArt(b, size = "") {
   const src = artSrc(b), initial = esc((b.info?.name?.value || "?").trim()[0]);
@@ -2794,6 +2811,20 @@ async function renderShelf() {
         try { b.remaining = await S.api.syncRemaining(b.id, b.batch, g); closeSheet(); renderShelf(); toast("Saved"); } catch (e) { toast(`Couldn't save: ${failText(e)}`); }
       };
     },
+    refetch: async (b) => {
+      const statusLine = $("#refetchImageStatus");
+      statusLine.textContent = "";
+      try {
+        const status = await S.api.refetchBeanImage(b.id);
+        if (status === "found") {
+          await refreshShelf();
+          if (!$("#view-shelf").hidden) renderShelf();
+        }
+        statusLine.textContent = E.productImageMessage(status);
+      } catch {
+        statusLine.textContent = "Couldn't refresh the bag's photo.";
+      }
+    },
   };
   $$("[data-more]").forEach((btn) => (btn.onclick = () => {
     const b = bag(btn.dataset.more);
@@ -2802,6 +2833,7 @@ async function renderShelf() {
       <button class="btn ghost" data-act="finish">Finished</button>
       <button class="btn ghost" data-act="addbag">Another bag</button>
       ${b.batch && b.weight ? `<button class="btn ghost" data-act="left">Set what's left</button>` : ""}
+      ${b.info.productUrl && (S.api.demo || S.api.info.server) ? `<button class="btn ghost" data-act="refetch">Refetch image</button><div class="muted small" id="refetchImageStatus" role="status"></div>` : ""}
       ${b.info.productUrl ? `<a class="btn ghost" href="${esc(b.info.productUrl)}" target="_blank" rel="noopener">Roaster's page</a>` : ""}</div>`);
     $$("[data-act]", $("#sheet")).forEach((row) => (row.onclick = () => actions[row.dataset.act](b)));
   }));
@@ -3134,28 +3166,33 @@ function factRows(info) {
     return `<div class="k ${flag}">${label}</div><div class="${flag}">${v == null ? '<span class="muted">Not given</span>' : esc(v)}</div><div class="${flag}">${prov}</div>`;
   }).join("");
 }
-function artPicker(info, photo) {
-  // The roaster's photo, when there is one, is the picture; the preview above already shows it.
-  if (info.imageUrl || !photo) return "";
-  return `<div class="muted small">No product photo on the roaster's page. Your photo will be used.</div>`;
+function artPicker(image, photo) {
+  const message = E.productImageMessage(image.status, !!photo);
+  const note = message ? `<div class="muted small">${esc(message)}</div>` : "";
+  if (image.status !== "found" || !photo) return note;
+  const opt = (value, src, label, checked = false) => `<label><input type="radio" name="bagArt" value="${value}" ${checked ? "checked" : ""}><img src="${esc(src)}" alt="">${label}</label>`;
+  const product = artSrc({ productImage: image.path });
+  return `<div class="stack" style="gap:8px">${note}<span class="label" id="artPickLabel">Picture on your shelf</span><div class="art-pick" role="radiogroup" aria-labelledby="artPickLabel">${opt("product", product, "Roaster's photo", true)}${opt("photo", photo, "Your photo")}</div></div>`;
 }
-function renderReview(info, photo) {
-  pending = { info, photo };
+function renderReview(info, photo, image = { status: "unchecked" }) {
+  pending = { info, photo, image };
+  const preview = (art) => bagArt({ photo, info: { name: info.name }, productImage: image.path, art }, "xl");
   $("#reviewPanel").innerHTML = `
-    <div class="coffee-line" style="grid-template-columns:76px minmax(0,1fr)">${bagArt({ photo, info, art: "product" }, "xl")}<div style="min-width:0"><div class="label">${esc(info.roaster.value)}</div><h2>${esc(info.name.value)}</h2><div class="muted small">${esc(info.summary)}</div></div></div>
+    <div class="coffee-line" style="grid-template-columns:76px minmax(0,1fr)"><div id="bagArtPreview">${preview("product")}</div><div style="min-width:0"><div class="label">${esc(info.roaster.value)}</div><h2>${esc(info.name.value)}</h2><div class="muted small">${esc(info.summary)}</div></div></div>
     <div class="row" ${info.summary === "Entered by hand." ? "hidden" : ""}><span class="label">Match confidence</span><span class="num">${Math.round((info.confidence ?? 0) * 100)}%</span><span class="prov src-bag">bag</span><span class="prov src-web">web</span><span class="prov src-inferred">inferred</span></div>
-    ${artPicker(info, photo)}
+    ${artPicker(image, photo)}
     <div class="facts">${factRows(info)}</div>
     ${info.roasterRecipe?.text ? `<div class="advice"><div class="label">Roaster's recipe</div>${esc(info.roasterRecipe.text)}</div>` : ""}
     ${info.sources?.length ? `<div class="muted small" style="overflow-wrap:anywhere">Sources: ${info.sources.map((s) => /^https?:/.test(s) ? `<a href="${esc(s)}" target="_blank" rel="noopener">${esc(s.replace(/^https?:\/\//, ""))}</a>` : esc(s)).join(", ")}</div>` : ""}
     <div class="row"><button class="btn primary" id="saveBean">Save to shelf and match a profile</button><button class="btn ghost" id="discardBean">Discard</button></div>`;
+  $$("input[name=bagArt]").forEach((radio) => (radio.onchange = () => { $("#bagArtPreview").innerHTML = preview(radio.value); }));
   $("#saveBean").onclick = async (e) => {
     e.target.disabled = true;
     const d = $("#roastDateInput").value;
     if (d) { pending.info.roastDate = { value: d, source: "bag" }; pending.info.needsConfirmation = (pending.info.needsConfirmation || []).filter((k) => k !== "roastDate"); }
     try {
-      const art = pending.info.imageUrl ? "product" : "photo";
-      const saved = await S.api.saveBean(pending.info, pending.photo, art);
+      const art = $("input[name=bagArt]:checked")?.value ?? (pending.image.status === "found" ? "product" : "photo");
+      const saved = await S.api.saveBean(pending.info, pending.photo, art, pending.image);
       files = []; $("#thumbs").innerHTML = ""; pending = null; $("#reviewPanel").innerHTML = introFor(addMode);
       $("#addForm").reset();
       await refreshShelf();
@@ -3190,8 +3227,8 @@ async function onIdentify(e) {
   const panel = $("#reviewPanel");
   const draw = (i, steps) => { panel.innerHTML = `<h2>Identifying…</h2><ul class="steps">${steps.map((s, n) => `<li class="${n < i ? "done" : n === i ? "active" : ""}"><span class="tick">${n < i ? "✓" : ""}</span>${esc(s)}</li>`).join("")}</ul>`; };
   try {
-    const info = await S.api.identify({ ...input, offline }, draw);
-    renderReview(info, files[0] ? await thumbnail(files[0]) : null);
+    const { info, image } = await S.api.identify({ ...input, offline }, draw);
+    renderReview(info, files[0] ? await thumbnail(files[0]) : null, image);
   } catch (err) {
     panel.innerHTML = `<h2>Couldn't identify it</h2><p class="error">${esc(failText(err))}</p><p class="muted">Try a photo with the label in focus, or describe it again with the roaster's name first.</p>`;
   }

@@ -126,9 +126,10 @@ Both must provide:
 | `ai.{available, enabled, on, healthy, voice}` | A server is connected; the switch is on; both; the last call succeeded; the server can transcribe voice notes |
 | `settings.get()`, `settings.set(patch)` | App settings. A patch can be an object or a function of the fresh record |
 | `shelf()` | Coffees on the shelf: `{id, batch, info, recipe, recipeSource, photo, productImage, art, weight, remaining, frozen, bestShotId, shots}` |
-| `identify(input, onStep)` | Photos, a typed or spoken description, or a link → BeanInfo. Throws when AI is off |
+| `identify(input, onStep)` | Photos, a typed or spoken description, or a link → `{info, image}` with the coffee facts and product photo result. Throws when AI is off |
 | `transcribe(wav)` | A voice note (16 kHz mono WAV) → text, through the server's Gemini. The demo throws: it uses the browser's speech recognition |
-| `saveBean(info, photo, art)` | Returns `{id}` |
+| `saveBean(info, photo, art, image?)` | Saves the chosen artwork and retains both photos when available. Returns `{id}` |
+| `refetchBeanImage(id)` | Looks up the saved product page, selects the new cached image on success, and keeps the owner's bag photo. Returns `found`, `missing`, or `failed` |
 | `setBeanState(id, {frozen?, finished?})`, `pinBest(id, shotId)` | Bag state and reference shot (`shotId` null removes it) |
 | `recommend(beanId, {rulesOnly})` | `{recipe, candidates, source}`. `source` is the AI provider, `"rules"`, or `"rules (AI unavailable)"` |
 | `rank(beanId)`, `catalog()` | Candidate ranking, profile catalog |
@@ -168,7 +169,7 @@ Snapshots carry `state.state` and `state.substate`, pressure, flow, targets, tem
 ## Crema server
 
 - **Routes** (`server/app.ts`) are listed in the README. Every body is validated with Zod; a validation error is a 400. `/api/*` answers cross-origin calls only from the server's own origin, `http://` pages on port 3000 (Decaid serving the skin on the tablet), `localhost`, and anything in `CORS_ORIGINS`; other browser origins get 403. `/api/identify` accepts at most four photos of 20 MB each (413 or 400 beyond that), and `/api/transcribe` has a body limit. Results say which provider answered. Unexpected errors return a generic 500 and the detail goes to the server log.
-- **Product photos** (`server/images.ts`) are read from the roaster page's Open Graph, JSON-LD or Twitter metadata, and `/api/images/cache` keeps a copy. Fetches go through `server/safe-fetch.ts`: only public addresses, checked after DNS resolution and again on every redirect before it's requested, with one 12 s deadline and an 8 MB limit enforced while streaming.
+- **Product photos** (`server/images.ts`) are read from the roaster page's Open Graph, JSON-LD or Twitter metadata. Identify caches the photo before offering it in review. Shelf → More → Refetch image runs the same lookup with the saved product page and reports whether the image was found, absent or unavailable. Fetches go through `server/safe-fetch.ts`, which allows only public addresses, checks DNS and every redirect, and shares one 12 s deadline across all hops and a single transport retry. The streaming limit is 8 MB.
 - **LLM chain** (`server/llm/`): each provider implements `structured(req)` and returns Zod-validated output. The chain falls through to the next provider on failure. The CLI providers run the official `claude` and `codex` CLIs headless, so calls bill to whichever account is logged in on the host. That suits a personal installation; shared deployments should use API keys.
 
 ## Recommendation pipeline

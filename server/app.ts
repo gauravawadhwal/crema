@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { z, ZodError } from "zod";
 import { identifyWithProvider, isRoasterSite } from "./identify.js";
-import { cacheImage, findProductImage, isPlaceholderImage, isSafeUrl, readCachedImage } from "./images.js";
+import { cacheImage, fetchProductPhoto, readCachedImage } from "./images.js";
 import type { ProviderChain } from "./llm/index.js";
 import type { AudioInput, ImageInput } from "./llm/types.js";
 import { dialInWithSource, recommend } from "./recommend/index.js";
@@ -167,19 +167,14 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     }
     const str = (k: string) => (typeof form[k] === "string" && form[k] ? (form[k] as string).trim() || undefined : undefined);
     const text = IdentifyText.parse({ query: str("query"), description: str("description"), url: str("url"), today: str("today") });
-    const { info, provider } = await identifyWithProvider(llm, { images, ...text, offline: str("offline") === "true" });
+    const offline = str("offline") === "true";
+    const { info, provider } = await identifyWithProvider(llm, { images, ...text, offline });
     // The roaster's own packshot: prefer what the page's metadata says over a URL the model may have guessed.
-    if (info.imageUrl && (!isSafeUrl(info.imageUrl) || isPlaceholderImage(info.imageUrl))) info.imageUrl = null;
-    if (str("offline") !== "true") {
-      // The product page first, then the roaster's other cited pages if it has no usable packshot.
-      const pages = [info.productUrl, ...info.sources.filter((u) => isRoasterSite(u, info.roaster.value))]
-        .filter((u, i, all): u is string => !!u && all.indexOf(u) === i);
-      for (const page of pages) {
-        const found = await findProductImage(page);
-        if (found && !isPlaceholderImage(found)) { info.imageUrl = found; break; }
-      }
-    }
-    return c.json({ info, provider });
+    const pages = [info.productUrl, ...info.sources.filter((u) => isRoasterSite(u, info.roaster.value))]
+      .filter((u, i, all): u is string => !!u && all.indexOf(u) === i);
+    const image = offline ? { status: "unchecked" as const } : await fetchProductPhoto(pages, info.imageUrl);
+    info.imageUrl = image.status === "found" ? image.imageUrl : null;
+    return c.json({ info, provider, image });
   });
 
   /** Coffee + installed profiles + past shots + setup → recipe (rules ranking, then AI choice). */
@@ -215,6 +210,10 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     const path = await cacheImage(url);
     if (!path) return c.json({ error: "couldn't download that image" }, 502);
     return c.json({ path });
+  });
+  app.post("/api/images/refetch", async (c) => {
+    const { url } = z.object({ url: z.string().max(2000).url() }).parse(await c.req.json());
+    return c.json(await fetchProductPhoto([url]));
   });
   app.get("/api/images/:name", async (c) => {
     const img = await readCachedImage(c.req.param("name"));

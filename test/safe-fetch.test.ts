@@ -52,6 +52,40 @@ describe("safeFetch", () => {
     expect([r.status, r.type, r.body.toString()]).toEqual([200, "text/html", "<p>hi</p>"]);
   });
 
+  it.each(["text/html", "image/*"])("sends browser headers for %s", async (accept) => {
+    let headers: IncomingMessage["headers"] = {};
+    const s = await serve((req, res) => { headers = req.headers; res.end(); });
+    await safeFetch(s.url("shop.coffee"), { ...net, accept });
+    expect(headers).toMatchObject({ accept, "accept-language": expect.stringMatching(/^en[-,]/), "user-agent": expect.stringMatching(/^Mozilla\/5\.0 .*Chrome\/\d+.*Safari\//) });
+  });
+
+  it("retries a reset with an alternate agent on the same hop", async () => {
+    const agents: (string | undefined)[] = [];
+    const s = await serve((req, res) => {
+      agents.push(req.headers["user-agent"]);
+      if (req.url === "/old") { res.writeHead(302, { location: "/new" }); return res.end(); }
+      if (agents.length === 2) return req.socket.destroy();
+      res.end("fresh photo");
+    });
+    const result = await safeFetch(s.url("shop.coffee", "/old"), { ...net, maxRedirects: 1 });
+    expect(result.body.toString()).toBe("fresh photo");
+    expect(s.seen).toEqual(["shop.coffee/old", "shop.coffee/new", "shop.coffee/new"]);
+    expect(agents[1]).toBe(agents[0]);
+    expect(agents[2]).toMatch(/^Crema\/\d/);
+  });
+
+  it("tries no more than twice when the socket keeps resetting", async () => {
+    const s = await serve((req) => { req.socket.destroy(); });
+    await expect(safeFetch(s.url("shop.coffee"), net)).rejects.toMatchObject({ code: "ECONNRESET" });
+    expect(s.seen).toHaveLength(2);
+  });
+
+  it("does not retry an HTTP rejection", async () => {
+    const s = await serve((_, res) => { res.writeHead(403); res.end(); });
+    expect((await safeFetch(s.url("shop.coffee"), net)).status).toBe(403);
+    expect(s.seen).toHaveLength(1);
+  });
+
   it("follows redirects between public addresses and reports where it ended", async () => {
     const s = await serve((req, res) => {
       if (req.url === "/old") { res.writeHead(301, { location: "/new" }); return res.end(); }
