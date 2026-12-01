@@ -122,6 +122,8 @@ coffee's picture if no canonical product photo is available from the roaster/man
   no canonical photo is available (offline mode, roaster page has no packshot, or download
   fails). In `saveBeanPatch()` and `artSrc()`, a valid `productImage` always takes
   precedence over an older `photo`.
+  *Superseded:* the owner's bag photo is now kept alongside the product photo (so a later
+  Refetch image can't lose it); `art` selects which one shows. See `saveBeanPatch()`.
 
 ### 2. Deeper post-shot analysis, grind direction, prompt and evals (implemented)
 
