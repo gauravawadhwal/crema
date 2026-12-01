@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { isPlaceholderImage, isSafeUrl, productImageFromHtml } from "../server/images.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchProductPhoto, isPlaceholderImage, isSafeUrl, productImageFromHtml, readCachedImage } from "../server/images.js";
+import * as network from "../server/safe-fetch.js";
 
 const page = "https://roaster.coffee/products/kii-aa";
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("productImageFromHtml", () => {
   it("reads Open Graph images, resolving relative URLs", () => {
@@ -21,6 +27,50 @@ describe("productImageFromHtml", () => {
 
   it("returns null when there is no image", () => {
     expect(productImageFromHtml("<html><body>hi</body></html>", page)).toBeNull();
+  });
+});
+
+describe("fetchProductPhoto", () => {
+  it("resolves image metadata against the final page and refreshes cached bytes at a new path", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "crema-image-test-"));
+    vi.stubEnv("CREMA_IMAGES", dir);
+    const redirected = "https://shop.coffee/coffee/kii/";
+    const imageUrl = `${redirected}bag.png`;
+    let contents = "original";
+    const fetch = vi.spyOn(network, "safeFetch").mockImplementation(async (url) => {
+      if (url === page) return { status: 200, url: redirected, type: "text/html", body: Buffer.from(`<meta property="og:image" content="bag.png">`) };
+      expect(url).toBe(imageUrl);
+      return { status: 200, url, type: "image/png", body: Buffer.from(contents) };
+    });
+    try {
+      const first = await fetchProductPhoto([page]);
+      expect(first).toMatchObject({ status: "found", imageUrl });
+      expect(await fetchProductPhoto([page])).toEqual(first);
+      contents = "replacement";
+      const next = await fetchProductPhoto([page]);
+      expect(next).toMatchObject({ status: "found", imageUrl });
+      expect(next).not.toEqual(first);
+      if (next.status !== "found") throw new Error("image wasn't cached");
+      expect((await readCachedImage(path.basename(next.path)))?.data.toString()).toBe("replacement");
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([page, imageUrl, page, imageUrl, page, imageUrl]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("distinguishes empty metadata from page and image failures and logs only the host and error class", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const signed = "https://cdn.coffee/pack.png?signature=secret";
+    const fetch = vi.spyOn(network, "safeFetch");
+    fetch.mockResolvedValueOnce({ status: 200, url: page, type: "text/html", body: Buffer.from("<p>No image</p>") });
+    expect(await fetchProductPhoto([page])).toEqual({ status: "missing" });
+    fetch.mockRejectedValueOnce(Object.assign(new Error(`socket hang up at ${page}?key=secret`), { code: "ECONNRESET" }));
+    expect(await fetchProductPhoto([page])).toEqual({ status: "failed" });
+    fetch.mockResolvedValueOnce({ status: 200, url: page, type: "text/html", body: Buffer.from(`<meta property="og:image" content="${signed}">`) });
+    fetch.mockResolvedValueOnce({ status: 403, url: signed, type: "text/html", body: Buffer.alloc(0) });
+    expect(await fetchProductPhoto([page])).toEqual({ status: "failed" });
+    expect(warn.mock.calls).toEqual([
+      ["Product image lookup failed", "roaster.coffee", "ECONNRESET"],
+      ["Image cache failed", "cdn.coffee", "UnexpectedStatusError"],
+    ]);
   });
 });
 

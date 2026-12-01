@@ -70,6 +70,21 @@ export function isSafeUrl(raw: string): boolean {
 
 export class UnsafeAddressError extends Error {}
 
+const BROWSER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
+const RETRY_AGENT = "Crema/0.1";
+const RETRY_CODES = new Set(["ECONNRESET", "ECONNABORTED", "EPIPE", "ETIMEDOUT"]);
+
+export const PAGE_ACCEPT = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8";
+
+/** A fetch failure may contain a signed URL or other details in its message. */
+export function warnFetchFailure(operation: string, url: string, error: unknown) {
+  let host = "unknown host";
+  try { host = new URL(url).hostname || host; } catch { /* malformed URL */ }
+  const kind = error instanceof Error ? error.constructor.name : "Error";
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  console.warn(operation, host, code && RETRY_CODES.has(code) ? code : kind);
+}
+
 export type Resolver = (host: string) => Promise<{ address: string; family: number }[]>;
 const systemResolve: Resolver = (host) => dns.promises.lookup(host, { all: true, verbatim: true });
 
@@ -121,7 +136,7 @@ function decoded(res: http.IncomingMessage): Readable {
   return res;
 }
 
-function once(url: URL, o: Required<Omit<SafeFetchOptions, "resolve" | "allowAddress">> & { lookup: LookupFunction; signal: AbortSignal }) {
+function once(url: URL, o: Required<Omit<SafeFetchOptions, "resolve" | "allowAddress">> & { lookup: LookupFunction; signal: AbortSignal }, agent: string) {
   return new Promise<{ status: number; location: string | null; type: string; body: Buffer }>((resolve, reject) => {
     const mod = url.protocol === "https:" ? https : http;
     const req = mod.request(url, {
@@ -129,7 +144,7 @@ function once(url: URL, o: Required<Omit<SafeFetchOptions, "resolve" | "allowAdd
       agent: false,
       lookup: o.lookup,
       signal: o.signal,
-      headers: { accept: o.accept, "accept-encoding": "gzip, deflate, br", "user-agent": "Mozilla/5.0 (compatible; Crema coffee companion)" },
+      headers: { accept: o.accept, "accept-encoding": "gzip, deflate, br", "accept-language": "en-US,en;q=0.9", "user-agent": agent },
     });
     req.on("error", reject);
     req.on("response", (res) => {
@@ -167,7 +182,7 @@ function once(url: URL, o: Required<Omit<SafeFetchOptions, "resolve" | "allowAdd
 /** GET a public URL, following redirects only to public addresses. Throws when it can't. */
 export async function safeFetch(start: string, opts: SafeFetchOptions = {}): Promise<SafeResponse> {
   const o = {
-    accept: opts.accept ?? "*/*",
+    accept: opts.accept ?? PAGE_ACCEPT,
     maxBytes: opts.maxBytes ?? 8 * 1024 * 1024,
     timeoutMs: opts.timeoutMs ?? 12_000,
     maxRedirects: opts.maxRedirects ?? 5,
@@ -176,9 +191,17 @@ export async function safeFetch(start: string, opts: SafeFetchOptions = {}): Pro
     signal: AbortSignal.timeout(opts.timeoutMs ?? 12_000),
   };
   let url = start;
+  let agent = BROWSER_AGENT;
   for (let hop = 0; hop <= o.maxRedirects; hop++) {
     if (!isSafeUrl(url)) throw new UnsafeAddressError(hop ? "redirected to a non-public address" : "not a public address");
-    const res = await once(new URL(url), o);
+    const target = new URL(url);
+    const res = await once(target, o, agent).catch((error: NodeJS.ErrnoException) => {
+      if (agent !== BROWSER_AGENT || o.signal.aborted || !error?.code || !RETRY_CODES.has(error.code)) throw error;
+      // Some hosts close the connection for a browser UA sent by a non-browser client.
+      // Retry this hop once with a plain product token, inside the original deadline.
+      agent = RETRY_AGENT;
+      return once(target, o, agent);
+    });
     if (!res.location) return { status: res.status, url, type: res.type, body: res.body };
     url = new URL(res.location, url).toString();
   }

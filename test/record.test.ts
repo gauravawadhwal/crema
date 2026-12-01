@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeRecord, recommendPatch, saveBeanPatch } from "../server/control/index.js";
+import { mergeRecord, productImageMessage, recommendPatch, refetchImagePatch, saveBeanPatch } from "../server/control/index.js";
 
 describe("shared record merges", () => {
   it("mergeRecord changes only the patch's fields and ignores undefined", () => {
@@ -34,8 +34,7 @@ describe("shared record merges", () => {
   it("saveBeanPatch for a known coffee keeps its recipe, pin, photos and first-added time", () => {
     const fresh = { recipe: { p: 1 }, recipeSource: "ai", bestShotId: "pin", photo: "data:x", productImage: "/img", art: "product", addedAt: "2026-01-01", finished: true, batchId: "b1" };
     const out = mergeRecord(fresh, saveBeanPatch(fresh, add));
-    // the manufacturer photo outranks the camera photo, which is dropped
-    expect(out).toMatchObject({ ...fresh, photo: null, info: add.info, finished: false, batchId: "b2" });
+    expect(out).toMatchObject({ ...fresh, info: add.info, finished: false, batchId: "b2" });
   });
   it("saveBeanPatch for a new coffee starts with empty fields and a default art", () => {
     expect(mergeRecord(null, saveBeanPatch(null, add))).toEqual({
@@ -48,13 +47,41 @@ describe("shared record merges", () => {
     expect(saveBeanPatch(fresh, { ...add, photo: "new", art: "product" })).toMatchObject({ photo: "new", art: "product" });
     expect(saveBeanPatch(fresh, add).photo).toBeUndefined();
   });
-  it("saveBeanPatch drops the bag photo and uses the product art when a manufacturer photo is present", () => {
-    expect(saveBeanPatch(null, { ...add, photo: "data:bag", productImage: "/api/images/x", art: "photo" })).toMatchObject({ photo: null, productImage: "/api/images/x", art: "product" });
+  it("saveBeanPatch keeps both pictures and respects the selected art", () => {
+    expect(saveBeanPatch(null, { ...add, photo: "data:bag", productImage: "/api/images/x", art: "photo" })).toMatchObject({ photo: "data:bag", productImage: "/api/images/x", art: "photo" });
     const fresh = { photo: "old", art: "photo", productImage: "/old" };
-    expect(saveBeanPatch(fresh, { ...add, photo: "new" })).toMatchObject({ photo: null, art: "product" });
+    expect(saveBeanPatch(fresh, { ...add, photo: "new" })).toMatchObject({ photo: "new", art: "photo" });
   });
   it("saveBeanPatch keeps the bag photo when there is no manufacturer photo", () => {
     expect(saveBeanPatch(null, { ...add, photo: "data:bag", art: "photo" })).toMatchObject({ photo: "data:bag", art: "photo" });
     expect(saveBeanPatch(null, { ...add, photo: "data:bag" })).toMatchObject({ photo: "data:bag", art: "photo", productImage: null });
+  });
+});
+
+describe("refetchImagePatch", () => {
+  const productUrl = "https://shop.coffee/coffee";
+  const image = { imageUrl: "https://shop.coffee/packshot.png", path: "/api/images/current.png" };
+  const fresh = { info: { productUrl, imageUrl: null, name: "Coffee" }, art: "photo", photo: "data:bag", bestShotId: "pin" };
+
+  it("selects the cached image while keeping the camera photo and unrelated fields", () => {
+    const patch = refetchImagePatch(fresh, productUrl, image);
+    expect(patch).toEqual({ info: { ...fresh.info, imageUrl: image.imageUrl }, productImage: image.path, art: "product" });
+    expect(mergeRecord(fresh, patch!)).toMatchObject({ photo: "data:bag", bestShotId: "pin" });
+  });
+
+  it("does not rewrite an identical result or apply an image to a changed product URL", () => {
+    const updated = mergeRecord(fresh, refetchImagePatch(fresh, productUrl, image)!);
+    expect(refetchImagePatch(updated, productUrl, image)).toBeNull();
+    expect(refetchImagePatch(fresh, "https://shop.coffee/old", image)).toBeNull();
+    expect(refetchImagePatch(null, productUrl, image)).toBeNull();
+  });
+});
+
+describe("product image messages", () => {
+  it("distinguishes success, blocked or failed fetches, and pages without an image", () => {
+    expect(productImageMessage("found", true)).toBe("Roaster's photo found.");
+    expect(productImageMessage("failed", true)).toBe("Couldn't load the roaster's photo. Your photo will be used.");
+    expect(productImageMessage("missing", true)).toBe("No product photo found on the roaster's page. Your photo will be used.");
+    expect(productImageMessage("unchecked")).toBe("");
   });
 });

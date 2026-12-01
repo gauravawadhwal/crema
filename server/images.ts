@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { isSafeUrl, safeFetch } from "./safe-fetch.js";
+import { isSafeUrl, PAGE_ACCEPT, safeFetch, UnsafeAddressError, warnFetchFailure } from "./safe-fetch.js";
 
 /**
  * Roaster product photos. Most roaster shops (Shopify, WooCommerce, Squarespace)
@@ -13,6 +13,11 @@ import { isSafeUrl, safeFetch } from "./safe-fetch.js";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif" };
+const IMAGE_ACCEPT = "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8";
+
+type ProductPhoto = { status: "found"; imageUrl: string; path: string } | { status: "missing" | "failed" | "unchecked" };
+class UnexpectedStatusError extends Error {}
+class UnexpectedMediaTypeError extends Error {}
 
 export const imageDir = () => path.resolve(process.env.CREMA_IMAGES ?? "data/images");
 
@@ -73,49 +78,76 @@ export function productImageFromHtml(html: string, pageUrl: string): string | nu
     if (href) candidates.push(href);
   }
 
+  let blocked = false;
   for (const c of candidates) {
+    let abs: string;
     try {
-      const abs = new URL(decode(c), pageUrl).toString();
-      if (isSafeUrl(abs)) return abs;
+      abs = new URL(decode(c), pageUrl).toString();
     } catch {
-      /* next */
+      continue;
     }
+    if (isPlaceholderImage(abs)) continue;
+    if (isSafeUrl(abs)) return abs;
+    blocked = true;
   }
+  if (blocked) throw new UnsafeAddressError("no public image candidate");
   return null;
 }
 
 async function fetchLimited(url: string, accept: string) {
   const res = await safeFetch(url, { accept, maxBytes: MAX_BYTES, timeoutMs: 12_000 });
-  if (res.status < 200 || res.status >= 300) throw new Error(`${res.status} fetching ${url}`);
-  return { buf: res.body, type: res.type };
+  if (res.status < 200 || res.status >= 300) throw new UnexpectedStatusError(`HTTP ${res.status}`);
+  return res;
 }
 
 /** Look up the product image on a roaster's page. Returns null when there isn't one. */
-export async function findProductImage(productUrl: string): Promise<string | null> {
-  if (!isSafeUrl(productUrl)) return null;
-  try {
-    const { buf, type } = await fetchLimited(productUrl, "text/html");
-    if (type && !type.includes("html")) return null;
-    return productImageFromHtml(buf.toString("utf8"), productUrl);
-  } catch (e) {
-    console.warn(`product image lookup failed for ${productUrl}: ${(e as Error).message}`);
-    return null;
+async function findProductImage(productUrl: string): Promise<string | null> {
+  const { body, type, url } = await fetchLimited(productUrl, PAGE_ACCEPT);
+  if (type && !type.includes("html")) throw new UnexpectedMediaTypeError();
+  return productImageFromHtml(body.toString("utf8"), url);
+}
+
+/** A lookup is successful only when Crema can serve the image from its cache. */
+export async function fetchProductPhoto(pages: string[], fallback: string | null = null): Promise<ProductPhoto> {
+  let failed = false;
+  let imageUrl: string | null = null;
+  for (const page of pages) {
+    try {
+      imageUrl = await findProductImage(page);
+      if (imageUrl) break;
+    } catch (error) {
+      warnFetchFailure("Product image lookup failed", page, error);
+      failed = true;
+    }
   }
+  imageUrl ??= fallback && !isPlaceholderImage(fallback) ? fallback : null;
+  if (imageUrl) {
+    const cached = await cacheImage(imageUrl);
+    return cached ? { status: "found", imageUrl, path: cached } : { status: "failed" };
+  }
+  return { status: failed ? "failed" : pages.length ? "missing" : "unchecked" };
 }
 
 /** Download an image into the local cache. Returns the URL path Crema serves it at. */
 export async function cacheImage(url: string): Promise<string | null> {
-  if (!isSafeUrl(url)) return null;
   try {
-    const { buf, type } = await fetchLimited(url, "image/*");
+    const { body, type } = await fetchLimited(url, IMAGE_ACCEPT);
     const ext = TYPES[type];
-    if (!ext) return null;
-    const name = `${createHash("sha256").update(url).digest("hex").slice(0, 24)}.${ext}`;
-    await mkdir(imageDir(), { recursive: true });
-    await writeFile(path.join(imageDir(), name), buf);
+    if (!ext) throw new UnexpectedMediaTypeError();
+    // A same-URL replacement needs a new path because cached images are immutable.
+    const name = `${createHash("sha256").update(body).digest("hex").slice(0, 24)}.${ext}`;
+    const dir = imageDir(), temp = path.join(dir, `.${randomUUID()}.tmp`);
+    await mkdir(dir, { recursive: true });
+    try {
+      await writeFile(temp, body);
+      await rename(temp, path.join(dir, name));
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => {});
+      throw error;
+    }
     return `/api/images/${name}`;
-  } catch (e) {
-    console.warn(`image download failed for ${url}: ${(e as Error).message}`);
+  } catch (error) {
+    warnFetchFailure("Image cache failed", url, error);
     return null;
   }
 }

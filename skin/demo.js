@@ -277,7 +277,7 @@ function makeDemoApi() {
     },
     async shelfSignal() { return ""; }, // the demo's shelf is local: nothing to poll
     async shelf() { return shelf().map(shelfItem); },
-    async identify({ files, query, description, url }, onStep) {
+    async identify({ files, query, description, url, offline }, onStep) {
       if (!demoSettings.aiEnabled) throw new Error("AI features are off. Enter the details by hand, or switch AI on in Settings.");
       const steps = files?.length ? ["Reading the bag", "Finding the roaster's page", "Matching community profiles"] : ["Searching for the coffee", "Reading the roaster's page", "Matching community profiles"];
       for (let i = 0; i < steps.length; i++) { onStep(i, steps); await wait(850); }
@@ -291,10 +291,12 @@ function makeDemoApi() {
       const info = clone(hit.info);
       if (!files?.length) { info.roastDate = { value: null, source: null }; info.needsConfirmation = [...new Set([...(info.needsConfirmation || []), "roastDate"])]; }
       info.__demoId = hit.id;
-      return info;
+      if (offline) info.imageUrl = null;
+      const image = info.imageUrl ? { status: "found", imageUrl: info.imageUrl, path: info.imageUrl } : { status: "unchecked" };
+      return { info, image };
     },
     async transcribe() { throw new Error("Speaking to Gemini needs a Crema server. This demo uses the browser's speech recognition."); },
-    async saveBean(info, photo, art) {
+    async saveBean(info, photo, art, image) {
       if (!info.__demoId) {
         // Typed in by hand: a new coffee, matched by the rules.
         const n = all.length + 1;
@@ -305,12 +307,24 @@ function makeDemoApi() {
       }
       const b = byId(info.__demoId) || all[0];
       delete info.__demoId;
+      const productImage = image?.status === "found" ? image.path : null;
+      sameCoffee(b.id).forEach((bag) => {
+        if (productImage) { bag.productImage = productImage; bag.art = photo && art === "photo" ? "photo" : "product"; }
+        else if (photo) bag.art = "photo";
+        if (photo) bag.photo = photo;
+      });
       // A coffee already on the shelf: this is another bag; its recipe and reference stay.
       if (b.shelf && !b.finished) { const n = newBag(b, { roastDate: info.roastDate?.value, weight: info.weightGrams }); return { id: n.id, batch: n.batch, key: n.batch, anotherBag: true }; }
-      // The roaster's packshot replaces the bag photo; the photo stands in only when there is none.
-      const hasProduct = !!(b.productImage || b.info?.imageUrl || info.imageUrl);
-      Object.assign(b, { info: { ...b.info, ...info, imageUrl: b.info.imageUrl }, shelf: true, finished: false, photo: hasProduct ? null : photo || null, art: hasProduct ? "product" : photo ? "photo" : art || "product", used: 0 });
+      Object.assign(b, { info: { ...b.info, ...info, imageUrl: b.info.imageUrl }, shelf: true, finished: false, used: 0 });
       return { id: b.id, batch: b.batch, key: b.batch };
+    },
+    async refetchBeanImage(id) {
+      const b = byId(id);
+      if (!b?.info.productUrl) return "failed";
+      const path = b.productImage;
+      if (!path) return "missing";
+      sameCoffee(id).forEach((bag) => Object.assign(bag, CE.refetchImagePatch(bag, b.info.productUrl, { path, imageUrl: path })));
+      return "found";
     },
     async setBeanState(id, patch, batch = null) {
       const b = byBag(id, batch);

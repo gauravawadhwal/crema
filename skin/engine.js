@@ -53,12 +53,14 @@ var CremaEngine = (() => {
     outlineProfile: () => outlineProfile,
     plainError: () => plainError,
     planAt: () => planAt,
+    productImageMessage: () => productImageMessage,
     profileCurve: () => profileCurve,
     pruneNewRows: () => pruneNewRows,
     rankProfiles: () => rankProfiles,
     recipeMatches: () => recipeMatches,
     recommendPatch: () => recommendPatch,
     reconcileOutcome: () => reconcileOutcome,
+    refetchImagePatch: () => refetchImagePatch,
     resolveGrinder: () => resolveGrinder,
     restOf: () => restOf,
     rulesDialIn: () => rulesDialIn,
@@ -3583,15 +3585,21 @@ var CremaEngine = (() => {
     if (!f.addedAt) patch.addedAt = add.now;
     if (add.productImage) patch.productImage = add.productImage;
     else if (!("productImage" in f)) patch.productImage = null;
-    if (add.productImage || f.productImage) {
-      patch.art = "product";
-      patch.photo = null;
-    } else {
-      if (add.photo) patch.photo = add.photo;
-      else if (!("photo" in f)) patch.photo = null;
-      patch.art = add.art || f.art || "photo";
-    }
+    if (add.photo) patch.photo = add.photo;
+    else if (!("photo" in f)) patch.photo = null;
+    patch.art = add.art || (add.productImage ? "product" : f.art) || (f.productImage ? "product" : "photo");
     return patch;
+  }
+  function refetchImagePatch(fresh, productUrl, image) {
+    const info = fresh?.info;
+    if (!fresh || info?.productUrl !== productUrl) return null;
+    if (fresh.productImage === image.path && info.imageUrl === image.imageUrl && fresh.art === "product") return null;
+    return { info: { ...info, imageUrl: image.imageUrl }, productImage: image.path, art: "product" };
+  }
+  function productImageMessage(status, useBagPhoto = false) {
+    if (status === "found") return "Roaster's photo found.";
+    const message = status === "failed" ? "Couldn't load the roaster's photo." : status === "missing" ? "No product photo found on the roaster's page." : "";
+    return [message, useBagPhoto ? "Your photo will be used." : ""].filter(Boolean).join(" ");
   }
 
   // server/control/steps.ts

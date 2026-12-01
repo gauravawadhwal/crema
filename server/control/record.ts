@@ -53,13 +53,22 @@ export function saveBeanPatch(
   if (!("bestShotId" in f)) patch.bestShotId = null;
   if (!f.addedAt) patch.addedAt = add.now;
   if (add.productImage) patch.productImage = add.productImage; else if (!("productImage" in f)) patch.productImage = null;
-  if (add.productImage || f.productImage) {
-    // A canonical manufacturer photo replaces the camera photo of the bag.
-    patch.art = "product";
-    patch.photo = null;
-  } else {
-    if (add.photo) patch.photo = add.photo; else if (!("photo" in f)) patch.photo = null;
-    patch.art = add.art || f.art || "photo";
-  }
+  if (add.photo) patch.photo = add.photo; else if (!("photo" in f)) patch.photo = null;
+  patch.art = add.art || (add.productImage ? "product" : f.art) || (f.productImage ? "product" : "photo");
   return patch;
+}
+
+/** Keep concurrent record updates and the owner's photo when an image is refetched. */
+export function refetchImagePatch(fresh: Rec | null, productUrl: string, image: { imageUrl: string; path: string }): Rec | null {
+  const info = fresh?.info as { productUrl?: string; imageUrl?: string } | undefined;
+  if (!fresh || info?.productUrl !== productUrl) return null;
+  if (fresh.productImage === image.path && info.imageUrl === image.imageUrl && fresh.art === "product") return null;
+  return { info: { ...info, imageUrl: image.imageUrl }, productImage: image.path, art: "product" };
+}
+
+export function productImageMessage(status: "found" | "failed" | "missing" | "unchecked", useBagPhoto = false): string {
+  if (status === "found") return "Roaster's photo found.";
+  const message = status === "failed" ? "Couldn't load the roaster's photo." :
+    status === "missing" ? "No product photo found on the roaster's page." : "";
+  return [message, useBagPhoto ? "Your photo will be used." : ""].filter(Boolean).join(" ");
 }

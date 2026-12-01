@@ -1,6 +1,6 @@
 import type { ImageInput, ProviderId } from "./llm/types.js";
 import type { ProviderChain } from "./llm/index.js";
-import { safeFetch, type SafeFetchOptions } from "./safe-fetch.js";
+import { safeFetch, warnFetchFailure, type SafeFetchOptions } from "./safe-fetch.js";
 import { BeanInfo } from "./schema.js";
 
 export interface IdentifyInput {
@@ -131,8 +131,9 @@ export async function dropDeadLinks(info: BeanInfo, net: Pick<SafeFetchOptions, 
     try {
       const res = await safeFetch(url, { ...net, readBody: false, timeoutMs: 5000, maxRedirects: 3 });
       return res.status === 404 || res.status === 410;
-    } catch {
-      /* unreachable, slow, or not a public address: keep it */
+    } catch (error) {
+      // An unreachable or blocked link is not proof that the shop removed it.
+      warnFetchFailure("Roaster link check failed", url, error);
       return false;
     }
   };
