@@ -6827,7 +6827,7 @@ function openValueSheet(key) {
   let drag = null;
   ruler.onpointerdown = (e) => { if (e.button !== 0) return; const f = recipeField(tab, recipe); drag = { id: e.pointerId, x: e.clientX, value: draft[f.field] }; ruler.setPointerCapture(e.pointerId); ruler.focus(); };
   ruler.onpointermove = (e) => { if (drag?.id === e.pointerId) setValue(drag.value - (e.clientX - drag.x) / 12 * recipeField(tab, recipe).step); };
-  ruler.onpointerup = ruler.onpointercancel = ruler.onlostpointercapture = () => { drag = null; };
+  ruler.onpointerup = ruler.onpointercancel = () => { drag = null; };
   ruler.onkeydown = (e) => {
     const f = recipeField(tab, recipe), d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
     if (d || e.key === "Home" || e.key === "End") { e.preventDefault(); setValue(e.key === "Home" ? f.min : e.key === "End" ? f.max : draft[f.field] + d * f.step); }
