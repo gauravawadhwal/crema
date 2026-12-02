@@ -4,8 +4,8 @@ export const CodexModel = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/, "Exp
 export const CodexReasoningEffort = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 
 const CodexSettings = z.object({
-  CODEX_MODEL: CodexModel.default("gpt-6-luna"),
-  CODEX_REASONING_EFFORT: CodexReasoningEffort.default("low"),
+  CODEX_MODEL: CodexModel.default("gpt-6.1-terra"),
+  CODEX_REASONING_EFFORT: CodexReasoningEffort.default("medium"),
 });
 
 type CodexEnv = Partial<Record<"CODEX_MODEL" | "CODEX_REASONING_EFFORT", string>>;

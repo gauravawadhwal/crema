@@ -46,7 +46,7 @@ The round plan is a JSON object with these fields.
 
 For a `codex-cli` subject, omitted `model` and `effort` come from
 `CODEX_MODEL` and `CODEX_REASONING_EFFORT` or Crema's production defaults
-of `gpt-6-luna` and `low`. The iteration loop accepts `low`, `medium` and
+of `gpt-6.1-terra` and `medium`. The iteration loop accepts `low`, `medium` and
 `high`. It records the resolved subject pins in both dev and locked reports
 and checks that they match before opening the locked panel.
 

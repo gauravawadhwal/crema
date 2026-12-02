@@ -29,7 +29,7 @@ const server = http.createServer((req, res) => {
       const input = JSON.parse(raw);
       reviewCalls.push(input);
       if (failReview) { res.writeHead(503, { "content-type": "application/json" }); return res.end('{"error":"review service unavailable"}'); }
-      const sourceDetails = { provider: "codex-cli", model: "gpt-6-luna", reasoningEffort: "low" };
+      const sourceDetails = { provider: "codex-cli", model: "gpt-6.1-terra", reasoningEffort: "medium" };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ...engine.rulesReviewResult(input, input.fullTrace), source: sourceDetails.provider, sourceDetails }));
     });
@@ -147,7 +147,7 @@ const openShot = async (page, id, selector) => {
     check(reviewCalls[0].feedback?.sourBitter === 0 && reviewCalls[0].feedback?.body === 0 && reviewCalls[0].points.some((p) => p.p === null && p.w === null), "both rapid taste taps arrive, while missing measurements stay null");
     raw = await (await fetch(`${decaid}/api/v1/shots/${encodeURIComponent(shotId)}`)).json();
     const savedSource = raw.annotations.extras.crema.review.sourceDetails;
-    check(savedSource?.provider === "codex-cli" && savedSource.model === "gpt-6-luna" && savedSource.reasoningEffort === "low",
+    check(savedSource?.provider === "codex-cli" && savedSource.model === "gpt-6.1-terra" && savedSource.reasoningEffort === "medium",
       "the saved Decaid review retains its Codex model and reasoning effort");
     check(raw.annotations.extras.thirdParty.keep === "plugin-value" && raw.annotations.extras.crema.keep === "existing-crema-data" && raw.annotations.extras.crema.sourBitter === 0 && raw.annotations.extras.crema.body === 0, "rapid taste updates preserve each other and unrelated extras");
     check(JSON.stringify(await evalPage(() => S.api.machine.recipe())) === JSON.stringify(machineRecipe), "review leaves the loaded machine recipe unchanged");
