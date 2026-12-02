@@ -53,7 +53,7 @@ describe("shot review backend", () => {
 
   it("attributes curve and note contributions to the providers that supplied them", async () => {
     const codex: LlmProvider = {
-      id: "codex-cli", billing: "test", model: "gpt-6-luna", reasoningEffort: "low",
+      id: "codex-cli", billing: "test", model: "gpt-6.1-terra", reasoningEffort: "medium",
       async structured(req) {
         if (req.schemaName === "ReviewNotes") throw new Error("provider unavailable");
         return req.schema.parse({ rewrites: [{ slot: "headline", text: "The machine held the planned flow.", evidenceIds: [] }] });
@@ -73,7 +73,7 @@ describe("shot review backend", () => {
     expect(await response.json()).toMatchObject({
       source: "codex-cli",
       sourceDetails: {
-        provider: "codex-cli", model: "gpt-6-luna", reasoningEffort: "low",
+        provider: "codex-cli", model: "gpt-6.1-terra", reasoningEffort: "medium",
         notes: { provider: "claude-cli", model: "claude-opus-5-5", reasoningEffort: null },
       },
       coach: { headline: { sentence: "The machine held the planned flow." } },

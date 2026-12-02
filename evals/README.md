@@ -56,8 +56,8 @@ deterministic fallback in place of a model.
 
 ### Production Codex subject
 
-`--provider codex-cli` uses Crema's server defaults of `gpt-6-luna` and
-`low` reasoning effort. To reproduce a server override, set the same
+`--provider codex-cli` uses Crema's server defaults of `gpt-6.1-terra` and
+`medium` reasoning effort. To reproduce a server override, set the same
 `CODEX_MODEL` and `CODEX_REASONING_EFFORT`; `--model` overrides
 `CODEX_MODEL` for the subject. The run header and Markdown report show the
 selected model and effort. The JSON report records them as `meta.model` and
