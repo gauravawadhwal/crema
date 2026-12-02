@@ -10,11 +10,13 @@ const CodexSettings = z.object({
 
 type CodexEnv = Partial<Record<"CODEX_MODEL" | "CODEX_REASONING_EFFORT", string>>;
 
+const setting = (...values: (string | undefined)[]) => values.map(value => value?.trim()).find(Boolean);
+
 /** Explicit overrides take precedence over the environment and Crema's production pins. */
 export function resolveCodexSettings(overrides: { model?: string; reasoningEffort?: string } = {}, env: CodexEnv = process.env) {
   const { CODEX_MODEL: model, CODEX_REASONING_EFFORT: reasoningEffort } = CodexSettings.parse({
-    CODEX_MODEL: overrides.model ?? env.CODEX_MODEL,
-    CODEX_REASONING_EFFORT: overrides.reasoningEffort ?? env.CODEX_REASONING_EFFORT,
+    CODEX_MODEL: setting(overrides.model, env.CODEX_MODEL),
+    CODEX_REASONING_EFFORT: setting(overrides.reasoningEffort, env.CODEX_REASONING_EFFORT),
   });
   return { model, reasoningEffort };
 }

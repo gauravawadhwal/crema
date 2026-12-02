@@ -23,9 +23,16 @@ describe("Codex model settings", () => {
     expect(resolveCodexSettings({ reasoningEffort: "high" }, env)).toEqual({ model: "gpt-6.1-terra", reasoningEffort: "high" });
   });
 
+  it.each(["", "  "])("treats blank settings %j as unset", blank => {
+    const defaults = { model: "gpt-6-luna", reasoningEffort: "low" };
+    expect(resolveCodexSettings({}, { CODEX_MODEL: blank, CODEX_REASONING_EFFORT: blank })).toEqual(defaults);
+    expect(resolveCodexSettings({ model: blank, reasoningEffort: blank }, {})).toEqual(defaults);
+    expect(resolveCodexSettings({ model: blank }, { CODEX_MODEL: "gpt-6.1-terra" }).model).toBe("gpt-6.1-terra");
+  });
+
   it.each([
-    ["CODEX_MODEL", ""], ["CODEX_MODEL", "--help"], ["CODEX_MODEL", "my model"],
-    ["CODEX_REASONING_EFFORT", ""], ["CODEX_REASONING_EFFORT", "bogus"], ["CODEX_REASONING_EFFORT", "low\""],
+    ["CODEX_MODEL", "--help"], ["CODEX_MODEL", "my model"],
+    ["CODEX_REASONING_EFFORT", "bogus"], ["CODEX_REASONING_EFFORT", "low\""],
   ])("rejects invalid %s=%j", (key, value) => {
     expect(() => resolveCodexSettings({}, { [key]: value })).toThrow(key);
   });
