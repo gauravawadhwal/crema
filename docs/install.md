@@ -192,7 +192,7 @@ Everything is set with environment variables on the server.
 | `LLM_PROVIDERS` | `claude-cli,codex-cli` | AI providers, tried in order: `claude-cli`, `codex-cli`, `anthropic-api`, `gemini-api`, `mock` |
 | `CLAUDE_CODE_OAUTH_TOKEN` | none | For `claude-cli`: run `claude setup-token` on any computer to get one. Billed to your Claude plan |
 | `CLAUDE_BIN`, `CLAUDE_CLI_MODEL` | `claude`, `opus` | Claude Code CLI binary and model |
-| `CODEX_BIN`, `CODEX_MODEL`, `CODEX_REASONING_EFFORT` | `codex`, the CLI's defaults | For `codex-cli`, after `codex login`. Billed to your ChatGPT plan. Effort is `low`, `medium` or `high`; coffee identification needs little, so `low` keeps it fast and cheap |
+| `CODEX_BIN`, `CODEX_MODEL`, `CODEX_REASONING_EFFORT` | `codex`, `gpt-6-luna`, `low` | For `codex-cli`, after `codex login`. Billed to your ChatGPT plan. Crema passes the model and effort explicitly and reports them on the provider entry in `GET /api/config` |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | none, `claude-opus-5-5` | For `anthropic-api`, billed per token |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | none, `gemini-2.5-flash` | For `gemini-api`, billed per token. A key also switches on speaking into "Describe it" (Gemini writes down your voice note), even when `LLM_PROVIDERS` doesn't list `gemini-api` |
 | `GEMINI_VOICE_MODEL` | `GEMINI_MODEL` | The Gemini model that transcribes voice notes. Each tablet or phone can switch to its own speech recognition instead, in Settings → AI features |
@@ -202,6 +202,12 @@ Everything is set with environment variables on the server.
 | `CREMA_IMAGES` | `data/images` | Cached roaster product photos |
 
 Subscription CLIs suit a personal installation. Use API keys for anything shared.
+
+For Codex overrides, use a model identifier available to your account and a
+reasoning effort it supports. Crema accepts `none`, `minimal`, `low`, `medium`,
+`high`, `xhigh`, `max`, and `ultra`. Blank values count as unset and use the
+defaults. Invalid model identifier syntax and invalid effort names are
+configuration errors.
 
 To check a provider works, search for a coffee (no photo needed):
 

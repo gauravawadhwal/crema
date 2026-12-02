@@ -54,6 +54,20 @@ Any provider in `server/llm/` works: `claude-cli`, `codex-cli`,
 gemini-2.5-flash-lite`), and `mock`. `--provider rules` runs Crema's
 deterministic fallback in place of a model.
 
+### Production Codex subject
+
+`--provider codex-cli` uses Crema's server defaults of `gpt-6-luna` and
+`low` reasoning effort. To reproduce a server override, set the same
+`CODEX_MODEL` and `CODEX_REASONING_EFFORT`; `--model` overrides
+`CODEX_MODEL` for the subject. The run header and Markdown report show the
+selected model and effort. The JSON report records them as `meta.model` and
+`meta.reasoningEffort` and includes both in the subject settings digest.
+
+In the [iteration loop](ITERATION.md), a `codex-cli` subject can omit
+`model` and `effort` to resolve the same settings. The console header and
+report pins show the values actually passed to the isolated CLI. Explicit
+plan values take precedence, and the proposer and judge keep their own pins.
+
 ### Antigravity CLI
 
 Sign in to `agy` with your Antigravity subscription and use the exact model
@@ -100,8 +114,8 @@ including computed comparisons, and rejudging uses saved historical prompt text.
 Illustrative prompt examples are not measurements. Grader tests include known good
 paraphrases and intentionally wrong answers, not just the rules output.
 
-For controlled Codex evals, use an explicit model and the eval-only wrapper to avoid
-loading desktop integrations. Production provider defaults are unchanged:
+The historical Terra and Sol comparison uses explicit overrides and the
+eval-only wrapper to avoid loading desktop integrations.
 
 ```bash
 CODEX_BIN="$PWD/scripts/codex-eval-isolated.cjs" CODEX_REASONING_EFFORT=medium npm run eval -- --task review --provider codex-cli --model gpt-6.1-terra --split dev --repeat 3 --judge codex-cli:gpt-6.1-sol

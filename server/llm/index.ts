@@ -4,7 +4,7 @@ import { ClaudeCliProvider } from "./claude-cli.js";
 import { CodexCliProvider } from "./codex-cli.js";
 import { GeminiApiProvider } from "./gemini-api.js";
 import { MockProvider } from "./mock.js";
-import { ProviderError, type LlmProvider, type ProviderId, type StructuredRequest, type TranscribeRequest } from "./types.js";
+import { ProviderError, type LlmProvider, type ModelSource, type ProviderId, type StructuredRequest, type TranscribeRequest } from "./types.js";
 
 const factories: Record<ProviderId, (model?: string) => LlmProvider> = {
   "claude-cli": (model) => new ClaudeCliProvider(undefined, model),
@@ -20,7 +20,7 @@ export const PROVIDER_IDS = Object.keys(factories) as ProviderId[];
 export function makeProvider(id: ProviderId, opts: { model?: string } = {}): LlmProvider {
   const make = factories[id];
   if (!make) throw new Error(`unknown provider "${id}" (expected one of ${PROVIDER_IDS.join(", ")})`);
-  return make(opts.model || undefined);
+  return make(id === "codex-cli" ? opts.model : opts.model || undefined);
 }
 
 /**
@@ -83,11 +83,21 @@ export class ProviderChain implements Omit<LlmProvider, "id" | "billing" | "tran
    * Like structured(), and says which provider answered. The provider travels
    * with the result, so simultaneous requests can't report each other's.
    */
-  async structuredWithProvider<T extends z.ZodType>(req: StructuredRequest<T>): Promise<{ value: z.infer<T>; provider: ProviderId }> {
+  async structuredWithProvider<T extends z.ZodType>(req: StructuredRequest<T>): Promise<
+    { value: z.infer<T>; provider: ProviderId } & ModelSource
+  > {
     const errors: string[] = [];
     for (const p of this.providers) {
       try {
-        return { value: await p.structured(req), provider: p.id };
+        let model = p.model ?? null;
+        const value = await p.structured({
+          ...req,
+          onUsage: (usage) => {
+            model = usage.model || model;
+            req.onUsage?.(usage);
+          },
+        });
+        return { value, provider: p.id, model, reasoningEffort: p.reasoningEffort ?? null };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         errors.push(msg);

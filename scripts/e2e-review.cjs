@@ -29,7 +29,9 @@ const server = http.createServer((req, res) => {
       const input = JSON.parse(raw);
       reviewCalls.push(input);
       if (failReview) { res.writeHead(503, { "content-type": "application/json" }); return res.end('{"error":"review service unavailable"}'); }
-      res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ...engine.rulesReviewResult(input, input.fullTrace), source: "mock-review-provider" }));
+      const sourceDetails = { provider: "codex-cli", model: "gpt-6-luna", reasoningEffort: "low" };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ...engine.rulesReviewResult(input, input.fullTrace), source: sourceDetails.provider, sourceDetails }));
     });
     return;
   }
@@ -93,10 +95,17 @@ const openShot = async (page, id, selector) => {
     await waitForPage(async (id) => !!(await S.api.shot(id))?.review, shotId);
     const stored = await evalPage(async (id) => S.api.shot(id), shotId);
     check(stored.review.source === "rules" && stored.review.review.askTaste, "AI off uses shot checks and keeps taste explicitly missing");
+    check(stored.review.sourceDetails?.provider === "rules" && stored.review.sourceDetails.model === null &&
+      stored.review.sourceDetails.reasoningEffort === null, "local review stores rules provenance");
     check(reviewCalls.length === 0, "AI off sends no review request to the server");
     let raw = await (await fetch(`${decaid}/api/v1/shots/${encodeURIComponent(shotId)}`)).json();
     check(raw.annotations.extras.thirdParty.keep === "plugin-value" && raw.annotations.extras.crema.keep === "existing-crema-data", "review preserves Decaid and Crema annotation extras");
 
+    // Older saved reviews have the same format version without source details.
+    await evalPage(async (id) => {
+      const { sourceDetails, ...legacy } = (await S.api.shot(id)).review;
+      await S.api.annotate(id, { extras: { crema: { review: legacy } } });
+    }, shotId);
     // Reload at phone size; the same Decaid record is used by both surfaces.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
@@ -105,6 +114,8 @@ const openShot = async (page, id, selector) => {
     await page.waitForFunction((id) => S.shots.some((s) => s.id === id), shotId);
     await openShot(page, shotId, "#detailReview");
     const reopenedLabels = await page.locator("#detailReview .label").allTextContents();
+    check(!(await evalPage(async (id) => (await S.api.shot(id)).review.sourceDetails, shotId)),
+      "older saved review can be read without source details");
     check(await page.locator("#detailReview .coach-headline").count() === 1 && reopenedLabels.at(-1) === "What to try" &&
       !reopenedLabels.includes("Your tasting") && !reopenedLabels.includes("Compared with your recent shots"),
       "saved coach review reappears on the phone and omits missing taste and history");
@@ -131,10 +142,13 @@ const openShot = async (page, id, selector) => {
     await page.click("#reviewDetail");
     await serverReview;
     check(reviewCalls.length === 1, "AI enabled sends one explicit review request");
-    await waitForPage(async (id) => (await S.api.shot(id))?.review?.source === "mock-review-provider", shotId);
+    await waitForPage(async (id) => (await S.api.shot(id))?.review?.source === "codex-cli", shotId);
     check(reviewCalls[0].profile.title === "Adaptive v2" && reviewCalls[0].targetYieldG === 36, "server review receives the completed shot's recorded profile and target");
     check(reviewCalls[0].feedback?.sourBitter === 0 && reviewCalls[0].feedback?.body === 0 && reviewCalls[0].points.some((p) => p.p === null && p.w === null), "both rapid taste taps arrive, while missing measurements stay null");
     raw = await (await fetch(`${decaid}/api/v1/shots/${encodeURIComponent(shotId)}`)).json();
+    const savedSource = raw.annotations.extras.crema.review.sourceDetails;
+    check(savedSource?.provider === "codex-cli" && savedSource.model === "gpt-6-luna" && savedSource.reasoningEffort === "low",
+      "the saved Decaid review retains its Codex model and reasoning effort");
     check(raw.annotations.extras.thirdParty.keep === "plugin-value" && raw.annotations.extras.crema.keep === "existing-crema-data" && raw.annotations.extras.crema.sourBitter === 0 && raw.annotations.extras.crema.body === 0, "rapid taste updates preserve each other and unrelated extras");
     check(JSON.stringify(await evalPage(() => S.api.machine.recipe())) === JSON.stringify(machineRecipe), "review leaves the loaded machine recipe unchanged");
 

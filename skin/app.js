@@ -799,7 +799,8 @@ function makeLiveApi(conn) {
         catch (e) { console.warn("AI shot review failed; using the rules review", e); }
       }
       if (!result?.coach || !result.curve || !result.taste || !result.review || result.evidence?.version !== E.REVIEW_EVIDENCE_VERSION) result = E.rulesReviewResult(input, fullTrace);
-      const saved = { ...result, version: E.SHOT_REVIEW_VERSION, createdAt: new Date().toISOString() };
+      const sourceDetails = result.sourceDetails ?? { provider: result.source, model: null, reasoningEffort: null };
+      const saved = { ...result, sourceDetails, version: E.SHOT_REVIEW_VERSION, createdAt: new Date().toISOString() };
       const crema = { review: saved };
       if (feedback?.sourBitter != null) crema.sourBitter = feedback.sourBitter;
       if (feedback?.body != null) crema.body = feedback.body;

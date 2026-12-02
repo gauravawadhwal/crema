@@ -44,6 +44,12 @@ The round plan is a JSON object with these fields.
 | `sandbox` | Absolute `home`, `quotaBinary`, and matching `codexProfile` and/or `claudeProfile`. Set `timeoutMs` per subprocess. |
 | `budget` | `maxTokens` and `quota` keyed by `codex`, `claude` or `agy`. Each vendor budget contains `maxShortPp`, `maxWeeklyPp`, `reserveShortPp`, `reserveWeeklyPp`, `shortPpPerCall` and `weeklyPpPerCall`. Use percentage points of the full relevant allowance. |
 
+For a `codex-cli` subject, omitted `model` and `effort` come from
+`CODEX_MODEL` and `CODEX_REASONING_EFFORT` or Crema's production defaults
+of `gpt-6-luna` and `low`. The iteration loop accepts `low`, `medium` and
+`high`. It records the resolved subject pins in both dev and locked reports
+and checks that they match before opening the locked panel.
+
 Antigravity quota is read in the same isolated evaluator home using
 `quota-axi --provider agy`. The meter observes the quota windows for all
 Antigravity models pinned in the plan and reserves against each of those

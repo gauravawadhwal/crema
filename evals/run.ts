@@ -67,14 +67,21 @@ function git() {
   }
 }
 
-function parseSubject(spec: string, model?: string): { subject: Subject; name: string; provider: string; model: string | null; settings: string } {
+function parseSubject(spec: string, model?: string): { subject: Subject; name: string; provider: string; model: string | null; reasoningEffort?: string; settings: string } {
   if (spec === "rules") return { subject: { kind: "rules" }, name: "rules", provider: "rules", model: null, settings: digest(["rules"]) };
   const [id, inlineModel] = spec.split(":");
   if (!isEvalProviderId(id)) throw new Error(`unknown provider ${id}; expected ${EVAL_PROVIDER_IDS.join(", ")} or rules`);
   const provider = makeEvalProvider(id, model ?? inlineModel);
-  const effort = id === "codex-cli" ? process.env.CODEX_REASONING_EFFORT ?? null : null;
-  return { subject: { kind: "llm", provider }, settings: digest([id, provider.model ?? null, effort]), name: provider.model ? `${id}:${provider.model}` : id, provider: id, model: provider.model ?? null };
+  return {
+    subject: { kind: "llm", provider },
+    settings: digest([id, provider.model ?? null, provider.reasoningEffort ?? null]),
+    name: provider.model ? `${id}:${provider.model}` : id,
+    provider: id, model: provider.model ?? null, reasoningEffort: provider.reasoningEffort,
+  };
 }
+
+const subjectLabel = ({ name, reasoningEffort }: ReturnType<typeof parseSubject>) =>
+  reasoningEffort ? `${name} (reasoning effort ${reasoningEffort})` : name;
 
 function matches(task: TaskName, c: { id: string; tags: string[]; split: string; live?: boolean }) {
   if (c.live && !args.live) return false;
@@ -142,6 +149,7 @@ if (args.regrade) {
     const provider = j.subject.provider;
     await pool(records, concurrency, (r) => rejudge(file.meta.task, r, provider, file.meta.task === "review" ? cases.get(r.caseId) as ReviewCase : undefined));
     file.meta.judge = j.name;
+    file.meta.judgeReasoningEffort = j.reasoningEffort;
     file.meta.judgeSettings = j.settings;
   }
   for (const r of records) r.grade = gradeRecord(file.meta.task, cases.get(r.caseId), r);
@@ -161,7 +169,8 @@ if (args.regrade) {
 
 const tasks: TaskName[] = args.task === "all" ? [...TASKS] : [args.task as TaskName];
 for (const t of tasks) if (!TASKS.includes(t)) throw new Error(`unknown task ${t}`);
-const { subject, name, provider, model, settings } = parseSubject(args.provider!, args.model);
+const selection = parseSubject(args.provider!, args.model);
+const { subject, name, provider, model, reasoningEffort, settings } = selection;
 const judge = args.judge ? parseSubject(args.judge) : null;
 if (judge && judge.subject.kind !== "llm") throw new Error("--judge needs a model provider");
 if (args.split && !["dev", "holdout"].includes(args.split)) throw new Error("--split must be dev or holdout");
@@ -187,7 +196,7 @@ for (const task of tasks) {
   const jobs = cases.flatMap((c) => Array.from({ length: repeats }, (_, repeat) => ({ c, repeat })));
   const manifest = makeEvalManifest(cases.map(c => legacyCaseDigests(task, c, inputDate)),
     jobs.map(({ c, repeat }) => ({ caseId: c.id, repeat })), scorerFingerprint("legacy"));
-  console.log(`\n${task}: ${cases.length} cases × ${repeats} on ${name}${judge ? `, judged by ${judge.name}` : ""}`);
+  console.log(`\n${task}: ${cases.length} cases × ${repeats} on ${subjectLabel(selection)}${judge ? `, judged by ${subjectLabel(judge)}` : ""}`);
   let done = 0;
   const records: RunRecord[] = await pool(jobs, concurrency, async ({ c, repeat }) => {
     const r = await runCase(task, c, subject, repeat, { today: inputDate, judge: judge?.subject.kind === "llm" ? judge.subject.provider : undefined });
@@ -204,7 +213,9 @@ for (const task of tasks) {
   const prompts: ResultsFile["meta"]["prompts"] = {};
   for (const r of records) for (const call of [...r.calls, ...(r.judgeCalls ?? [])]) if (SYSTEM_PROMPTS.has(call.systemHash)) prompts[call.systemHash] = SYSTEM_PROMPTS.get(call.systemHash)!;
   const file: ResultsFile = {
-    meta: { task, subject: name, provider, model, judge: judge?.name ?? null, judgeSettings: judge?.settings ?? null, subjectSettings: settings, startedAt: today.toISOString(), git: git(), repeats, inputDate: inputDate.toISOString(), manifest, filter: args.filter ?? args.split ?? (task === "review" ? "dev" : null), prompts, label: args.label },
+    meta: { task, subject: name, provider, model, reasoningEffort, judge: judge?.name ?? null, judgeReasoningEffort: judge?.reasoningEffort,
+      judgeSettings: judge?.settings ?? null, subjectSettings: settings, startedAt: today.toISOString(), git: git(), repeats,
+      inputDate: inputDate.toISOString(), manifest, filter: args.filter ?? args.split ?? (task === "review" ? "dev" : null), prompts, label: args.label },
     summary: summarize(task, records),
     records,
   };

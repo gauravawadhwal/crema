@@ -9,7 +9,9 @@ export interface RunMeta {
   subject: string;
   provider: string;
   model: string | null;
+  reasoningEffort?: string;
   judge: string | null;
+  judgeReasoningEffort?: string;
   startedAt: string;
   git: { commit: string; dirty: boolean };
   repeats: number;
@@ -228,6 +230,8 @@ export function markdownReport(f: ResultsFile): string {
   lines.push(`# Eval: ${m.task} · ${m.subject}${m.label ? ` · ${m.label}` : ""}`, "");
   lines.push(`${m.startedAt} · commit ${m.git.commit.slice(0, 8)}${m.git.dirty ? " (uncommitted changes)" : ""} · ${s.cases} cases × ${m.repeats} repeats${m.filter ? ` · filter ${m.filter}` : ""}${m.judge ? ` · judge ${m.judge}` : ""}`, "");
   lines.push(`Prompts: ${Object.entries(m.prompts).map(([h, p]) => `${p.schemaName} ${h}`).join(", ") || "none (no model calls)"}`, "");
+  if (m.reasoningEffort) lines.push(`Subject reasoning effort \`${m.reasoningEffort}\``, "");
+  if (m.judgeReasoningEffort) lines.push(`Judge reasoning effort \`${m.judgeReasoningEffort}\``, "");
   lines.push("| Metric | Value |", "|---|---|");
   lines.push(`| Pass rate | **${pct(s.passRate)}%** (95% CI ${pct(s.passCI[0])}–${pct(s.passCI[1])}%) |`);
   if (m.repeats > 1) lines.push(`| Passed every repeat | ${pct(s.passAllRepeats)}% of cases |`);

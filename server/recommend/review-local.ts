@@ -1,3 +1,4 @@
+import type { ModelSource } from "../llm/types.js";
 import { stoppedEarly, type ShotFacts } from "../profiles/analysis.js";
 import type { CoachReviewResult, CurveReview, ReviewInput, ShotReviewData } from "./review-types.js";
 import type { CoachMechanics, DialInAdvice } from "../schema.js";
@@ -218,9 +219,12 @@ export function rulesCurveReview(stage: CurveStageInput): CurveReview {
   };
 }
 
+export const rulesReviewSource: ModelSource = { provider: "rules", model: null, reasoningEffort: null };
+
 /** Keep the original review fields usable by older skins and saved reports. */
-export function finishReview(input: ReviewInput, stage: CurveStageInput, curve: CurveReview, source: string,
-  notes?: Parameters<typeof alignTaste>[2], mechanics = rulesCoachMechanics(stage, curve), repeat = repeatRecommendation(stage)): CoachReviewResult {
+export function finishReview(input: ReviewInput, stage: CurveStageInput, curve: CurveReview, source: ModelSource,
+  notes?: NonNullable<Parameters<typeof alignTaste>[2]> & { source: ModelSource }, mechanics = rulesCoachMechanics(stage, curve),
+  repeat = repeatRecommendation(stage)): CoachReviewResult {
   const knownEspresso = stage.profile === "espresso";
   const hiddenCap = stage.evidence.analysis.facts.phaseEvidence.phases.some(p => p.hiddenFlowPlateau);
   const { alignment, nextShot, askTaste } = alignTaste(input, curve, notes, knownEspresso, hiddenCap);
@@ -234,15 +238,19 @@ export function finishReview(input: ReviewInput, stage: CurveStageInput, curve: 
   const summary = [curve.summary, curve.history, curve.timing, curve.narrative?.text, alignment.summary,
     coachConflict ? `${recommendation.action} ${recommendation.compare}` : legacyNextShot ? null : alignment.check].filter(Boolean).join(" ");
   const review = { summary, issues: curve.issues, wentWell: curve.wentWell, confidence: curve.confidence, nextShot: legacyNextShot, askTaste };
-  return { review, curve, taste: alignment, coach: { ...mechanics, taste, recommendation }, source, evidence: projectReviewEvidence(stage.evidence) };
+  return {
+    review, curve, taste: alignment, coach: { ...mechanics, taste, recommendation },
+    source: source.provider, sourceDetails: { ...source, ...(notes && { notes: notes.source }) },
+    evidence: projectReviewEvidence(stage.evidence),
+  };
 }
 
 export function rulesReview(input: ReviewInput, evidence = buildReviewEvidence(input)): ShotReviewData {
   const stage = curveStageInput(input, evidence);
-  return finishReview(input, stage, rulesCurveReview(stage), "rules").review;
+  return finishReview(input, stage, rulesCurveReview(stage), rulesReviewSource).review;
 }
 
 export function rulesReviewResult(input: ReviewInput, fullTrace?: FullReviewTrace): CoachReviewResult {
   const stage = curveStageInput(input, buildReviewEvidence(input, fullTrace));
-  return finishReview(input, stage, rulesCurveReview(stage), "rules");
+  return finishReview(input, stage, rulesCurveReview(stage), rulesReviewSource);
 }

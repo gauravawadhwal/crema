@@ -1,12 +1,13 @@
 import { z } from "zod";
 import type { ProviderChain } from "../llm/index.js";
+import type { ModelSource } from "../llm/types.js";
 import type { PhaseLandmark } from "../profiles/phase-evidence.js";
 import { DialInAdvice, type CoachMechanics } from "../schema.js";
 import { rulesCoachMechanics } from "./review-coach.js";
 import { repeatRecommendation } from "./review-coach-taste.js";
 import { reviewCurveSection } from "./review-curve.js";
 import { buildReviewEvidence, fullReviewTrace, projectReviewEvidence, type FullReviewTrace } from "./review-evidence.js";
-import { curveStageInput, finishReview, rulesCurveReview, type CurveStageInput } from "./review-local.js";
+import { curveStageInput, finishReview, rulesCurveReview, rulesReviewSource, type CurveStageInput } from "./review-local.js";
 import { grindAdvice, groundedNotes, reviewNotes, validNotesAdvice, type NotesInterpretation } from "./review-taste.js";
 import type { CoachReviewResult, CurveReview, ReviewInput } from "./review-types.js";
 
@@ -104,7 +105,7 @@ async function narrateCurve(llm: ProviderChain, stage: CurveStageInput, curve: C
     return raw;
   }, CurveNarrative);
   try {
-    const { value, provider } = await llm.structuredWithProvider({ system: CURVE_SYSTEM, prompt, schema, schemaName: "CurveNarrative" });
+    const { value, ...source } = await llm.structuredWithProvider({ system: CURVE_SYSTEM, prompt, schema, schemaName: "CurveNarrative" });
     const accepted = new Map<string, string>();
     for (const row of value.rewrites) {
       const draft = Object.hasOwn(slots, row.slot) ? slots[row.slot] : undefined;
@@ -112,7 +113,7 @@ async function narrateCurve(llm: ProviderChain, stage: CurveStageInput, curve: C
       const rejection = !draft ? "unknown slot" : accepted.has(row.slot) ? "duplicate slot" : !sentence ? "empty text" : null;
       if (rejection) {
         console.warn("review: rejected coach rewrite", {
-          provider, slot: draft ? row.slot : "<unknown>", reason: rejection, sample: coachLogSample(row.text, draft),
+          provider: source.provider, slot: draft ? row.slot : "<unknown>", reason: rejection, sample: coachLogSample(row.text, draft),
         });
         continue;
       }
@@ -126,21 +127,21 @@ async function narrateCurve(llm: ProviderChain, stage: CurveStageInput, curve: C
       // were omitted from the prompt or the model returned different IDs.
       evidenceIds: [...new Set(curveSlots.flatMap(slot => slots[slot].evidenceIds))],
     } : null;
-    return { narrative, source: !accepted.size && value.rewrites.length ? "rules" : provider };
+    return { narrative, source: !accepted.size && value.rewrites.length ? rulesReviewSource : source };
   } catch (error) {
     console.warn(`review: using measured summary: ${(error as Error).message}`, coachResponseSample(response, slots));
-    return { narrative: null, source: "rules" };
+    return { narrative: null, source: rulesReviewSource };
   }
 }
 
-async function interpretNotes(llm: ProviderChain, notes: string, input: Pick<ReviewInput, "installedProfiles" | "grindStep">, curve: CurveReview, knownEspresso: boolean): Promise<NotesInterpretation | undefined> {
+async function interpretNotes(llm: ProviderChain, notes: string, input: Pick<ReviewInput, "installedProfiles" | "grindStep">, curve: CurveReview, knownEspresso: boolean): Promise<(NotesInterpretation & { source: ModelSource }) | undefined> {
   try {
     const prompt = [
       `CURVE CONTEXT:\n${JSON.stringify({ finer: curve.finer, coarser: curve.coarser, knownEspresso })}`,
       ...(input.grindStep === undefined ? [] : [`NEXT SHOT GRINDER:\n${JSON.stringify({ grindStep: input.grindStep })}`]),
       `USER TASTE NOTES:\n${JSON.stringify(notes)}`,
     ].join("\n\n");
-    const { report } = await llm.structured({ system: NOTES_SYSTEM, prompt, schema: NotesNarrative, schemaName: "ReviewNotes" });
+    const { value: { report }, ...source } = await llm.structuredWithProvider({ system: NOTES_SYSTEM, prompt, schema: NotesNarrative, schemaName: "ReviewNotes" });
     if (!report || !groundedNotes(notes, report.notesEvidence)) return;
     const { notesTaste, notesEvidence, adjustment } = report;
     let nextShot: DialInAdvice | null = null;
@@ -153,7 +154,7 @@ async function interpretNotes(llm: ProviderChain, notes: string, input: Pick<Rev
       if ((grindDelta !== "same" || yieldDeltaG !== 0 || tempDeltaC !== 0) &&
           validNotesAdvice({ ...adjustment, change: advice.change, reasoning: reason }, input, knownEspresso)) nextShot = advice;
     }
-    return { notesEvidence, notesTaste, nextShot };
+    return { notesEvidence, notesTaste, nextShot, source };
   } catch (error) {
     console.warn(`review: using saved note without interpretation: ${(error as Error).message}`);
   }
@@ -174,7 +175,7 @@ export async function reviewShot(llm: ProviderChain, input: ReviewInput, fullTra
   const { metrics } = evidence.analysis;
   const { narrative, source } = metrics.enoughTelemetry || metrics.observedWindows > 0
     ? await narrateCurve(llm, stage, mechanical, coach, reviewCurveSection(input.points, landmarks, options?.pointBudget), check)
-    : { narrative: null, source: "rules" };
+    : { narrative: null, source: rulesReviewSource };
   const curve = Object.freeze({ ...mechanical, narrative });
   const notes = reviewNotes(input);
   const interpreted = notes && input.feedback?.sourBitter == null && input.feedback?.body == null

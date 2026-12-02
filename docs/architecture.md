@@ -192,7 +192,7 @@ BeanInfo ──► rules baseline (roast, rest, grind hint)                     
 `server/profiles/analysis.ts` computes conservative observations from recorded
 samples. The browser and server share the review rules. One Review action
 validates a bounded `ReviewInput` at `POST /api/review` and returns
-`{coach, review, curve, taste, source, evidence}`. The mechanical stage produces
+`{coach, review, curve, taste, source, sourceDetails, evidence}`. The mechanical stage produces
 a headline, verdicts for planned phases and temperature, notable points,
 hedged hypotheses and a relevant history comparison. An optional provider call
 can rewrite the headline, coach sentences and comparison wording for a repeat.
@@ -254,9 +254,12 @@ Grinder labels are recorded context and changes in the label cannot establish
 the cause of a difference.
 
 New saved reviews use version 4 at `annotations.extras.crema.review`. They carry
-the coach sections and keep the flat review for earlier skins. Versions 1 to 3
-render their saved fields. Reopening a shot reads its saved review. Review
-again explicitly replaces it.
+the coach sections and keep the flat review for earlier skins. `sourceDetails`
+records the curve provider, model and reasoning effort. It records a separate
+`notes` source when a provider's taste-note interpretation contributes to the
+result. Rules reviews use the provider name `rules`. Model and effort are null
+when unavailable or inapplicable. Older reviews render from their saved fields.
+Reopening a shot reads its saved review. Review again explicitly replaces it.
 The legacy `/api/dialin` now also returns source so provider failures cannot be
 mislabelled as AI answers.
 
