@@ -205,8 +205,9 @@ Subscription CLIs suit a personal installation. Use API keys for anything shared
 
 For Codex overrides, use a model identifier available to your account and a
 reasoning effort it supports. Crema accepts `none`, `minimal`, `low`, `medium`,
-`high`, `xhigh`, `max`, and `ultra`. Invalid model identifier syntax, invalid
-effort names and empty overrides are configuration errors.
+`high`, `xhigh`, `max`, and `ultra`. Blank values count as unset and use the
+defaults. Invalid model identifier syntax and invalid effort names are
+configuration errors.
 
 To check a provider works, search for a coffee (no photo needed):
 
