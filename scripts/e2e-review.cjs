@@ -12,7 +12,12 @@ const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const base = 23800 + Math.floor(Math.random() * 500);
 const MOCK = base, SKIN = base + 1;
-let failReview = false, supportsCurveReview = true, reviewCalls = [];
+let failReview = false, supportsCurveReview = true, configFails = false, reviewCalls = [];
+let configProviders = [
+  { id: "codex-cli", billing: "ChatGPT subscription (via Codex CLI)", model: "gpt-6.1-terra", reasoningEffort: "medium" },
+  { id: "claude-cli", billing: "Claude subscription", model: "opus" },
+];
+let reviewSourceDetails = { provider: "codex-cli", model: "gpt-6.1-terra", reasoningEffort: "medium" };
 const proc = spawn("npx", ["tsx", "dev/mock-decaid.ts"], { cwd: root, env: { ...process.env, PORT: String(MOCK) }, stdio: ["ignore", "pipe", "pipe"], detached: true });
 const ready = new Promise((resolve, reject) => {
   const t = setTimeout(() => reject(new Error("mock Decaid did not start")), 20000);
@@ -23,13 +28,17 @@ vm.runInNewContext(fs.readFileSync(path.join(root, "skin", "engine.js"), "utf8")
 const engine = engineContext.CremaEngine;
 const server = http.createServer((req, res) => {
   const pathname = new URL(req.url, "http://localhost").pathname;
-  if (pathname === "/api/config") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ crema: true, shotReviewVersion: supportsCurveReview ? engine.SHOT_REVIEW_VERSION : 3, decaidUrl: `http://localhost:${MOCK}` })); }
+  if (pathname === "/api/config") {
+    if (configFails) { res.writeHead(503, { "content-type": "application/json" }); return res.end('{"error":"unavailable"}'); }
+    res.writeHead(200, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ crema: true, shotReviewVersion: supportsCurveReview ? engine.SHOT_REVIEW_VERSION : 3, providers: configProviders, decaidUrl: `http://localhost:${MOCK}` }));
+  }
   if (pathname === "/api/review" && req.method === "POST") {
     let raw = ""; req.on("data", (x) => raw += x); req.on("end", () => {
       const input = JSON.parse(raw);
       reviewCalls.push(input);
       if (failReview) { res.writeHead(503, { "content-type": "application/json" }); return res.end('{"error":"review service unavailable"}'); }
-      const sourceDetails = { provider: "codex-cli", model: "gpt-6.1-terra", reasoningEffort: "medium" };
+      const sourceDetails = reviewSourceDetails;
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ...engine.rulesReviewResult(input, input.fullTrace), source: sourceDetails.provider, sourceDetails }));
     });
@@ -97,6 +106,8 @@ const openShot = async (page, id, selector) => {
     check(stored.review.source === "rules" && stored.review.review.askTaste, "AI off uses shot checks and keeps taste explicitly missing");
     check(stored.review.sourceDetails?.provider === "rules" && stored.review.sourceDetails.model === null &&
       stored.review.sourceDetails.reasoningEffort === null, "local review stores rules provenance");
+    const rulesFooter = await page.locator("#detailReview .review-foot").evaluate((el) => ({ text: el.textContent, title: el.getAttribute("title") }));
+    check(rulesFooter.text === "Written with Crema rules" && rulesFooter.title === "rules", "local review renders the Crema rules footer at tablet width", JSON.stringify(rulesFooter));
     check(reviewCalls.length === 0, "AI off sends no review request to the server");
     let raw = await (await fetch(`${decaid}/api/v1/shots/${encodeURIComponent(shotId)}`)).json();
     check(raw.annotations.extras.thirdParty.keep === "plugin-value" && raw.annotations.extras.crema.keep === "existing-crema-data", "review preserves Decaid and Crema annotation extras");
@@ -119,6 +130,7 @@ const openShot = async (page, id, selector) => {
     check(await page.locator("#detailReview .coach-headline").count() === 1 && reopenedLabels.at(-1) === "What to try" &&
       !reopenedLabels.includes("Your tasting") && !reopenedLabels.includes("Compared with your recent shots"),
       "saved coach review reappears on the phone and omits missing taste and history");
+    check((await page.textContent("#detailReview .review-foot")) === "Written with Crema rules", "older saved rules review without sourceDetails renders the rules footer on phone");
     await page.goto(`http://localhost:${SKIN}/?full&decaid=${encodeURIComponent(decaid)}#shots`);
     await page.waitForFunction((id) => S.shots.some((s) => s.id === id), manualId);
     await openShot(page, manualId, "#reviewDetail");
@@ -149,6 +161,29 @@ const openShot = async (page, id, selector) => {
     const savedSource = raw.annotations.extras.crema.review.sourceDetails;
     check(savedSource?.provider === "codex-cli" && savedSource.model === "gpt-6.1-terra" && savedSource.reasoningEffort === "medium",
       "the saved Decaid review retains its Codex model and reasoning effort");
+    const terraFooter = await page.locator("#detailReview .review-foot").evaluate((el) => ({ text: el.textContent, title: el.getAttribute("title") }));
+    check(terraFooter.text === "Written by Terra · medium" && terraFooter.title === "codex-cli · gpt-6.1-terra · medium",
+      "Terra review renders model and effort footer with raw tooltip on phone", JSON.stringify(terraFooter));
+    // Verify other provenance footers (Luna, mixed curve + notes, older Codex v1-v3, unknown omitted) in Shots detail.
+    const footerChecks = await evalPage((id) => {
+      const shot = S.shots.find((s) => s.id === id);
+      const renderFoot = (review) => {
+        const box = document.createElement("div");
+        box.innerHTML = reviewHtml(review, shot);
+        const foot = box.querySelector(".review-foot");
+        return foot ? { text: foot.textContent, title: foot.getAttribute("title") } : null;
+      };
+      return {
+        luna: renderFoot({ ...shot.review, source: "codex-cli", sourceDetails: { provider: "codex-cli", model: "gpt-6-luna", reasoningEffort: "low" } }),
+        mixed: renderFoot({ ...shot.review, source: "codex-cli", sourceDetails: { provider: "codex-cli", model: "gpt-6.1-terra", reasoningEffort: "medium", notes: { provider: "claude-cli", model: "claude-opus-5-5", reasoningEffort: null } } }),
+        legacyV2: renderFoot({ version: 2, source: "codex-cli", review: shot.review.review, evidence: shot.review.evidence, createdAt: shot.review.createdAt }),
+        unknown: renderFoot({ ...shot.review, source: "", sourceDetails: undefined }),
+      };
+    }, shotId);
+    check(footerChecks.luna?.text === "Written by Luna · low" && footerChecks.luna?.title === "codex-cli · gpt-6-luna · low", "Luna footer wording and tooltip", JSON.stringify(footerChecks.luna));
+    check(footerChecks.mixed?.text === "Written by Terra · medium · notes by Claude Opus 5.5" && footerChecks.mixed?.title === "curve: codex-cli · gpt-6.1-terra · medium; notes: claude-cli · claude-opus-5-5", "mixed curve + notes footer wording and tooltip", JSON.stringify(footerChecks.mixed));
+    check(footerChecks.legacyV2?.text === "Written by Codex" && footerChecks.legacyV2?.title === "codex-cli", "legacy v2 review renders provider footer", JSON.stringify(footerChecks.legacyV2));
+    check(footerChecks.unknown === null, "unknown source omits footer instead of guessing", JSON.stringify(footerChecks.unknown));
     check(raw.annotations.extras.thirdParty.keep === "plugin-value" && raw.annotations.extras.crema.keep === "existing-crema-data" && raw.annotations.extras.crema.sourBitter === 0 && raw.annotations.extras.crema.body === 0, "rapid taste updates preserve each other and unrelated extras");
     check(JSON.stringify(await evalPage(() => S.api.machine.recipe())) === JSON.stringify(machineRecipe), "review leaves the loaded machine recipe unchanged");
 
@@ -234,6 +269,7 @@ const openShot = async (page, id, selector) => {
     check(reviewCalls.length === 2, "Review again makes one server request");
     await waitForPage(async (id) => (await S.api.shot(id))?.review?.source === "rules", shotId);
     check(true, "server failure falls back to saved rules review");
+    check((await page.textContent("#detailReview .review-foot")) === "Written with Crema rules", "server failure fallback renders Crema rules footer");
     const final = await evalPage(async (id) => S.api.shot(id), shotId);
     check(final.review?.review?.summary && final.review.version === 4 && final.review.coach && final.review.curve && final.review.taste && final.review.evidence?.version === 1 && final.review.createdAt, "review envelope stores version, result, source and time");
     supportsCurveReview = false;
@@ -335,8 +371,80 @@ const openShot = async (page, id, selector) => {
     await page.setViewportSize({ width: 1340, height: 800 });
     check((await page.locator('#liveChart').boundingBox()).height >= 190, "finished chart is at least 190 px at tablet size");
     await page.screenshot({ path: "/tmp/crema-ws5-after-shot.png" });
+    await evalPage(() => {
+      const fixture = S.shots.find((shot) => shot.id === "after-shot-apply");
+      fixture.review = { ...fixture.review, source: "codex-cli", sourceDetails: { provider: "codex-cli", model: "gpt-6.1-terra", reasoningEffort: "medium" } };
+      showAfterShot(fixture, [], {});
+    });
+    const afterFootTablet = await page.locator("#reviewBox .review-foot").evaluate((el) => ({ text: el.textContent, title: el.getAttribute("title") }));
+    check(afterFootTablet.text === "Written by Terra · medium" && afterFootTablet.title === "codex-cli · gpt-6.1-terra · medium", "Brew after-shot review shows Terra footer at tablet width", JSON.stringify(afterFootTablet));
+    await page.setViewportSize({ width: 390, height: 844 });
+    check((await page.textContent("#reviewBox .review-foot")) === "Written by Terra · medium", "Brew after-shot review shows Terra footer at phone width");
+
+    // Settings "Active AI model" block + live /api/config refresh on Settings open and recheck (phone & tablet).
+    const readAiBlock = () => page.locator("#aiModelRow").evaluate((el) => ({
+      pill: el.querySelector(".pill")?.textContent?.trim(),
+      active: el.querySelector(".ai-model-active")?.textContent?.replace(/\s+/g, " ").trim(),
+      chain: el.querySelector(".ai-chain")?.textContent?.replace(/\s+/g, " ").trim() ?? null,
+      primary: el.querySelector(".ai-chain .primary")?.textContent?.trim() ?? null,
+    }));
+    configProviders = [
+      { id: "codex-cli", billing: "ChatGPT subscription", model: "gpt-6-luna", reasoningEffort: "low" },
+      { id: "claude-cli", billing: "Claude subscription", model: "opus" },
+    ];
+    await page.goto(`http://localhost:${SKIN}/?full&decaid=${encodeURIComponent(decaid)}#settings`);
+    await page.waitForSelector("#aiModelRow", { timeout: 10000 });
+    const phoneLuna = await readAiBlock();
+    check(phoneLuna.pill === "Connected" && phoneLuna.active === "Luna · low effort" && phoneLuna.primary === "codex-cli (gpt-6-luna · low)" && phoneLuna.chain.includes("claude-cli (opus)"),
+      "Settings shows active model, effort, status pill and provider chain on phone", JSON.stringify(phoneLuna));
+    // Server switches model without reloading the page; reopening Settings refreshes /api/config live.
+    configProviders = [
+      { id: "codex-cli", billing: "ChatGPT subscription", model: "gpt-6.1-terra", reasoningEffort: "medium" },
+      { id: "claude-cli", billing: "Claude subscription", model: "opus" },
+      { id: "gemini-api", billing: "Gemini API", model: "gemini-2.5-flash" },
+    ];
+    await page.setViewportSize({ width: 1340, height: 800 });
+    await page.click('[data-view="brew"]');
+    await page.click('[data-view="settings"]');
+    await page.waitForFunction(() => document.querySelector("#aiModelRow .ai-model-active")?.textContent?.includes("Terra"), null, { timeout: 10000 });
+    const tabletTerra = await readAiBlock();
+    check(tabletTerra.pill === "Connected" && tabletTerra.active === "Terra · medium effort" && tabletTerra.primary === "codex-cli (gpt-6.1-terra · medium)" && tabletTerra.chain.includes("gemini-api (gemini-2.5-flash)"),
+      "reopening Settings refreshes /api/config live without reload at tablet width", JSON.stringify(tabletTerra));
+    // Focus recheck refreshes /api/config in the background.
+    configProviders = [{ id: "codex-cli", billing: "ChatGPT subscription", model: "gpt-6-luna", reasoningEffort: "low" }];
+    await evalPage(() => window.dispatchEvent(new Event("focus")));
+    await waitForPage(() => S.api.info.providers?.[0]?.model === "gpt-6-luna");
+    check(true, "recheck refreshes /api/config on focus");
+    // Server goes offline -> Offline pill with Last seen.
+    configFails = true;
+    await evalPage(() => renderSettings());
+    await page.waitForSelector("#aiModelRow", { timeout: 10000 });
+    const offlineBlock = await readAiBlock();
+    check(offlineBlock.pill === "Offline" && offlineBlock.active === "Crema rules · server unreachable" && offlineBlock.chain === "Last seen: codex-cli (gpt-6-luna · low)",
+      "Settings shows Offline and last seen model when server is unreachable", JSON.stringify(offlineBlock));
+    // Older server without model field.
+    configFails = false;
+    configProviders = [{ id: "codex-cli", billing: "ChatGPT subscription" }, { id: "claude-cli", billing: "Claude subscription" }];
+    await evalPage(() => renderSettings());
+    await page.waitForSelector("#aiModelRow", { timeout: 10000 });
+    const legacyCfg = await readAiBlock();
+    check(legacyCfg.pill === "Connected" && legacyCfg.active === "Codex · model not reported" && legacyCfg.primary === "codex-cli",
+      "Settings handles older server config without model field", JSON.stringify(legacyCfg));
+    // AI switched off.
+    await evalPage(async () => S.api.settings.set({ aiEnabled: false }));
+    await evalPage(() => renderSettings());
+    const offBlock = await readAiBlock();
+    check(offBlock.pill === "Off" && offBlock.active === "Crema rules · local only" && offBlock.chain === null,
+      "Settings shows Off and Crema rules when AI is switched off", JSON.stringify(offBlock));
+    await evalPage(async () => S.api.settings.set({ aiEnabled: true }));
+
     // The standalone demo uses the same recorded history contract, even when
     // the prepared recipe has moved on from the shot being reviewed.
+    await page.goto(`http://localhost:${SKIN}/?demo&full#settings`);
+    await page.waitForSelector("#aiModelRow", { timeout: 10000 });
+    const demoSettingsBlock = await readAiBlock();
+    check(demoSettingsBlock.pill === "Demo" && demoSettingsBlock.active === "Simulated · rules reviews",
+      "Demo Settings shows Demo pill and simulated rules reviews", JSON.stringify(demoSettingsBlock));
     await page.goto(`http://localhost:${SKIN}/?demo&full#shots`);
     await page.waitForFunction(() => S.api?.demo && S.shelfLoaded);
     const demoHistory = await evalPage(async () => {

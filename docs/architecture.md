@@ -122,7 +122,7 @@ Both must provide:
 
 | Member | Purpose |
 |---|---|
-| `demo`, `info.{providers, voice, decaidUrl, server, serverError}` | Mode and display info |
+| `demo`, `info.{providers, voice, decaidUrl, server, serverError}`, `refreshConfig()` | Mode, display info and live `/api/config` refresh |
 | `ai.{available, enabled, on, healthy, voice}` | A server is connected; the switch is on; both; the last call succeeded; the server can transcribe voice notes |
 | `settings.get()`, `settings.set(patch)` | App settings. A patch can be an object or a function of the fresh record |
 | `shelf()` | Coffees on the shelf: `{id, batch, info, recipe, recipeSource, photo, productImage, art, weight, remaining, frozen, bestShotId, shots}` |

@@ -41,6 +41,10 @@ var CremaEngine = (() => {
     baseline: () => baseline,
     beanTraits: () => beanTraits,
     findProfile: () => findProfile,
+    formatActiveProvider: () => formatActiveProvider,
+    formatChainProvider: () => formatChainProvider,
+    formatModelName: () => formatModelName,
+    formatReviewSource: () => formatReviewSource,
     fullReviewTrace: () => fullReviewTrace,
     gramsUsed: () => gramsUsed,
     grinderList: () => grinderList,
@@ -3799,6 +3803,176 @@ var CremaEngine = (() => {
     const m = String(message ?? "").trim();
     if (!m || m.length > MAX_PLAIN) return fallback;
     return PATTERNS.some((re) => re.test(m)) ? fallback : m;
+  }
+
+  // server/control/review-source.ts
+  var titleWord = (word) => word ? word[0].toUpperCase() + word.slice(1).toLowerCase() : "";
+  var trimOrNull = (value) => {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    return trimmed || null;
+  };
+  var primaryModel = (model) => {
+    const raw = trimOrNull(model);
+    if (!raw) return null;
+    const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    if (!parts.length) return null;
+    return parts.find((p) => !/haiku/i.test(p)) ?? parts[0];
+  };
+  var isRulesProvider = (provider) => {
+    const raw = trimOrNull(provider);
+    return !!raw && /rules/i.test(raw);
+  };
+  function formatModelName(provider, model) {
+    if (isRulesProvider(provider)) return "Crema rules";
+    const m = primaryModel(model);
+    if (m) {
+      const gpt = /^gpt-[\d.]+-([a-z][a-z0-9-]*)$/i.exec(m);
+      if (gpt) return gpt[1].split("-").map(titleWord).join(" ");
+      const claude = /^claude-(opus|sonnet|haiku)-(\d+)-(\d+)(?:-\d{8})?$/i.exec(m);
+      if (claude) return `Claude ${titleWord(claude[1])} ${claude[2]}.${claude[3]}`;
+      const bareClaude = /^(opus|sonnet|haiku)$/i.exec(m);
+      if (bareClaude) return `Claude ${titleWord(bareClaude[1])}`;
+      const gemini = /^gemini-([\d.]+)-([a-z0-9-]+)$/i.exec(m);
+      if (gemini) return `Gemini ${gemini[1]} ${gemini[2].split("-").map(titleWord).join(" ")}`;
+      return m;
+    }
+    const key = trimOrNull(provider)?.toLowerCase();
+    if (key === "codex-cli") return "Codex";
+    if (key === "claude-cli" || key === "anthropic-api") return "Claude";
+    if (key === "gemini-api") return "Gemini";
+    if (key === "mock") return "Mock AI";
+    return null;
+  }
+  var formatEntry = (entry) => {
+    if (!entry) return null;
+    const provider = trimOrNull(entry.provider);
+    const model = trimOrNull(entry.model);
+    const rules = isRulesProvider(provider);
+    const name = formatModelName(provider, model);
+    if (!name) return null;
+    const effort = rules ? null : trimOrNull(entry.reasoningEffort);
+    const label = effort ? `${name} \xB7 ${effort}` : name;
+    const raw = [provider, model, effort].filter(Boolean).join(" \xB7 ");
+    return { rules, name, effort, label, raw: raw || label };
+  };
+  function formatReviewSource(saved) {
+    if (!saved) return null;
+    const primaryInput = saved.sourceDetails ? {
+      provider: saved.sourceDetails.provider ?? saved.source ?? null,
+      model: saved.sourceDetails.model ?? null,
+      reasoningEffort: saved.sourceDetails.reasoningEffort ?? null
+    } : saved.source ? { provider: saved.source, model: null, reasoningEffort: null } : null;
+    const curve = formatEntry(primaryInput);
+    if (!curve) return null;
+    const notes = formatEntry(saved.sourceDetails?.notes);
+    const hasDistinctNotes = !!notes && (notes.raw !== curve.raw || notes.label !== curve.label);
+    if (!hasDistinctNotes) {
+      return {
+        text: curve.rules ? "Written with Crema rules" : `Written by ${curve.label}`,
+        title: curve.raw
+      };
+    }
+    return {
+      text: curve.rules ? `Curve by Crema rules \xB7 notes by ${notes.label}` : `Written by ${curve.label} \xB7 notes by ${notes.label}`,
+      title: `curve: ${curve.raw}; notes: ${notes.raw}`
+    };
+  }
+  var formatChainProvider = (provider) => {
+    const details = [trimOrNull(provider.model), trimOrNull(provider.reasoningEffort)].filter(Boolean);
+    return details.length ? `${provider.id} (${details.join(" \xB7 ")})` : provider.id;
+  };
+  function formatActiveProvider(state) {
+    if (!state.enabled) {
+      return {
+        pill: "Off",
+        pillStyle: "plain",
+        active: "Crema rules",
+        detail: "local only",
+        chain: [],
+        chainPrefix: null,
+        highlightFirst: false,
+        hint: "Reviews and profile picks run locally in Crema with no server calls"
+      };
+    }
+    if (state.demo) {
+      return {
+        pill: "Demo",
+        pillStyle: "plain",
+        active: "Simulated",
+        detail: "rules reviews",
+        chain: [],
+        chainPrefix: null,
+        highlightFirst: false,
+        hint: "Demo uses simulated AI recipes; shot reviews run locally with Crema's rules"
+      };
+    }
+    const providers = (state.providers ?? []).filter((p) => !!p && !!trimOrNull(p.id));
+    if (!state.available) {
+      const serverError = trimOrNull(state.serverError);
+      if (serverError) {
+        return {
+          pill: "Offline",
+          pillStyle: "warn",
+          active: "Crema rules",
+          detail: "server unreachable",
+          chain: [`Can't reach ${serverError}`],
+          chainPrefix: null,
+          highlightFirst: false,
+          hint: "Using Crema's rules until the server answers again"
+        };
+      }
+      return {
+        pill: "Local",
+        pillStyle: "plain",
+        active: "Crema rules",
+        detail: "no server connected",
+        chain: [],
+        chainPrefix: null,
+        highlightFirst: false,
+        hint: "Connect a Crema server in Connections to use AI models"
+      };
+    }
+    if (!state.healthy) {
+      return {
+        pill: "Offline",
+        pillStyle: "warn",
+        active: "Crema rules",
+        detail: "server unreachable",
+        chain: providers.length ? [formatChainProvider(providers[0])] : [],
+        chainPrefix: providers.length ? "Last seen: " : null,
+        highlightFirst: false,
+        hint: "Using Crema's rules until the server answers again"
+      };
+    }
+    if (!providers.length) {
+      return {
+        pill: "Connected",
+        pillStyle: "good",
+        active: "Crema rules",
+        detail: "no providers configured",
+        chain: [],
+        chainPrefix: null,
+        highlightFirst: false,
+        hint: "Set LLM_PROVIDERS and CODEX_MODEL on the Crema server"
+      };
+    }
+    const primary = providers[0];
+    const model = trimOrNull(primary.model);
+    const effort = trimOrNull(primary.reasoningEffort);
+    const name = formatModelName(primary.id, model) ?? primary.id;
+    const isMock = primary.id.trim().toLowerCase() === "mock";
+    const missingModel = !model && !isMock && !isRulesProvider(primary.id);
+    return {
+      pill: "Connected",
+      pillStyle: "good",
+      active: name,
+      detail: missingModel ? "model not reported" : effort ? `${effort} effort` : null,
+      chain: providers.map(formatChainProvider),
+      chainPrefix: null,
+      highlightFirst: true,
+      hint: missingModel ? "Update the Crema server to report model and reasoning effort" : "Tried in order. Set with LLM_PROVIDERS and CODEX_MODEL on the Crema server"
+    };
   }
   return __toCommonJS(engine_exports);
 })();

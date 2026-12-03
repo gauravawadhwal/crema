@@ -20,4 +20,5 @@ export {
   adoptPatch, afterStartSent, bagRemaining, gramsUsed, isStarting, loadDecision, near, NOT_READY, reconcileOutcome, recipeMatches,
   mergeRecord, recommendPatch, saveBeanPatch, refetchImagePatch, productImageMessage, pruneNewRows, sameGrind, shotAcrossOnLoss, shotRunning, snapshotDecision, socketFrame, socketLost, startGate, startSettled, startSteps, trackNewRows, waitingForRecipe,
   plainError, steadyWeightFlow, stepProgress, stepTimes, stopReason,
+  formatModelName, formatReviewSource, formatChainProvider, formatActiveProvider,
 } from "./control/index.js";
