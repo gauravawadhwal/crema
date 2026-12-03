@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { parseArgs } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { IsolatedCli, CliPin, isolatedEnv, makeQuotaReader, Sandbox, vendorOf } from "../lib/iteration/providers.js";
 import { processOutput, type Vendor } from "../lib/iteration/runtime.js";
@@ -68,7 +69,14 @@ async function main() {
           if (!pins.every(({ pin }) => ids.has(pin.model))) throw new Limit("Requested Gemini model is not in the authenticated catalog");
         }
         const readQuota = makeQuotaReader(sandbox, cwd, stop, pins.map(({ pin }) => pin));
+        // Profile-only probes bypass quota-axi's cache. Pace Claude's reads
+        // to avoid rate-limiting the usage endpoint between small batches.
+        let lastProbe = 0;
         quota = async () => {
+          if (vendor === "claude" && lastProbe) {
+            await delay(Math.max(0, lastProbe + 120_000 - Date.now()));
+          }
+          lastProbe = Date.now();
           const windows = await readQuota(vendor).catch(() => { throw new Limit("Fresh isolated quota reading unavailable"); });
           run.quota(vendor, windows);
           console.log(JSON.stringify({ vendor, attempts: run.attempts(vendor), quota: windows.map(w => ({
@@ -91,7 +99,7 @@ async function main() {
         const jobs = records.flatMap(record => pins.map(set => ({ ...set, record })))
           .filter(({ record, writer }) => !finished.has(`${record.shot.id}:${writer}`));
         const ceiling = values.pilot ? 2 : CAPS[vendor];
-        const width = values.pilot ? 2 : vendor === "claude" ? 2 : vendor === "agy" ? 4 : 5;
+        const width = values.pilot ? 2 : vendor === "codex" ? 5 : 4;
         let badWaves = 0;
         for (let offset = 0; offset < jobs.length && run.attempts(vendor) < ceiling; offset += width) {
           if (offset) await quota();
