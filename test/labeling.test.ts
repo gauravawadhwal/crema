@@ -79,14 +79,15 @@ describe("read-only requests", () => {
 });
 
 describe("resumable writer", () => {
+  type Meter = Parameters<Parameters<ReviewRun["review"]>[3]>[0];
+  const pin = { provider: "codex-cli", model: "gpt-6.1-terra", effort: "medium", tier: "standard",
+    binary: "/test", cliVersion: "fixture 1", maxCallTokens: 10_000 } satisfies CliPin;
   it("counts a timeout, saves the next answer, resumes without a call and enforces the ceiling", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const dir = directory();
     const dataset = await buildRequests(fixtureSnapshot());
-    const pin = { provider: "codex-cli", model: "gpt-6.1-terra", effort: "medium", tier: "standard",
-      binary: "/test", cliVersion: "fixture 1", maxCallTokens: 10_000 } satisfies CliPin;
     let calls = 0;
-    const build = (meter: Parameters<ReviewRun["review"]>[3] extends (value: infer M) => unknown ? M : never) => ({
+    const build = (meter: Meter) => ({
       id: pin.provider, model: pin.model, billing: "fixture",
       async structured<T extends z.ZodType>(req: StructuredRequest<T>) {
         const value = await meter.call("codex", 1, async () => {
@@ -110,6 +111,35 @@ describe("resumable writer", () => {
     expect(await runner.review(dataset.usable[2], "terra", pin, build, 2)).toBeNull();
     expect(calls).toBe(2);
     expect(runner.attempts("codex")).toBe(2);
+  });
+  it("replays the saved curve stage when the taste stage resumes separately", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const dir = directory();
+    const dataset = await buildRequests(fixtureSnapshot());
+    const calls: string[] = [];
+    const build = (meter: Meter) => ({
+      id: pin.provider, model: pin.model, billing: "fixture",
+      async structured<T extends z.ZodType>(req: StructuredRequest<T>) {
+        const value = await meter.call("codex", 1, async () => {
+          calls.push(req.schemaName);
+          const raw = req.schemaName === "CurveNarrative"
+            ? { rewrites: [{ slot: "headline", text: "Fixture review", evidenceIds: [] }] }
+            : { report: null };
+          return { value: { raw, usage: { inputTokens: 4, outputTokens: 1 } }, tokens: 5 };
+        });
+        req.onUsage?.(value.usage);
+        return req.schema.parse(value.raw);
+      },
+    });
+    const record = dataset.usable[0];
+    const first = new ReviewRun(dir, "fixture", dataset);
+    expect(await first.review(record, "terra", pin, build, 1)).toBeNull();
+    expect(calls).toEqual(["CurveNarrative"]);
+    const resumed = new ReviewRun(dir, "fixture", dataset);
+    const answer = await resumed.review(record, "terra", pin, build, 2);
+    expect(answer?.status).toBe("ready");
+    expect(answer?.stages.map(stage => [stage.stage, stage.attempts])).toEqual([["CurveNarrative", 1], ["ReviewNotes", 1]]);
+    expect(calls).toEqual(["CurveNarrative", "ReviewNotes"]);
   });
 });
 

@@ -48,7 +48,7 @@ async function main() {
   let exitCode = 0;
   try {
     await Promise.all(workers.map(async vendor => {
-      const sandbox = { ...config.sandbox, timeoutMs: vendor === "agy" ? Math.max(360_000, config.sandbox.timeoutMs) : config.sandbox.timeoutMs };
+      const sandbox = { ...config.sandbox, timeoutMs: vendor === "agy" ? Math.max(390_000, config.sandbox.timeoutMs) : config.sandbox.timeoutMs };
       const cwd = mkdtempSync(join(scratch, `${vendor}-`));
       let quota: (() => Promise<void>) | undefined;
       try {
