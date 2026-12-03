@@ -64,6 +64,16 @@ describe("Antigravity eval provider", () => {
     expect(observed).toEqual([{ inputTokens: 5160, cacheTokens: 9864, outputTokens: 21000 }]);
   });
 
+  it("includes raw token fields when the labeler requests them", async () => {
+    stub(`console.log(JSON.stringify({status:"SUCCESS", num_turns:1, structured_output:{verdict:"ok"},
+      usage:{input_tokens:23, cache_read_tokens:384, output_tokens:7, thinking_tokens:3, total_tokens:30}}));`);
+    const call = new AgyCliProvider("gemini-4-hydrogen-high", { binary, scratchRoot: dir, includeReportedUsage: true });
+    const response = await call.request(req);
+    expect(response.raw).toEqual({ verdict: "ok" });
+    expect(response.usage).toEqual({ inputTokens: 23, outputTokens: 7, cacheTokens: 384,
+      reported: { input_tokens: 23, cache_read_tokens: 384, output_tokens: 7, thinking_tokens: 3, total_tokens: 30 } });
+  });
+
   it("gives a slow Neon call headroom at both CLI and subprocess timeout layers", async () => {
     // Scaled wall time exercises the subprocess timeout on the same delayed
     // reply. The stub also emulates agy rejecting the old 179s print deadline.

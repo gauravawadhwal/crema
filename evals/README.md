@@ -155,6 +155,64 @@ Claude Haiku/Opus revalidation is deferred after a subscription-limit failure.
 Interrupted reference runs and a stale-desktop-MCP Codex run are not promoted as
 complete quality baselines. The older Haiku results below measure earlier prompts.
 
+## Human shot review labels
+
+The local labeler compares anonymous reviews of the same saved shot. Pick a
+review, mark a tie between cards, or choose None good. You can also rank every
+card and add thumbs, quick tags, and notes. Edits are autosaved as drafts.
+**Save & reveal** submits the judgment and shows the writers. Edits after
+reveal remain drafts until submitted again. Skip keeps the draft available.
+The summary and export use submitted labels.
+
+Start with an existing private dataset using Node 22.18 or newer:
+
+```sh
+node --import tsx evals/label/server.ts --data /absolute/path/to/private-label-data
+```
+
+Open `http://127.0.0.1:8799`. Use `--port` to choose another port or
+`--lan` to explicitly listen on the local network. On the LAN, use the host
+machine's IPv4 address. The app works offline and the local server handles all
+label persistence. To try it with synthetic shots, first run
+`node --import tsx evals/label/fixtures/prepare.ts /absolute/path/to/private-fixture-data`.
+The browser flow test is `node scripts/e2e-labeling.cjs`.
+
+For an approved private reprocessing run, capture with
+`node --import tsx evals/label/capture.ts --data <directory> --decaid <origin>`.
+The exporter makes GET requests only. It pages through Decaid's shot list,
+hydrates each recording, and builds the same review request as the live skin
+against the captured data. The full usable list and skip reasons stay in
+`requests.json`; the sample uses up to 40 shots, includes all usable shots with
+tasting notes, and balances recorded profiles, grinder identifiers when available,
+and dates. The data directory must be outside the checkout with mode 0700.
+
+Run `node --import tsx evals/label/reprocess.ts --data <directory>` after preparing
+`reprocess-config.json` in that directory. It takes `revision` (the full git
+commit of the review pipeline), `binaries` (absolute `codex`, `agy`, and
+`claude` paths), and the `sandbox` keys described in [ITERATION.md](ITERATION.md).
+Use the gym's isolated subscription profiles. `--vendor` selects one provider
+family. `--vendor agy --pilot` runs the bounded Hydrogen pilot. `--neon` selects
+the approved Gemini alternative and preserves the pilot's metered history.
+A file named `STOP` in the data directory interrupts the run. Remove it to
+resume. Completed stages and reviews are reused. Individual model stages,
+including a second call for some taste notes, and retries count separately
+against the provider ceilings. Quota readings and calls are journaled. A quota
+stop can leave some shots with fewer reviews. Those slots stay anonymous.
+
+**Export labels** writes `human-labels.v1.json` in the private data directory.
+It replaces the previous derived export. `labels.jsonl` is the append-only
+source of truth and `anonymous.json` stores assignments separately. The export
+has these top-level arrays and `version: 1`:
+
+| Array | Fields and interpretation |
+| --- | --- |
+| `shots` | `shotId`, `decision` (`preferred`, `tie`, or `none_good`), `bestReviewId` (nullable), `tiedReviewIds`, and the shot-level `note`. |
+| `reviews` | `shotId`, `reviewId`, `writer`, `provider`, `requestedModel`, `model`, `effort`, nullable `rank` and `thumb` (`up`, `neutral`, or `down`), `tags`, and `note`. Review IDs join to `run.jsonl` for outputs, model settings, latency, token usage and version. |
+| `preferences` | `shotId`, `leftReviewId`, `rightReviewId`, and `preference` (`left` or `tie`). A complete ranking yields all pairs. A selected best yields best-over-rest pairs. Explicit co-winners yield ties within that group and preferences over the other cards. None good generates no pairs. |
+
+That schema is available for later gym analysis. It has no automatic eval,
+prompt change, or gate.
+
 ## Curve-first review harness
 
 The curve harness uses independent labels for mechanical events. The checked-in

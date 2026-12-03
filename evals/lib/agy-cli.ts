@@ -25,6 +25,8 @@ const Envelope = z.object({
   }).optional(),
 });
 
+type AgyUsage = Usage & { reported?: NonNullable<z.infer<typeof Envelope>["usage"]> };
+
 function checkExit(model: string, code: number | null, stdout: string, stderr: string) {
   const fallback = /\b(?:fall(?:ing)? back|using default model|model override ignored)\b/i.test(stderr);
   if (code === 0 && !fallback && stdout.trim()) return;
@@ -47,6 +49,7 @@ type Options = {
   scratchRoot?: string;
   timeoutMs?: number;
   stop?: string;
+  includeReportedUsage?: boolean;
 };
 
 export class AgyCliProvider {
@@ -69,7 +72,7 @@ export class AgyCliProvider {
     return result.data;
   }
 
-  async request(req: StructuredRequest<z.ZodType>): Promise<{ raw: unknown; usage?: Usage }> {
+  async request(req: StructuredRequest<z.ZodType>): Promise<{ raw: unknown; usage?: AgyUsage }> {
     if (req.images?.length || req.web) throw new Error("agy-cli accepts text-only eval requests");
     const { binary = process.env.AGY_BIN || "agy", stop } = this.options;
     const timeoutMs = this.options.timeoutMs ??
@@ -104,7 +107,8 @@ export class AgyCliProvider {
         // thinking in output_tokens. Neither field needs to be adjusted.
         return {
           raw: envelope.structured_output ?? extractJson(envelope.response ?? ""),
-          usage: u && { inputTokens: u.input_tokens, cacheTokens: u.cache_read_tokens, outputTokens: u.output_tokens },
+          usage: u && { inputTokens: u.input_tokens, cacheTokens: u.cache_read_tokens, outputTokens: u.output_tokens,
+            ...(this.options.includeReportedUsage && { reported: u }) },
         };
       }
       return { raw };
