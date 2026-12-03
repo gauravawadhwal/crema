@@ -499,7 +499,7 @@ function makeLiveApi(conn) {
   const WORKFLOW_SETTINGS = ["steamSettings", "hotWaterData", "rinseData"];
   const pickSettings = (o) => Object.fromEntries(WORKFLOW_SETTINGS.filter((k) => o?.[k]).map((k) => [k, o[k]]));
 
-  let heartbeatAt = 0, settingsRequests = Promise.resolve();
+  let heartbeatAt = 0, settingsRequests = Promise.resolve(), configRefresh = null;
   const withFreshSettings = (update) => {
     const request = settingsRequests.then(async () => {
       const fresh = await kvGet("settings", {});
@@ -512,15 +512,42 @@ function makeLiveApi(conn) {
   const api = {
     demo: false,
     info: {
-      providers: conn.cremaInfo?.providers ?? [],
-      voice: conn.cremaInfo?.voice ?? null,
-      decaidUrl: conn.decaid === "/decaid" ? conn.cremaInfo?.decaidUrl : conn.decaid,
-      server: conn.crema == null ? null : conn.crema || location.origin,
-      serverError: conn.cremaError || null,
+      get providers() { return conn.cremaInfo?.providers ?? []; },
+      get voice() { return conn.cremaInfo?.voice ?? null; },
+      get decaidUrl() { return conn.decaid === "/decaid" ? conn.cremaInfo?.decaidUrl : conn.decaid; },
+      get server() { return conn.crema == null ? null : conn.crema || location.origin; },
+      get serverError() { return conn.cremaError || null; },
     },
     ai: { get available() { return conn.crema != null; }, get enabled() { return settings.aiEnabled !== false; }, get on() { return aiOn(); }, get healthy() { return healthy; },
       // The server can turn a voice note into text (Gemini).
       get voice() { return aiOn() && !!conn.cremaInfo?.voice; } },
+    async refreshConfig() {
+      if (configRefresh) return configRefresh;
+      const target = conn.crema != null ? conn.crema : (conn.cremaError || local.get("server", ""));
+      if (target == null || (conn.crema == null && !target)) return null;
+      configRefresh = (async () => {
+        const wasHealthy = healthy, wasAvailable = conn.crema != null, wasError = conn.cremaError;
+        try {
+          const info = await probe(`${target}/api/config`, 3000);
+          if (!info?.crema) throw new Error("Not a Crema server");
+          conn.cremaInfo = info;
+          conn.crema = target;
+          conn.cremaError = null;
+          healthy = true;
+          return info;
+        } catch {
+          if (conn.crema != null) healthy = false;
+          else conn.cremaError = target;
+          return null;
+        } finally {
+          configRefresh = null;
+          if (wasHealthy !== healthy || wasAvailable !== (conn.crema != null) || wasError !== conn.cremaError) {
+            window.dispatchEvent(new Event("crema:ai"));
+          }
+        }
+      })();
+      return configRefresh;
+    },
     // Decaid's WebView adds window.decentApp to the skin's page; a phone or desktop
     // browser doesn't have it. Checked each time, not cached, in case it arrives late.
     host: {
@@ -2402,7 +2429,7 @@ function reviewGrindHint(advice) {
   return grinder.id && /(?:finer|coarser)$/.test(advice?.grindDelta)
     ? `<p class="muted small">One step on ${esc(grinder.name)} is ${grinder.step}.</p>` : "";
 }
-function coachReviewHtml(coach, shot) {
+function coachReviewHtml(coach, shot, footerHtml = "") {
   const marker = { on_plan: ["On plan", "good"], partly: ["Partly on plan", "warn"], off_plan: ["Off plan", "warn"], not_graded: ["Not graded", ""] };
   const { headline, stages, temperature, notable, hypotheses, history, taste, recommendation } = coach;
   const edit = reviewRecipeMatches(shot) && S.reviewEdit?.shotId !== shot.id ? reviewAdjustment(recommendation.adjustment, true) : null;
@@ -2427,11 +2454,13 @@ function coachReviewHtml(coach, shot) {
       <div class="muted">${esc(recommendation.expect)} ${esc(recommendation.compare)}</div>
       ${reviewGrindHint(recommendation.adjustment)}
       ${edit ? `<button class="btn primary" data-apply-review="${esc(JSON.stringify({ ...edit, draft: JSON.stringify(S.next) }))}">Set ${edit.label} to ${esc(edit.value)}${edit.unit}</button>` : S.reviewEdit?.shotId === shot?.id ? `<p class="muted small">Applied to the next shot. Reset undoes this change.</p>` : ""}</div>
+    ${footerHtml}
   </div>`;
 }
 function reviewHtml(saved, shot = null) {
   if (!saved?.review) return "";
-  if (saved.version === 4 && saved.coach) return coachReviewHtml(saved.coach, shot);
+  const footerHtml = reviewSourceFooterHtml(saved);
+  if (saved.version === 4 && saved.coach) return coachReviewHtml(saved.coach, shot, footerHtml);
   const review = saved.review;
   const curve = saved.version === 3 ? saved.curve : null;
   const taste = saved.version === 3 ? saved.taste : null;
@@ -2447,7 +2476,12 @@ function reviewHtml(saved, shot = null) {
       ${taste.notes ? `<p class="muted">Saved note: ${esc(taste.notes)}</p>` : ""}` : ""}
     ${review.nextShot ? `<div class="next-change"><div class="label">Next shot</div><strong>${esc(review.nextShot.change)}</strong><div class="muted">${esc(review.nextShot.reasoning)}</div>${reviewGrindHint(review.nextShot)}${edit ? `<button class="btn primary" data-apply-review="${esc(JSON.stringify({ ...edit, draft: JSON.stringify(S.next) }))}">Set ${edit.label} to ${esc(edit.value)}${edit.unit}</button>` : S.reviewEdit?.shotId === shot?.id ? `<p class="muted small">Applied to the next shot. Reset undoes this change.</p>` : ""}</div>` : ""}
     ${taste?.check ? `<p>${esc(taste.check)}</p>` : ""}
-    ${review.askTaste ? `<p class="muted small">Add taste feedback next time to guide the recommendation.</p>` : ""}</div>`;
+    ${review.askTaste ? `<p class="muted small">Add taste feedback next time to guide the recommendation.</p>` : ""}${footerHtml}</div>`;
+}
+function reviewSourceFooterHtml(saved) {
+  const info = E.formatReviewSource(saved);
+  if (!info) return "";
+  return `<p class="review-foot" title="${esc(info.title)}">${esc(info.text)}</p>`;
 }
 /* ===== Tasting notes, scales and review shared by the after-shot panel and the shot detail ===== */
 const TASTE_TAGS = ["Sour", "Bitter", "Balanced", "Sweet", "Thin", "Harsh", "Heavy", "Fruity"];
@@ -3621,7 +3655,16 @@ async function renderSettings() {
   const el = $("#settings");
   el.innerHTML = `<p class="muted">Loading…</p>`;
   const m = S.api.machine;
-  const [wf, ms, pres, scheds, disp, plugins, maint] = await Promise.all([m.workflowSettings.get().catch(() => null), m.settings.get().catch(() => null), m.presence.get().catch(() => null), m.schedules.list().catch(() => []), m.display.get().catch(() => null), m.plugins().catch(() => []), S.api.maintenance.get().catch(() => null)]);
+  const [wf, ms, pres, scheds, disp, plugins, maint] = await Promise.all([
+    m.workflowSettings.get().catch(() => null),
+    m.settings.get().catch(() => null),
+    m.presence.get().catch(() => null),
+    m.schedules.list().catch(() => []),
+    m.display.get().catch(() => null),
+    m.plugins().catch(() => []),
+    S.api.maintenance.get().catch(() => null),
+    S.api.refreshConfig?.().catch(() => null),
+  ]);
   S.maint = maint;
   const p = S.prefs, theme = local.get("theme", "auto");
   applyAppSettings(await S.api.settings.get().catch(() => S.appSettings));
@@ -3686,7 +3729,7 @@ async function renderSettings() {
 
   <div class="panel stack"><h2>AI features</h2>
     <div class="set-row first"><span>Use AI<span class="hint">${aiHint(ai)}</span></span>${sw("sAi", ai.enabled)}</div>
-    ${ai.enabled && S.api.ai.available ? `<div class="set-row"><span>AI providers<span class="hint">Tried in order. Set with LLM_PROVIDERS on the Crema server</span></span><span class="num small">${esc((S.api.info.providers || []).map((x) => x.id).join(" → ") || "none")}</span></div>` : ""}
+    ${activeAiModelHtml(ai)}
     ${ai.enabled ? `<div class="set-row"><span>Speaking a description<span class="hint" id="voiceHint">${esc(voiceHint())}</span></span>${inDecaid() ? "" : seg("sVoice", [["gemini", "Gemini"], ["device", "This device"]], voicePref())}</div>` : ""}
   </div>
 
@@ -3828,12 +3871,31 @@ async function renderSettings() {
     toast(e.target.checked ? "AI features on" : "AI features off. Crema uses its rules");
   };
 }
+function activeAiModelHtml(ai) {
+  const model = E.formatActiveProvider({
+    demo: S.api.demo,
+    enabled: ai.enabled,
+    available: S.api.ai.available,
+    healthy: S.api.ai.healthy,
+    providers: S.api.info.providers,
+    serverError: S.api.info.serverError,
+  });
+  const chainHtml = model.chain.length
+    ? `<div class="ai-chain">${model.chain.map((item, i) => `<span${model.highlightFirst && i === 0 ? ' class="primary"' : ""}>${esc(i === 0 && model.chainPrefix ? model.chainPrefix + item : item)}</span>`).join('<span aria-hidden="true">→</span>')}</div>`
+    : "";
+  return `<div class="set-row stacked" id="aiModelRow">
+    <div class="ai-model-head"><span>Active AI model</span><span class="pill ${model.pillStyle}">${esc(model.pill)}</span></div>
+    <div class="ai-model-active">${esc(model.active)}${model.detail ? ` <span class="effort">· ${esc(model.detail)}</span>` : ""}</div>
+    ${chainHtml}
+    <span class="hint">${esc(model.hint)}</span>
+  </div>`;
+}
 function aiHint(ai) {
-  if (!ai.enabled) return "Off. Add coffees by typing the details, and Crema picks profiles and dial-in steps with its rules";
-  if (S.api.demo) return "Identifies coffees from photos, descriptions and links, picks profiles and gives dial-in advice. Simulated in the demo";
+  if (!ai.enabled) return "Off. Add coffees by typing the details, and Crema picks profiles and writes shot reviews with its rules";
+  if (S.api.demo) return "Identifies coffees from photos, descriptions and links, picks profiles and reviews shots. Simulated in the demo";
   if (!S.api.ai.available) return "Needs a Crema server, which isn't connected. Crema uses its rules until then";
   if (!S.api.ai.healthy) return "The Crema server isn't answering, so Crema is using its rules for now";
-  return "Identifies coffees from photos, descriptions and links, picks profiles and gives dial-in advice. Falls back to the rules if it fails";
+  return "Identifies coffees from photos, descriptions and links, picks profiles and reviews shots. Falls back to the rules if it fails";
 }
 function editPresets() {
   const p = JSON.parse(JSON.stringify(S.presets));
@@ -4068,7 +4130,10 @@ async function boot() {
     if (document.visibilityState !== "visible") return;
     void syncShelf(true);
     if (S.api.demo) void reconcileWorkflow();
-    else void S.api.settings.get().then(applyAppSettings).catch(() => {}).then(() => reconcileWorkflow());
+    else {
+      void S.api.refreshConfig?.().catch(() => {});
+      void S.api.settings.get().then(applyAppSettings).catch(() => {}).then(() => reconcileWorkflow());
+    }
   };
   document.addEventListener("visibilitychange", recheck);
   window.addEventListener("focus", recheck);
