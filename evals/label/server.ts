@@ -7,7 +7,7 @@ import { z } from "zod";
 import { lockWriter, privateDirectory, readJson, writeJson } from "./files.js";
 import { actionSchema, exportLabels, LabelError, LabelStore, LETTERS, makePanel, summarize, TAGS, type Panel } from "./labels.js";
 import { readRun, type ReviewRecord } from "./runner.js";
-import type { Dataset } from "./requests.js";
+import { reviewableDataset, type Dataset } from "./requests.js";
 
 const files = {
   "/": [readFileSync(new URL("./index.html", import.meta.url)), "text/html; charset=utf-8"],
@@ -143,7 +143,7 @@ if (import.meta.main) {
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Use a TCP port between 0 and 65535");
     const dir = privateDirectory(values.data ?? "");
     const release = lockWriter(join(dir, "labels.lock"));
-    const dataset = readJson<Dataset>(join(dir, "requests.json"));
+    const dataset = reviewableDataset(readJson<Dataset>(join(dir, "requests.json")));
     const records = readRun(dir).filter((entry): entry is ReviewRecord => entry.kind === "review");
     const panel = makePanel(dir, dataset, records);
     const server = serveLabels(dir, panel, values.lan);

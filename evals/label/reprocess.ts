@@ -4,8 +4,8 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { IsolatedCli, CliPin, isolatedEnv, makeQuotaReader, Sandbox, vendorOf } from "../lib/iteration/providers.js";
 import { processOutput, type Vendor } from "../lib/iteration/runtime.js";
-import { lockWriter, privateDirectory, readJson } from "./files.js";
-import type { Dataset, RequestRecord } from "./requests.js";
+import { lockWriter, privateDirectory, readJson, writeJson } from "./files.js";
+import { reviewableDataset, type Dataset, type RequestRecord } from "./requests.js";
 import { CAPS, Limit, ReviewRun } from "./runner.js";
 
 const Config = z.strictObject({
@@ -28,7 +28,8 @@ async function main() {
   } });
   const dir = privateDirectory(values.data ?? "");
   const config = Config.parse(readJson(values.config ?? join(dir, "reprocess-config.json")));
-  const dataset = readJson<Dataset>(join(dir, "requests.json"));
+  const captured = readJson<Dataset>(join(dir, "requests.json"));
+  const dataset = reviewableDataset(captured);
   if (existsSync(join(dir, "STOP"))) throw new Error("Remove the stop marker before resuming.");
   const requests = new Map(dataset.usable.map(record => [record.shot.id, record]));
   const selected = dataset.sampled.map(id => {
@@ -43,7 +44,8 @@ async function main() {
   mkdirSync(scratch, { recursive: true, mode: 0o700 });
   const stop = join(dir, "STOP");
   const release = lockWriter(join(dir, "run.lock"));
-  const run = new ReviewRun(dir, config.revision, dataset);
+  const run = new ReviewRun(dir, config.revision, captured);
+  if (dataset !== captured) writeJson(join(dir, "eligible-requests.json"), dataset);
   const workers = vendors.filter(vendor => !vendorFilter || vendor === vendorFilter);
   let exitCode = 0;
   try {

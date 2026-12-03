@@ -184,7 +184,11 @@ hydrates each recording, and builds the same review request as the live skin
 against the captured data. The full usable list and skip reasons stay in
 `requests.json`; the sample uses up to 40 shots, includes all usable shots with
 tasting notes, and balances recorded profiles, grinder identifiers when available,
-and dates. The data directory must be outside the checkout with mode 0700.
+and dates. The runner retains compatible completed reviews when replacing
+sampled shots that fail the mechanical evidence check. When that changes an
+older capture, `eligible-requests.json` records the updated sample and skip
+reasons beside the original snapshot. The data directory must be outside the
+checkout with mode 0700.
 
 Run `node --import tsx evals/label/reprocess.ts --data <directory>` after preparing
 `reprocess-config.json` in that directory. It takes `revision` (the full git
