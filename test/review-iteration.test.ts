@@ -340,6 +340,10 @@ describe("iteration controls", () => {
     });
     expect(claudeResult(mkEnvelope(), pin, { jsonSchema: true }).raw).toEqual({ ok: true });
 
+    const alias = { ...pin, model: "sonnet" };
+    expect(claudeResult(mkEnvelope(), alias).usage.model).toBe(pin.model);
+    expect(() => claudeResult(mkEnvelope({ modelUsage: { "claude-opus-5-5": {} } }), alias)).toThrow("different model");
+
     // Guards: server_tool_use > 0, num_turns 0, missing structured_output, wrong model, and num_turns > 1 without jsonSchema all fail.
     expect(() => claudeResult(mkEnvelope({ usage: { input_tokens: 10, output_tokens: 5, server_tool_use: { web_search_requests: 1 } } }), pin)).toThrow("Unexpected server tool use");
     expect(() => claudeResult(mkEnvelope({ num_turns: 0 }), pin)).toThrow();

@@ -122,6 +122,9 @@ jobs:
       - name: Saved shot review and fallback
         if: matrix.group == 'brewing'
         run: node scripts/e2e-review.cjs
+      - name: Offline review labeling with synthetic shots
+        if: matrix.group == 'brewing'
+        run: node scripts/e2e-labeling.cjs
       - name: Shelf, Shots and Settings screens
         if: matrix.group == 'brewing'
         run: node scripts/e2e-screens.cjs

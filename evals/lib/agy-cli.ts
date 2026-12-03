@@ -24,6 +24,8 @@ const Envelope = z.object({
   }).optional(),
 });
 
+type AgyUsage = Usage & { reported: NonNullable<z.infer<typeof Envelope>["usage"]> };
+
 function checkExit(model: string, code: number | null, stdout: string, stderr: string) {
   const fallback = /\b(?:fall(?:ing)? back|using default model|model override ignored)\b/i.test(stderr);
   if (code === 0 && !fallback && stdout.trim()) return;
@@ -68,7 +70,7 @@ export class AgyCliProvider {
     return result.data;
   }
 
-  async request(req: StructuredRequest<z.ZodType>): Promise<{ raw: unknown; usage?: Usage }> {
+  async request(req: StructuredRequest<z.ZodType>): Promise<{ raw: unknown; usage?: AgyUsage }> {
     if (req.images?.length || req.web) throw new Error("agy-cli accepts text-only eval requests");
     const { binary = process.env.AGY_BIN || "agy", stop, timeoutMs = 180_000 } = this.options;
     const root = await realpath(this.options.scratchRoot ?? tmpdir());
@@ -94,14 +96,18 @@ export class AgyCliProvider {
         if (raw.status !== "SUCCESS") checkExit(this.model, 1, stdout, "");
         const envelope = Envelope.parse(raw);
         const u = envelope.usage;
-        if (u && (u.cache_read_tokens > u.input_tokens ||
-            (u.total_tokens !== undefined && u.total_tokens < u.input_tokens + u.output_tokens))) {
+        if (u && u.total_tokens !== undefined && u.total_tokens < u.output_tokens) {
           throw new Error("Invalid Antigravity token usage");
         }
         return {
           raw: envelope.structured_output ?? extractJson(envelope.response ?? ""),
-          usage: u && { inputTokens: u.input_tokens - u.cache_read_tokens, cacheTokens: u.cache_read_tokens,
-            outputTokens: Math.max(u.output_tokens + u.thinking_tokens, (u.total_tokens ?? 0) - u.input_tokens) },
+          // Some warm-cache responses report cache reads separately from
+          // input tokens. Never subtract more cache tokens than input tokens.
+          usage: u && { inputTokens: u.cache_read_tokens <= u.input_tokens
+            ? u.input_tokens - u.cache_read_tokens : u.input_tokens, cacheTokens: u.cache_read_tokens,
+            outputTokens: Math.max(u.output_tokens + u.thinking_tokens, (u.total_tokens ?? 0) -
+              (u.cache_read_tokens > u.input_tokens ? u.input_tokens + u.cache_read_tokens : u.input_tokens)),
+            reported: u },
         };
       }
       return { raw };

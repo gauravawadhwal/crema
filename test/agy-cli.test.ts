@@ -48,8 +48,19 @@ describe("Antigravity eval provider", () => {
     const provider = new AgyCliProvider(opus, { binary, scratchRoot: dir, env: { ...process.env, GEMINI_API_KEY: "test-key" } });
     const observed: unknown[] = [];
     expect(await provider.structured({ ...req, onUsage: usage => observed.push(usage) })).toEqual({ verdict: "ok" });
-    expect(observed).toEqual([{ inputTokens: 18, cacheTokens: 5, outputTokens: 5 }]);
+    expect(observed).toEqual([{ inputTokens: 18, cacheTokens: 5, outputTokens: 5,
+      reported: { input_tokens: 23, output_tokens: 3, cache_read_tokens: 5, thinking_tokens: 2, total_tokens: 28 } }]);
     expect(readdirSync(dir)).toEqual(["agy"]);
+  });
+
+  it("preserves raw usage when warm-cache reads exceed newly reported input", async () => {
+    stub(`console.log(JSON.stringify({status:"SUCCESS", num_turns:1, structured_output:{verdict:"ok"},
+      usage:{input_tokens:23, cache_read_tokens:384, output_tokens:7, total_tokens:414}}));`);
+    const call = new AgyCliProvider("gemini-4-hydrogen-high", { binary, scratchRoot: dir });
+    const response = await call.request(req);
+    expect(response.raw).toEqual({ verdict: "ok" });
+    expect(response.usage).toMatchObject({ inputTokens: 23, outputTokens: 7, cacheTokens: 384,
+      reported: { input_tokens: 23, cache_read_tokens: 384, output_tokens: 7, total_tokens: 414 } });
   });
 
   it("validates raw text output and rejects malformed or multi-turn responses", async () => {

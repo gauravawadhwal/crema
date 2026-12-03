@@ -4,7 +4,7 @@ import { z } from "zod";
 import { jsonSchemaFor, type StructuredRequest, type Usage } from "../../../server/llm/types.js";
 import { AgyCliProvider } from "../agy-cli.js";
 import type { EvalProvider } from "../providers.js";
-import { agyQuotaWindows, assertPrivateDirectory, Meter, processOutput, quotaWindows, type Vendor } from "./runtime.js";
+import { agyQuotaWindows, assertPrivateDirectory, type Meter, processOutput, quotaWindows, type Vendor } from "./runtime.js";
 
 const file = z.string().refine(isAbsolute, "use an absolute path");
 const version = z.string().regex(/^[a-z0-9][a-z0-9.-]+$/);
@@ -25,7 +25,7 @@ export type CliPin = z.infer<typeof CliPin>;
 export const vendorOf = (pin: CliPin): Vendor => pin.provider === "agy-cli" ? "agy" : pin.provider === "codex-cli" ? "codex" : "claude";
 export const Sandbox = z.strictObject({
   home: file, codexProfile: file.optional(), claudeProfile: file.optional(), quotaBinary: file,
-  timeoutMs: positive.max(300_000),
+  timeoutMs: positive.max(600_000),
 });
 
 export function isolatedEnv(config: z.infer<typeof Sandbox>, vendor: Vendor) {
@@ -72,10 +72,13 @@ export function claudeResult(stdout: string, pin: CliPin, options: { jsonSchema?
   }).parse(JSON.parse(stdout));
   const u = envelope.usage;
   if (Object.values(u.server_tool_use ?? {}).some(n => n > 0)) throw new Error("Unexpected server tool use");
-  if (Object.keys(envelope.modelUsage).join() !== pin.model) throw new Error("Claude reported a different model");
+  const [model, ...otherModels] = Object.keys(envelope.modelUsage);
+  if (otherModels.length || (model !== pin.model && !(pin.model === "sonnet" && /^claude-sonnet-/.test(model ?? "")))) {
+    throw new Error("Claude reported a different model");
+  }
   return { raw: envelope.structured_output, usage: {
     inputTokens: u.input_tokens, cacheTokens: u.cache_creation_input_tokens + u.cache_read_input_tokens,
-    outputTokens: u.output_tokens, model: pin.model,
+    outputTokens: u.output_tokens, model,
   } };
 }
 
@@ -110,9 +113,10 @@ export class IsolatedCli implements EvalProvider {
   meteringMs = 0;
   get id() { return this.pin.provider; }
   get model() { return this.pin.model; }
+  get reasoningEffort() { return this.pin.effort; }
   get vendor() { return vendorOf(this.pin); }
   constructor(readonly pin: CliPin, private readonly sandbox: z.infer<typeof Sandbox>,
-    private readonly cwd: string, private readonly stop: string, private readonly meter: Meter) {}
+    private readonly cwd: string, private readonly stop: string, private readonly meter: Pick<Meter, "call">) {}
 
   async checkVersion() {
     const version = await processOutput(this.pin.binary, ["--version"], {
