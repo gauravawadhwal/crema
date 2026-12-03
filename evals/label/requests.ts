@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { ReviewBody } from "../../server/schema.js";
+import { buildReviewEvidence, fullReviewTrace } from "../../server/recommend/review-evidence.js";
 
 const skinApp = readFileSync(new URL("../../skin/app.js", import.meta.url), "utf8");
 const engine = readFileSync(new URL("../../skin/engine.js", import.meta.url), "utf8");
@@ -61,6 +62,26 @@ export interface Dataset {
 
 const stopped = new Error("Offline annotation");
 const asJson = (value: unknown, status = 200) => Response.json(value, { status });
+
+const noMechanicalEvidence = "No mechanical review evidence";
+function supportsModelReview({ fullTrace, ...input }: ReviewBody) {
+  const { enoughTelemetry, observedWindows } =
+    buildReviewEvidence(input, fullTrace ?? fullReviewTrace(input)).analysis.metrics;
+  return enoughTelemetry || observedWindows > 0;
+}
+
+/** Keep finished slots and fill gaps in captures made before eligibility was checked. */
+export function reviewableDataset(dataset: Dataset): Dataset {
+  const usable: RequestRecord[] = [];
+  const newlySkipped: Dataset["skipped"] = [];
+  for (const record of dataset.usable) {
+    if (supportsModelReview(record.request)) usable.push(record);
+    else newlySkipped.push({ id: record.shot.id, reason: noMechanicalEvidence });
+  }
+  if (!newlySkipped.length) return dataset;
+  const sampled = sampleShots(usable, 40, new Set(dataset.sampled));
+  return { ...dataset, usable, sampled, skipped: [...dataset.skipped, ...newlySkipped] };
+}
 
 export async function buildRequests(snapshot: Snapshot): Promise<Dataset> {
   let payload: string | null = null;
@@ -155,6 +176,7 @@ export async function buildRequests(snapshot: Snapshot): Promise<Dataset> {
     if (hydraulic.length < 4 || hydraulic.at(-1)!.t - hydraulic[0].t < 2) {
       skip("Too little pressure and flow telemetry"); continue;
     }
+    if (!supportsModelReview(request)) { skip(noMechanicalEvidence); continue; }
     usable.push({ shot: {
       id: summary.id, timestamp: raw.timestamp, profile: shot.profileTitle ?? "Unknown profile",
       grinder: request.grinderSetting ?? null, doseG: request.doseG, yieldG: request.yieldG, timeS: shot.timeS,
@@ -165,7 +187,7 @@ export async function buildRequests(snapshot: Snapshot): Promise<Dataset> {
   return { version: 1, exported: snapshot.summaries.length, skipped, usable, sampled: sampleShots(usable) };
 }
 
-export function sampleShots(usable: RequestRecord[], limit = 40): string[] {
+export function sampleShots(usable: RequestRecord[], limit = 40, retain: ReadonlySet<string> = new Set()): string[] {
   if (usable.length <= limit) return usable.map(({ shot }) => shot.id);
   const ordered = [...usable].sort((a, b) => a.shot.timestamp.localeCompare(b.shot.timestamp) || a.shot.id.localeCompare(b.shot.id));
   const strata = (entry: RequestRecord, i: number) => {
@@ -179,7 +201,9 @@ export function sampleShots(usable: RequestRecord[], limit = 40): string[] {
     selected.add(entry.shot.id);
     for (const stratum of strata(entry, i)) counts.set(stratum, (counts.get(stratum) ?? 0) + 1);
   };
-  ordered.forEach((entry, i) => { if (entry.shot.tasteNotes?.trim()) add(entry, i); });
+  ordered.forEach((entry, i) => {
+    if (entry.shot.tasteNotes?.trim() || retain.has(entry.shot.id)) add(entry, i);
+  });
   if (selected.size > limit) throw new Error("More tasted shots than the sample allows");
   while (selected.size < limit) {
     let best = -1;

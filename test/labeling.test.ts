@@ -7,7 +7,7 @@ import type { StructuredRequest } from "../server/llm/types.js";
 import type { CliPin } from "../evals/lib/iteration/providers.js";
 import { capture } from "../evals/label/capture.js";
 import { fixtureReviews, fixtureSnapshot } from "../evals/label/fixtures/prepare.js";
-import { buildRequests, sampleShots } from "../evals/label/requests.js";
+import { buildRequests, reviewableDataset, sampleShots } from "../evals/label/requests.js";
 import { LabelStore, exportLabels, makePanel, shuffled, summarize } from "../evals/label/labels.js";
 import { ReviewRun } from "../evals/label/runner.js";
 import { lockWriter } from "../evals/label/files.js";
@@ -64,6 +64,20 @@ describe("read-only requests", () => {
       history: [{ durationS: null }, { durationS: expect.any(Number), trace: expect.any(Object) }],
     });
     expect(first.points[0]).toMatchObject({ t: 0, p: 0.5, f: 3, scaleSampleS: 0, scaleAgeS: 0 });
+  });
+
+  it("removes captured entries that cannot trigger a mechanical model review", async () => {
+    const original = await buildRequests(fixtureSnapshot());
+    const fixture = original.usable[0];
+    const noTelemetry = { ...fixture,
+      shot: { ...fixture.shot, id: "low-signal" },
+      request: { ...fixture.request, points: [] },
+    };
+    const captured = { ...original, usable: [...original.usable, noTelemetry], sampled: [...original.sampled, "low-signal"] };
+    const report = reviewableDataset(captured);
+    expect(report.usable).toEqual(original.usable);
+    expect(report.sampled).toEqual(original.sampled);
+    expect(report.skipped).toEqual([{ id: "low-signal", reason: "No mechanical review evidence" }]);
   });
 
   it("samples deterministically across dates and keeps tasted shots", async () => {
