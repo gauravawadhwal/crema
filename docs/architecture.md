@@ -108,6 +108,8 @@ progress and the stop reason.
 | `record.ts` | The patch for a shared-record write, merged into a fresh read (`mergeRecord`, `recommendPatch`, `saveBeanPatch`) |
 | `steps.ts` | Where a running shot is in its profile, from the loaded steps and the live points with their `profileFrame`: each step's state, time and limit, the exit the current step is closest to, the fraction of the target yield, and a time to go once weight flow is steady (`stepProgress`, `stepTimes`, `steadyWeightFlow`). Used by pour mode with a captured shot profile; missing frames remain unknown |
 | `stop.ts` | Why a finished shot stopped: Decaid's recorded `stopReason` when the shot has one, otherwise inferred from the final weight, a Stop sent from Crema and whether the last step ran out, with "unknown" preferred to a guess (`stopReason`). Not yet called by the app |
+| `skin-update.ts` | Semantic version comparison (`parseSemver`, `compareVersions`, `isNewerVersion`), sleep-to-wake update check gating (`shouldCheckUpdateOnWake`), and outcome classification (`classifySkinUpdate`) |
+| `decaid-settings.ts` | Bounds-checked validation (`validateDecaidSetting`), minute-of-day formatting (`minutesToTime`, `timeToMinutes`), and battery readout formatting (`formatChargingState`) for Decaid's `/api/v1/settings` scale and tablet power controls |
 
 The rest-window table is in `server/recommend/rules.ts` (`restOf`) and reaches the
 shelf through the same bundle.
@@ -139,9 +141,9 @@ Both must provide:
 | `review(shotId, feedback?)` | Recorded curves, profile and optional taste → saved version 4 review. Local checks work without AI. Requests never apply settings. Stored in `annotations.extras.crema.review` alongside any unrelated extras |
 | `feedback(shotId, beanId, fb)` | `{advice, source}`, `source` provider id or `"rules"` |
 | `prefs`, `favourites`, `presets`, `maintenance` | `get`/`set` (and `maintenance.done(kind)`); `set` returns the stored value |
-| `machine.*` | `setState`, `tare`, `recipe`, `workflowSettings`, `settings`, `waterThreshold`, `presence`, `schedules`, `display`, `plugins`, `info`, `heartbeat`. `recipe()` is what the machine holds now, as `{profileTitle, doseG, yieldG, tempC, grind, batchId}` (the demo returns null until something is loaded); `workflowSettings` reads and writes only the workflow's `steamSettings`, `hotWaterData` and `rinseData` (never the profile); `settings` is left with fan and USB |
+| `machine.*` | `setState`, `tare`, `recipe`, `workflowSettings`, `settings`, `decaidSettings`, `waterThreshold`, `presence`, `schedules`, `display`, `plugins`, `info`, `heartbeat`. `recipe()` is what the machine holds now, as `{profileTitle, doseG, yieldG, tempC, grind, batchId}` (the demo returns null until something is loaded); `workflowSettings` reads and writes only the workflow's `steamSettings`, `hotWaterData` and `rinseData` (never the profile); `settings` is left with fan and USB; `decaidSettings` reads and writes Decaid's `/api/v1/settings` scale and tablet power policies |
 | `subscribe({snapshot, scale, water, ready, devices, lost})` | Live streams; returns `{close, reopenMachine}`. `lost("machine" \| "devices")` reports a closed stream (it reconnects with backoff). `devices` is Decaid's device list (`ws/v1/devices`, first answered by `GET /api/v1/devices`): the machine's link state and connection errors. The demo sends one "connected" frame |
-| `host.{canExit, exitToDashboard()}` | Leave the skin for Decaid's dashboard. Live: `canExit` is true only when Decaid's WebView provides `window.decentApp.exitToDashboard`. Demo: always shown, and only explains itself |
+| `host.{canExit, exitToDashboard(), canCheckUpdate, skinInfo(), updateSkins()}` | Leave the skin for Decaid's dashboard (`canExit` is true only when Decaid's WebView provides `window.decentApp.exitToDashboard`) and check/read installed Crema skin releases through Decaid (`canCheckUpdate` is false when served by the optional Crema server rather than directly by Decaid). Demo simulates both |
 
 Snapshots carry `state.state` and `state.substate`, pressure, flow, targets, temperatures and steam temperature. Shot end is detected by `finished` (from the demo) or by espresso → another state (live).
 
@@ -154,7 +156,8 @@ Snapshots carry `state.state` and `state.substate`, pressure, flow, targets, tem
 | Area | Endpoints |
 |---|---|
 | Machine | `GET /api/v1/machine/state`, `PUT /api/v1/machine/state/{idle\|sleeping\|espresso\|steam\|hotWater\|flush}`, `GET /api/v1/machine/info`, `POST /api/v1/machine/heartbeat` |
-| Settings | `GET/PUT /api/v1/workflow` with only `steamSettings`, `hotWaterData` or `rinseData` (steam, hot water and flush: temperatures, durations, volume, flows; Decaid passes them to the machine), `GET/POST /api/v1/machine/settings` (fan, USB), `POST /api/v1/machine/waterLevels` |
+| Settings | `GET/PUT /api/v1/workflow` with only `steamSettings`, `hotWaterData` or `rinseData` (steam, hot water and flush: temperatures, durations, volume, flows; Decaid passes them to the machine), `GET/POST /api/v1/machine/settings` (fan, USB), `GET/POST /api/v1/settings` (scale stop/block/power policies, smart charging, night schedule, wake lock, low-battery dimming), `POST /api/v1/machine/waterLevels` |
+| WebUI skins | `POST /api/v1/webui/skins/update` (check and install skin releases), `GET /api/v1/webui/skins/crema` (read installed version) |
 | Scale | `PUT /api/v1/scale/tare` |
 | Library | `/api/v1/beans`, `/api/v1/beans/{id}/batches`, `/api/v1/bean-batches/{id}`, `/api/v1/profiles`, `/api/v1/workflow` (profile + dose, yield, grinder setting, bean batch) |
 | Shots | `GET /api/v1/shots?beanBatchId=`, `GET/PUT /api/v1/shots/{id}` (annotations) |
@@ -265,7 +268,7 @@ mislabelled as AI answers.
 
 ## Packaging
 
-- `scripts/package-skin.mjs` → `dist/crema-skin.zip`, with `index.html` at the root and a `manifest.json` (skin id `crema`, version from `package.json`).
+- `scripts/package-skin.mjs` → `dist/crema-skin.zip`, with `index.html` at the root (stamped with `<meta name="crema-version">`) and a `manifest.json` (skin id `crema`, version from `package.json`).
 - `.github/workflows/release.yml` builds that ZIP and attaches it to a GitHub release on every `v*` tag.
 - `Dockerfile` and `docker-compose.yml` run the server. See `docs/install.md`.
 

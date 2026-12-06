@@ -194,6 +194,11 @@ async function clickThrough(b, url, [name, vp, scheme]) {
     const msg = await p.textContent("#toast");
     if (!/closes Crema/.test(msg)) throw new Error(`toast says "${msg}"`);
   });
+  await step("scale and power settings + update check", async () => {
+    await p.waitForSelector('[data-card="decaid-power"] #dStopWaterW', { timeout: 5000 });
+    await p.click("#checkUpdateBtn");
+    await p.waitForFunction(() => /up to date/i.test(document.querySelector("#toast").textContent), null, { timeout: 5000 });
+  });
   await step("theme", async () => {
     await p.goto(url + "#settings"); await p.waitForTimeout(900);
     await p.click('[data-skin="rosso"]');

@@ -10,6 +10,10 @@ const stage = "dist/crema-skin";
 rmSync("dist", { recursive: true, force: true });
 mkdirSync(stage, { recursive: true });
 cpSync("skin", stage, { recursive: true });
+const indexPath = `${stage}/index.html`;
+const indexHtml = readFileSync(indexPath, "utf8");
+const versionMeta = `<meta name="crema-version" content="${pkg.version}">`;
+writeFileSync(indexPath, indexHtml.includes("</head>") ? indexHtml.replace("</head>", () => `${versionMeta}\n</head>`) : `${versionMeta}\n${indexHtml}`);
 writeFileSync(`${stage}/manifest.json`, JSON.stringify({
   id: "crema",
   name: "Crema",

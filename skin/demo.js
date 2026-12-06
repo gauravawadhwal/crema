@@ -82,6 +82,26 @@ function makeDemoApi() {
     rinseData: { targetTemperature: 88, duration: 5, flow: 6 },
   };
   let settings = { usb: false, fan: 50, tankTemp: 0 };
+  let decaidSettings = {
+    stopHotWaterAtWeight: true,
+    blockOnNoScale: false,
+    blockTareDuringShot: false,
+    scalePowerMode: "disconnect",
+    chargingMode: "longevity",
+    nightModeEnabled: false,
+    nightModeSleepTime: 1320,
+    nightModeMorningTime: 420,
+    keepAwake: true,
+    lowBatteryBrightnessLimit: true,
+    chargingState: {
+      mode: "longevity",
+      nightModeEnabled: false,
+      currentPhase: "inactive",
+      batteryPercent: 52,
+      usbChargerOn: false,
+      isEmergency: false,
+    },
+  };
   let presence = { userPresenceEnabled: true, sleepTimeoutMinutes: 30 };
   const schedules = [{ id: "w1", time: "06:45", daysOfWeek: [1, 2, 3, 4, 5], enabled: true }, { id: "w2", time: "08:30", daysOfWeek: [6, 7], enabled: true }];
   let display = { brightness: 80, platformSupported: { brightness: true } };
@@ -268,7 +288,13 @@ function makeDemoApi() {
     ai: { available: true, get enabled() { return demoSettings.aiEnabled; }, get on() { return demoSettings.aiEnabled; }, healthy: true, voice: false },
     async refreshConfig() { return null; },
     // Shown in the demo so the control can be seen; on the tablet it closes the skin.
-    host: { canExit: true, exitToDashboard() { toast("On the tablet, this closes Crema and shows Decaid's dashboard"); } },
+    host: {
+      canExit: true,
+      exitToDashboard() { toast("On the tablet, this closes Crema and shows Decaid's dashboard"); },
+      canCheckUpdate: true,
+      async skinInfo() { return { id: "crema", name: "Crema", version: "0.1.0" }; },
+      async updateSkins() { return { message: "Skin update check completed", results: [{ item: "crema", status: "alreadyCurrent" }] }; },
+    },
     settings: {
       get: async () => clone(demoSettings),
       set: async (patch) => {
@@ -450,6 +476,20 @@ function makeDemoApi() {
         set: async (p) => { for (const k of Object.keys(wf)) if (p[k]) Object.assign(wf[k], p[k]); },
       },
       settings: { get: async () => ({ ...settings }), set: async (p) => { settings = { ...settings, ...p }; } },
+      decaidSettings: {
+        get: async () => clone(decaidSettings),
+        set: async (p) => {
+          decaidSettings = { ...decaidSettings, ...p };
+          if (decaidSettings.chargingState) {
+            decaidSettings.chargingState = {
+              ...decaidSettings.chargingState,
+              mode: decaidSettings.chargingMode,
+              nightModeEnabled: decaidSettings.nightModeEnabled,
+            };
+          }
+          return clone(decaidSettings);
+        },
+      },
       async waterThreshold(mm) { sim.refill = mm; snapshot(); },
       async refill() { sim.water = 58; if (sim.state === "needsWater") sim.state = "idle"; snapshot(); },
       presence: { get: async () => ({ ...presence }), set: async (p) => { presence = { ...presence, ...p }; } },
