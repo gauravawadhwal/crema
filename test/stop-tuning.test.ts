@@ -177,7 +177,7 @@ describe("bounds validation and config normalization", () => {
   });
 
   it("defaults autoApply strictly to OFF and drops out-of-bounds KV entries", () => {
-    expect(normalizeStopTuningConfig(null)).toEqual({ autoApply: false, profiles: {} });
+    expect(normalizeStopTuningConfig(null)).toEqual({ autoApply: false, profiles: {}, baselineMultiplier: null });
     expect(normalizeStopTuningConfig({ autoApply: "yes" }).autoApply).toBe(false);
     const cleaned = normalizeStopTuningConfig({
       autoApply: true,
@@ -195,7 +195,7 @@ describe("bounds validation and config normalization", () => {
   it("merges shared KV records without clobbering unrelated profiles", () => {
     const first = mergeStopTuningRecord(
       { autoApply: false, profiles: { "Londonium": { multiplier: 0.9, updatedAt: "t0" } } },
-      { setProfile: { profileTitle: "Adaptive v2", multiplier: 1.4, previousMultiplier: 1.0, now: "t1" } },
+      { setProfile: { profileTitle: "Adaptive v2", loadedProfileTitle: "Adaptive v2", multiplier: 1.4, previousMultiplier: 1.0, now: "t1" } },
     );
     expect(first.autoApply).toBe(false);
     expect(first.profiles["Londonium"]?.multiplier).toBe(0.9);
@@ -403,7 +403,7 @@ describe("apply, auto-apply, deduplication, and undo flows with a mocked Decaid"
   it("writes only on explicit apply, saves previous value, and restores cleanly on undo", async () => {
     const decaid = makeMockDecaid({ weightFlowMultiplier: 1.0 });
 
-    const applied = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", multiplier: 1.45 });
+    const applied = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", loadedProfileTitle: "Adaptive v2", multiplier: 1.45 });
     expect(applied.status).toBe("applied");
     if (applied.status !== "applied") return;
     expect(applied.wroteDecaid).toBe(true);
@@ -414,7 +414,7 @@ describe("apply, auto-apply, deduplication, and undo flows with a mocked Decaid"
     expect(decaid.config.profiles["Adaptive v2"]?.previousMultiplier).toBe(1.0);
 
     // Re-applying the same value deduplicates the Decaid write.
-    const dup = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", multiplier: 1.45 });
+    const dup = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", loadedProfileTitle: "Adaptive v2", multiplier: 1.45 });
     expect(dup.status).toBe("applied");
     if (dup.status === "applied") expect(dup.wroteDecaid).toBe(false);
     expect(decaid.writes).toHaveLength(1);
@@ -432,7 +432,7 @@ describe("apply, auto-apply, deduplication, and undo flows with a mocked Decaid"
       weightFlowMultiplier: 1.2,
       config: { autoApply: false, profiles: { "Adaptive v2": { multiplier: 1.2, updatedAt: "t0" } } },
     });
-    const applied = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", multiplier: 1.5 });
+    const applied = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", loadedProfileTitle: "Adaptive v2", multiplier: 1.5 });
     expect(applied.status).toBe("applied");
     if (applied.status !== "applied" || !applied.change) return;
 
@@ -443,17 +443,63 @@ describe("apply, auto-apply, deduplication, and undo flows with a mocked Decaid"
 
   it("never writes to Decaid when a shot is running or value is out of bounds", async () => {
     const decaid = makeMockDecaid({ weightFlowMultiplier: 1.0, shotRunning: true });
-    const midShot = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", multiplier: 1.4 });
+    const midShot = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", loadedProfileTitle: "Adaptive v2", multiplier: 1.4 });
     expect(midShot).toMatchObject({ status: "blocked", reason: "shot-running" });
     expect(decaid.writes).toHaveLength(0);
 
     decaid.shotRunning = false;
-    const tooHigh = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", multiplier: 5.0 });
+    const tooHigh = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", loadedProfileTitle: "Adaptive v2", multiplier: 5.0 });
     expect(tooHigh).toMatchObject({ status: "blocked", reason: "out-of-bounds" });
-    const negative = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", multiplier: -0.1 });
+    const negative = await applyProfileStopTuning(decaid.host, { profileTitle: "Adaptive v2", loadedProfileTitle: "Adaptive v2", multiplier: -0.1 });
     expect(negative).toMatchObject({ status: "blocked", reason: "out-of-bounds" });
     expect(decaid.writes).toHaveLength(0);
     expect(decaid.multiplier).toBe(1.0);
+  });
+
+  it("manual apply for a profile that is not loaded saves it without writing Decaid or capturing a baseline", async () => {
+    const decaid = makeMockDecaid({ weightFlowMultiplier: 1.0 });
+    const res = await applyProfileStopTuning(decaid.host, { profileTitle: "Londonium", loadedProfileTitle: "Adaptive v2", multiplier: 0.8 });
+    expect(res).toMatchObject({ status: "applied", wroteDecaid: false, change: null });
+    expect(decaid.writes).toHaveLength(0);
+    expect(decaid.multiplier).toBe(1.0);
+    expect(decaid.config.profiles["Londonium"]?.multiplier).toBe(0.8);
+    expect(decaid.config.baselineMultiplier).toBeNull();
+    const none = await applyProfileStopTuning(decaid.host, { profileTitle: "Londonium", multiplier: 0.9 });
+    expect(none).toMatchObject({ status: "applied", wroteDecaid: false });
+    expect(decaid.writes).toHaveLength(0);
+  });
+
+  it("captures the baseline once before the first write and restores it for profiles with no saved value", async () => {
+    const decaid = makeMockDecaid({ weightFlowMultiplier: 1.2 });
+    await decaid.host.setConfig((fresh) => mergeStopTuningRecord(fresh, { autoApply: true }));
+    await applyProfileStopTuning(decaid.host, { profileTitle: "A", loadedProfileTitle: "A", multiplier: 1.5 });
+    expect(decaid.config.baselineMultiplier).toBe(1.2);
+    await applyProfileStopTuning(decaid.host, { profileTitle: "A", loadedProfileTitle: "A", multiplier: 1.7 });
+    expect(decaid.config.baselineMultiplier).toBe(1.2);
+
+    const restore = await autoApplyProfileStopTuning(decaid.host, { profileTitle: "B" });
+    expect(restore).toMatchObject({ status: "applied", wroteDecaid: true, value: 1.2, change: { from: 1.7, to: 1.2, mode: "auto" } });
+    expect(decaid.multiplier).toBe(1.2);
+
+    const again = await autoApplyProfileStopTuning(decaid.host, { profileTitle: "B" });
+    expect(again).toMatchObject({ status: "skipped", reason: "unchanged" });
+
+    decaid.shotRunning = true;
+    decaid.multiplier = 1.7;
+    const blocked = await autoApplyProfileStopTuning(decaid.host, { profileTitle: "B" });
+    expect(blocked).toMatchObject({ status: "blocked", reason: "shot-running" });
+    expect(decaid.multiplier).toBe(1.7);
+  });
+
+  it("auto-apply captures the baseline before its first write, and writes nothing without one", async () => {
+    const decaid = makeMockDecaid({ weightFlowMultiplier: 0.9, config: { autoApply: true, baselineMultiplier: null, profiles: { A: { multiplier: 1.4, updatedAt: "t" } } } });
+    const none = await autoApplyProfileStopTuning(decaid.host, { profileTitle: "B" });
+    expect(none).toEqual({ status: "skipped", reason: "no-profile-value" });
+    expect(decaid.writes).toHaveLength(0);
+    const first = await autoApplyProfileStopTuning(decaid.host, { profileTitle: "A" });
+    expect(first.status).toBe("applied");
+    expect(decaid.config.baselineMultiplier).toBe(0.9);
+    expect(decaid.multiplier).toBe(1.4);
   });
 
   it("auto-apply defaults to OFF, deduplicates when ON, skips mid-shot, and supports undo", async () => {
@@ -461,6 +507,7 @@ describe("apply, auto-apply, deduplication, and undo flows with a mocked Decaid"
       weightFlowMultiplier: 1.0,
       config: {
         autoApply: false, // Default OFF
+        baselineMultiplier: null,
         profiles: {
           "Extractamundo Dos!": { multiplier: 1.55, updatedAt: "t0" },
           "Londonium": { multiplier: 0.75, updatedAt: "t0" },
@@ -497,10 +544,14 @@ describe("apply, auto-apply, deduplication, and undo flows with a mocked Decaid"
     expect(load2).toEqual({ status: "skipped", reason: "unchanged", value: 1.55 });
     expect(decaid.writes).toHaveLength(1);
 
-    // 6. Loading a profile with no saved setting writes nothing.
+    // 6. Loading a profile with no saved setting restores the captured baseline instead of inheriting 1.55.
+    expect(decaid.config.baselineMultiplier).toBe(1.0);
     const unsaved = await autoApplyProfileStopTuning(decaid.host, { profileTitle: "Default" });
-    expect(unsaved).toEqual({ status: "skipped", reason: "no-profile-value" });
-    expect(decaid.writes).toHaveLength(1);
+    expect(unsaved.status).toBe("applied");
+    expect(decaid.multiplier).toBe(1.0);
+    expect(decaid.writes).toHaveLength(2);
+    decaid.multiplier = 1.55;
+    decaid.writes.length = 1;
 
     // 7. One-tap Undo restores the previous multiplier without deleting the profile's saved setting.
     const undone = await undoStopTuningChange(decaid.host, load1.change!, { restoreProfile: false });

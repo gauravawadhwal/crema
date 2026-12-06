@@ -71,6 +71,7 @@ async function checkViewport(browser, url, [name, viewport]) {
   await snap("settings-before-apply");
 
   // Explicit Apply tap updates Decaid's value and shows inline Undo banner.
+  await page.evaluate((t) => { S.loaded = true; S.loadedRecipe = { ...(S.loadedRecipe || {}), profileTitle: t }; }, appliedProfile);
   await firstApply.click();
   await page.waitForSelector("#stopTuneUndoBanner", { timeout: 5000 });
   assert.equal((await page.textContent("#stopTuneCurrent")).trim(), `${suggestedVal.toFixed(2)} s`, `${name}: Apply did not update current look-ahead`);
@@ -92,6 +93,7 @@ async function checkViewport(browser, url, [name, viewport]) {
   // Opt-in Auto-apply on profile load: apply once, reset Decaid externally, opt in, load profile -> auto-applies + deduplicates.
   await page.goto(url + "#settings");
   await page.waitForSelector("#stopTuningCard", { timeout: 10000 });
+  await page.evaluate((t) => { S.loaded = true; S.loadedRecipe = { ...(S.loadedRecipe || {}), profileTitle: t }; }, appliedProfile);
   await page.locator("#stopTuneList [data-stop-apply]").first().click();
   await page.waitForSelector("#stopTuneUndoBanner", { timeout: 5000 });
   // Turn auto-apply ON.
@@ -165,6 +167,7 @@ async function checkLiveMockDecaid(browser) {
 
     // Apply directly through the live host API and verify real HTTP POST /api/v1/settings + KV persistence + Undo.
     const result = await page.evaluate(async () => {
+      S.loaded = true; S.loadedRecipe = { ...(S.loadedRecipe || {}), profileTitle: "Adaptive v2" };
       const ok = await applyStopTuningValue("Adaptive v2", 1.35);
       const afterApply = await S.api.machine.decaidSettings.get();
       const cfgAfterApply = await S.api.stopTuning.get();

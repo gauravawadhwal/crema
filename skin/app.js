@@ -3615,19 +3615,18 @@ async function ensureStopTuningState() {
 }
 async function applyStopTuningValue(profileTitle, multiplier, onUpdated) {
   try {
-    const res = await E.applyProfileStopTuning(stopTuningHost(), { profileTitle, multiplier: Number(multiplier) });
+    const res = await E.applyProfileStopTuning(stopTuningHost(), { profileTitle, multiplier: Number(multiplier), loadedProfileTitle: S.loaded ? S.loadedRecipe?.profileTitle : null });
     if (res.status === "blocked") { toast(res.message); return false; }
     if (res.status === "applied") {
       S.stopTuning = res.config;
-      S.decaidWeightFlowMultiplier = res.value;
-      S.stopTuneLastWritten = res.value;
+      if (res.wroteDecaid) { S.decaidWeightFlowMultiplier = res.value; S.stopTuneLastWritten = res.value; }
       if (res.change) {
         S.stopTuneLastChange = res.change;
         toast(`Stop look-ahead set to ${fmtLookahead(res.value)} (was ${fmtLookahead(res.change.from)})`, {
           action: { label: "Undo", run: () => undoStopTuning(res.change, { restoreProfile: true }) },
         });
       } else {
-        toast(`Saved ${fmtLookahead(res.value)} for ${profileTitle}`);
+        toast(`Saved ${fmtLookahead(res.value)} for ${profileTitle}. Decaid gets it when this profile is loaded with auto-apply on, or tap Apply once it is loaded.`);
       }
       onUpdated?.();
       return true;
@@ -3659,10 +3658,7 @@ async function undoStopTuning(change = S.stopTuneLastChange, opts = {}) {
 async function maybeAutoApplyStopTuning(profileTitle) {
   if (!profileTitle || !S.api?.stopTuning || !S.api?.machine?.appSettings || shotRunning()) return;
   try {
-    const res = await Promise.race([
-      E.autoApplyProfileStopTuning(stopTuningHost(), { profileTitle, lastWritten: S.stopTuneLastWritten }),
-      new Promise((resolve) => setTimeout(() => resolve({ status: "skipped", reason: "timeout" }), 2500)),
-    ]);
+    const res = await E.autoApplyProfileStopTuning(stopTuningHost(), { profileTitle, lastWritten: S.stopTuneLastWritten });
     if (res.status === "applied" && res.wroteDecaid && res.change) {
       S.stopTuning = res.config;
       S.decaidWeightFlowMultiplier = res.value;
@@ -3715,7 +3711,7 @@ function stopTuningCardHtml({ decaidSettings, config, shots }) {
   });
   return `<div class="panel stack" data-stop-tuning-card><h2>Stop-at-weight tuning</h2>
     <div class="stack" id="stopTuningCard">
-      <p class="muted small">Measures post-stop drip versus flow from shots that stopped at a target weight and suggests Decaid's look-ahead per profile.</p>
+      <p class="muted small">Measures post-stop drip versus flow from shots that stopped at a target weight and suggests Decaid's look-ahead per profile. Estimated errors reflect the look-ahead that was active when each shot ran.</p>
       <div class="set-row first"><span>Current look-ahead<span class="hint">Decaid weightFlowMultiplier · safe range ${E.STOP_LOOKAHEAD_MIN.toFixed(2)}–${E.STOP_LOOKAHEAD_MAX.toFixed(2)} s</span></span><span class="num" id="stopTuneCurrent">${fmtLookahead(current)}</span></div>
       <div class="set-row"><span>Auto-apply on profile load<span class="hint">Off by default. Writes a profile's saved look-ahead to Decaid when loaded. Never writes while a shot is running</span></span>${sw("sStopAuto", config.autoApply === true)}</div>
       ${stopTuningUndoHtml()}

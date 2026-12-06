@@ -107,11 +107,14 @@ export interface StopTuningConfig {
   autoApply: boolean;
   /** Saved per-profile `weightFlowMultiplier` values keyed by normalized profile title. */
   profiles: Record<string, ProfileStopEntry>;
+  /** Decaid's multiplier before Crema's first write; restored on load for profiles with no saved value. */
+  baselineMultiplier: number | null;
 }
 
 export const DEFAULT_STOP_TUNING: StopTuningConfig = {
   autoApply: false,
   profiles: {},
+  baselineMultiplier: null,
 };
 
 export interface ProfileStopSuggestion {
@@ -207,7 +210,8 @@ export function normalizeStopTuningConfig(raw: unknown): StopTuningConfig {
       ...(prevValid?.ok ? { previousMultiplier: prevValid.value } : {}),
     };
   }
-  return { autoApply, profiles };
+  const baseline = obj.baselineMultiplier != null ? validateWeightFlowMultiplier(obj.baselineMultiplier) : null;
+  return { autoApply, profiles, baselineMultiplier: baseline?.ok ? baseline.value : null };
 }
 
 /** Shared-KV read-and-merge patch builder for `crema/stopTuning`. */
@@ -217,6 +221,7 @@ export function mergeStopTuningRecord(
     autoApply?: boolean;
     setProfile?: { profileTitle: string; multiplier: number; previousMultiplier?: number | null; now?: string };
     removeProfile?: string;
+    captureBaseline?: number | null;
   },
 ): StopTuningConfig {
   const base = normalizeStopTuningConfig(fresh);
@@ -237,10 +242,12 @@ export function mergeStopTuningRecord(
     const key = profileStopKey(patch.removeProfile);
     if (key) delete profiles[key];
   }
-  return normalizeStopTuningConfig(mergeRecord(base as unknown as Record<string, unknown>, {
+  const merged = normalizeStopTuningConfig(mergeRecord(base as unknown as Record<string, unknown>, {
     ...(patch.autoApply !== undefined ? { autoApply: patch.autoApply } : {}),
     profiles,
   }));
+  const capture = patch.captureBaseline != null ? validateWeightFlowMultiplier(patch.captureBaseline) : null;
+  return { ...merged, baselineMultiplier: base.baselineMultiplier ?? (capture?.ok ? capture.value : null) };
 }
 
 const ACTIVE_SUBSTATES = new Set(["pouring", "preinfusion"]);
@@ -622,8 +629,8 @@ export function planProfileStopApply(input: {
   if (!key) return { action: "skip", reason: "no-profile-value" };
   // Check raw entry as well in case an unnormalized caller passed an out-of-range value.
   const rawEntry = input.config?.profiles?.[key];
-  if (!rawEntry) return { action: "skip", reason: "no-profile-value" };
-  const valid = validateWeightFlowMultiplier(rawEntry.multiplier);
+  if (!rawEntry && config.baselineMultiplier == null) return { action: "skip", reason: "no-profile-value" };
+  const valid = validateWeightFlowMultiplier(rawEntry ? rawEntry.multiplier : config.baselineMultiplier);
   if (!valid.ok) return { action: "block", reason: "out-of-bounds", message: valid.reason };
 
   const current = isValidWeightFlowMultiplier(input.currentMultiplier) ? round2(input.currentMultiplier) : null;
@@ -677,7 +684,7 @@ export type StopApplyOutcome =
  */
 export async function applyProfileStopTuning(
   host: StopTuningHostApi,
-  input: { profileTitle: string; multiplier: number },
+  input: { profileTitle: string; multiplier: number; loadedProfileTitle?: string | null },
 ): Promise<StopApplyOutcome> {
   const key = profileStopKey(input.profileTitle);
   if (!key) return { status: "blocked", reason: "out-of-bounds", message: "Choose a profile before applying stop look-ahead." };
@@ -703,7 +710,7 @@ export async function applyProfileStopTuning(
   const now = host.now?.() ?? new Date().toISOString();
   let wroteDecaid = false;
   let change: StopChangeRecord | null = null;
-  if (plan.action === "write") {
+  if (plan.action === "write" && profileStopKey(input.loadedProfileTitle) === key) {
     if (host.isShotRunning()) {
       return { status: "blocked", reason: "shot-running", message: "Wait until the shot finishes before changing stop look-ahead." };
     }
@@ -724,6 +731,7 @@ export async function applyProfileStopTuning(
   const config = await host.setConfig((fresh) =>
     mergeStopTuningRecord(fresh, {
       setProfile: { profileTitle: key, multiplier: valid.value, previousMultiplier: currentMultiplier, now },
+      ...(wroteDecaid ? { captureBaseline: currentMultiplier } : {}),
     }),
   );
   return { status: "applied", wroteDecaid, value: valid.value, change, config };
@@ -746,7 +754,7 @@ export async function autoApplyProfileStopTuning(
   if (!config.autoApply) return { status: "skipped", reason: "disabled" };
 
   const key = profileStopKey(input.profileTitle);
-  if (!key || !config.profiles[key]) return { status: "skipped", reason: "no-profile-value" };
+  if (!key || (!config.profiles[key] && config.baselineMultiplier == null)) return { status: "skipped", reason: "no-profile-value" };
 
   const currentSettings = await host.getDecaidSettings();
   const currentMultiplier = isValidWeightFlowMultiplier(currentSettings?.weightFlowMultiplier)
@@ -766,11 +774,15 @@ export async function autoApplyProfileStopTuning(
   if (host.isShotRunning()) {
     return { status: "blocked", reason: "shot-running", message: "Skipped stop look-ahead update while a shot is running." };
   }
+  let nextConfig = config;
+  if (config.baselineMultiplier == null && plan.previousValue != null) {
+    nextConfig = await host.setConfig((fresh) => mergeStopTuningRecord(fresh, { captureBaseline: plan.previousValue }));
+  }
   await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
   const now = host.now?.() ?? new Date().toISOString();
   const from = plan.previousValue ?? STOP_LOOKAHEAD_DEFAULT;
   const change: StopChangeRecord = { profileKey: key, profileTitle: key, from, to: plan.value, at: now, mode: "auto" };
-  return { status: "applied", wroteDecaid: true, value: plan.value, change, config };
+  return { status: "applied", wroteDecaid: true, value: plan.value, change, config: nextConfig };
 }
 
 /**
