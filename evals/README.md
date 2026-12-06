@@ -92,6 +92,12 @@ output already includes thinking tokens. The same `--judge` flag works with
 metered rounds and [the Opus calibration](agy-judge-calibration.md) for the
 comparison with Claude CLI.
 
+Four `gemini-4-neon-high` smoke attempts replayed three saved calibration
+presentations. At 360 seconds, two replies completed (68 and 201 seconds)
+and one timed out. That presentation completed on replay under the
+480-second default in 234 seconds, with 8,480 cache-read tokens and 6,447
+input tokens. These calls checked the transport and usage reporting.
+
 ## Shot-review quality — 12 November 2026
 
 The legacy review suite has **41 synthetic cases**. Of these, 30 were authored
