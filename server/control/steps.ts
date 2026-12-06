@@ -126,16 +126,36 @@ export function stepTimes(points: StepPoint[], count: number): StepTimes {
  *    50% of the measured rate.
  */
 export function steadyWeightFlow(points: StepPoint[], weightFlow?: number | null): number | null {
-  const pts = points.filter((p) => Number.isFinite(p.t) && typeof p.w === "number" && Number.isFinite(p.w));
-  const last = pts.at(-1);
-  if (!last || last.w! < ETA_MIN_WEIGHT_G) return null;
-  const win = pts.filter((p) => p.t >= last.t - ETA_WINDOW_S && p.t <= last.t);
+  // Scan backwards over only the last ETA_WINDOW_S so live 10 Hz renders avoid
+  // filtering the entire shot history twice per frame.
+  let lastIdx = -1;
+  for (let i = points.length - 1; i >= 0; i--) {
+    const p = points[i];
+    if (Number.isFinite(p.t) && typeof p.w === "number" && Number.isFinite(p.w)) { lastIdx = i; break; }
+  }
+  if (lastIdx < 0) return null;
+  const last = points[lastIdx];
+  if (last.w! < ETA_MIN_WEIGHT_G) return null;
+  const cutoff = last.t - ETA_WINDOW_S;
+  const win: StepPoint[] = [];
+  for (let i = lastIdx; i >= 0; i--) {
+    const p = points[i];
+    if (!Number.isFinite(p.t)) continue;
+    if (p.t < cutoff) break;
+    if (p.t <= last.t && typeof p.w === "number" && Number.isFinite(p.w)) win.push(p);
+  }
+  win.reverse();
   const first = win[0];
   const span = last.t - first.t;
   if (win.length < 3 || span < ETA_WINDOW_S * 0.75) return null;
   // The sample nearest the middle splits the window in two.
   const midT = first.t + span / 2;
-  const mid = win.reduce((a, b) => (Math.abs(b.t - midT) < Math.abs(a.t - midT) ? b : a));
+  let mid = win[0];
+  let bestDist = Math.abs(mid.t - midT);
+  for (let i = 1; i < win.length; i++) {
+    const d = Math.abs(win[i].t - midT);
+    if (d < bestDist) { bestDist = d; mid = win[i]; }
+  }
   if (mid.t <= first.t || mid.t >= last.t) return null;
   const a = (mid.w! - first.w!) / (mid.t - first.t);
   const b = (last.w! - mid.w!) / (last.t - mid.t);

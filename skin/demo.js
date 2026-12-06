@@ -65,8 +65,17 @@ function makeDemoApi() {
   // ---------- simulated machine ----------
   const sim = {
     state: "idle", substate: "idle", group: 92.6, steamTemp: 150, water: 46, refill: 7,
-    scale: 0, scaleOffset: 0, battery: 84, live: { p: 0, f: 0, tp: 0, tf: 0, t: 0 }, timer: null, samples: [], heatLeft: 0,
+    scale: 0, scaleOffset: 0, scaleFlow: 0, scaleConnected: true, scaleConnecting: false, scanning: false, battery: 84,
+    live: { p: 0, f: 0, tp: 0, tf: 0, t: 0 }, timer: null, samples: [], heatLeft: 0,
   };
+  const demoDevices = () => ({
+    devices: [
+      { name: "DE1", id: "demo", state: "connected", type: "machine", available: true },
+      { name: "Decent Scale", id: "demo-scale", state: sim.scaleConnected ? "connected" : sim.scaleConnecting ? "connecting" : "disconnected", type: "scale", available: sim.scaleConnected, connectionRole: "primary" },
+    ],
+    scanning: sim.scanning,
+    connectionStatus: { phase: sim.scaleConnecting ? "connectingScale" : sim.scanning ? "scanning" : "ready", error: null },
+  });
   // The installed profiles: Crema's simplified step outline for each guide entry's
   // style (not the profile files Decaid bundles), plus Decaid's manual profiles.
   const demoProfiles = [
@@ -216,11 +225,12 @@ function makeDemoApi() {
       const b = all.find((x) => x.batch === workflow.context.beanBatchId);
       const last = sim.samples.at(-1);
       const id = nextShotId();
-      const shot = { id, timestamp: new Date().toISOString(), beanId: b?.id ?? null, batch: b?.batch ?? null, coffee: b?.info.name.value ?? null, roaster: b?.info.roaster.value ?? null, manual: manualKind(workflow.profile), profileTitle: workflow.profile.title, doseG: workflow.context.targetDoseWeight, yieldG: Math.round(last.w * 10) / 10, targetYieldG: workflow.context.targetYield ?? workflow.profile.target_weight ?? null, targetTimeS: null, timeS: Math.round(last.t), grinderSetting: workflow.context.grinderSetting ?? null, enjoyment: null, notes: "", taste: {}, profile: clone(workflow.profile), stopReason, review: savedReviewOf(id), points: sim.samples.slice() };
+      const shot = { id, timestamp: new Date().toISOString(), beanId: b?.id ?? null, batch: b?.batch ?? null, coffee: b?.info.name.value ?? null, roaster: b?.info.roaster.value ?? null, manual: manualKind(workflow.profile), profileTitle: workflow.profile.title, doseG: workflow.context.targetDoseWeight, yieldG: last.w != null ? Math.round(last.w * 10) / 10 : null, targetYieldG: workflow.context.targetYield ?? workflow.profile.target_weight ?? null, targetTimeS: null, timeS: Math.round(last.t), grinderSetting: workflow.context.grinderSetting ?? null, enjoyment: null, notes: "", taste: {}, profile: clone(workflow.profile), stopReason, review: savedReviewOf(id), points: sim.samples.slice() };
       shots.push(shot);
       if (b) b.used += workflow.context.targetDoseWeight;
     }
     sim.state = next; sim.substate = "idle";
+    sim.scaleFlow = 0;
     sim.live = { p: 0, f: 0, tp: 0, tf: 0, t: 0 };
     snapshot(was === "espresso" && sim.samples.length > 20 ? shots.at(-1).id : null);
   }
@@ -242,20 +252,25 @@ function makeDemoApi() {
       t += 0.1 * speed;
       let p = 0, f = 0;
       if (state === "espresso") {
+        const prevW = sim.scale - sim.scaleOffset;
         let x;
         for (let i = 0; i < speed; i++) x = puck.tick(0.1);
         p = x.p; f = x.f;
-        sim.scale = sim.scaleOffset + x.w;
+        if (sim.scaleConnected) {
+          sim.scale = sim.scaleOffset + x.w;
+          sim.scaleFlow = Math.max(0, Math.round(((x.w - prevW) / (0.1 * speed)) * 100) / 100);
+        } else {
+          sim.scaleFlow = 0;
+        }
         sim.substate = x.w < 0.5 ? "preinfusion" : "pouring";
         sim.live = { p, f, tp: x.tp ?? 0, tf: x.tf ?? 0, t, frame: x.frame };
-        const prevW = sim.samples.at(-1)?.w ?? 0;
-        const w = sim.scale - sim.scaleOffset;
-        const wf = Math.max(0, (w - prevW) / (0.1 * speed));
-        sim.samples.push({ t, p, f, w, weightFlow: +wf.toFixed(2), substate: sim.substate, temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp,
+        const w = sim.scaleConnected ? sim.scale - sim.scaleOffset : null;
+        const wf = sim.scaleConnected ? sim.scaleFlow : 0;
+        sim.samples.push({ t, p, f, w, weightFlow: sim.scaleConnected ? sim.scaleFlow : null, temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp,
           tp: sim.live.tp, tf: sim.live.tf, frame: x.frame,
-          countedVolumeMl: x.countedVolumeMl, scaleSampleS: t, scaleAgeS: 0 });
+          countedVolumeMl: x.countedVolumeMl, scaleSampleS: w != null ? t : null, scaleAgeS: w != null ? 0 : null });
         const mult = Number(decaidSettings.weightFlowMultiplier ?? 1.0);
-        if (target > 0 && w + wf * mult >= target) {
+        if (sim.scaleConnected && target > 0 && w + wf * mult >= target) {
           const drip = 0.3 + wf * 1.35;
           for (let k = 1; k <= 4; k++) {
             const frac = k === 4 ? 1 : 1 - Math.pow(0.45, k);
@@ -273,7 +288,7 @@ function makeDemoApi() {
         sim.live = { p, f, tp: 0, tf: 0, t };
       } else {
         f = state === "hotWater" ? settings.hotWaterFlow : settings.flushFlow; p = 0.3;
-        if (state === "hotWater") sim.scale += f * 0.1 * speed;
+        if (state === "hotWater" && sim.scaleConnected) { sim.scale += f * 0.1 * speed; sim.scaleFlow = f; }
         sim.live = { p, f, tp: 0, tf: 0, t };
       }
       sim.water = Math.max(0, sim.water - (f * 0.1 * speed) / 40);
@@ -299,9 +314,9 @@ function makeDemoApi() {
     else if (sim.state === "idle") { sim.group = 92.5 + Math.random() * 0.3; sim.steamTemp = Math.min(150, sim.steamTemp + 0.6); }
     if (!sim.timer) snapshot();
     emit("water", { currentLevel: Math.round(sim.water), refillLevel: sim.refill });
-    emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, batteryLevel: sim.battery });
+    if (sim.scaleConnected) emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery });
   }, 1000);
-  setInterval(() => { if (sim.timer) emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, batteryLevel: sim.battery }); }, 200);
+  setInterval(() => { if (sim.timer && sim.scaleConnected) emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery }); }, 200);
 
   // One entry per bag; a coffee's bags share its id (and its recipe and reference shot).
   const byId = (id) => all.find((b) => b.id === id);
@@ -513,7 +528,19 @@ function makeDemoApi() {
         else run(s);
       },
       skipStep() { return this.setState("skipStep"); },
-      async tare() { sim.scaleOffset = sim.scale; },
+      async tare() { if (!sim.scaleConnected) throw new Error("no scale connected"); sim.scaleOffset = sim.scale; },
+      async reconnectScale() {
+        if (sim.scaleConnected || sim.scanning || sim.scaleConnecting) return demoDevices();
+        sim.scanning = true; emit("devices", demoDevices());
+        await wait(250);
+        sim.scanning = false; sim.scaleConnecting = true; emit("devices", demoDevices());
+        await wait(150);
+        sim.scaleConnecting = false; sim.scaleConnected = true;
+        emit("scale", { status: "connected" });
+        emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery });
+        emit("devices", demoDevices());
+        return demoDevices();
+      },
       async recipe() {
         if (!workflow.applied) return null; // the demo's starting workflow is a placeholder, not a load
         const c = workflow.context;
@@ -557,7 +584,8 @@ function makeDemoApi() {
     },
     subscribe(handlers) {
       listeners.push(handlers); snapshot();
-      handlers.devices?.({ devices: [{ name: "DE1", id: "demo", state: "connected", type: "machine" }], scanning: false, connectionStatus: { phase: "ready", error: null } });
+      handlers.devices?.(demoDevices());
+      handlers.scale?.(sim.scaleConnected ? { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery } : { status: "disconnected" });
       return { close() { const i = listeners.indexOf(handlers); if (i >= 0) listeners.splice(i, 1); }, reopenMachine() {} };
     },
   };
