@@ -746,7 +746,7 @@ function devicesChanged(res: ServerResponse) {
 const streams: Record<string, { hz: number; frame: () => unknown }> = {
   "/ws/v1/devices": { hz: 0, frame: () => devices() },
   "/ws/v1/machine/snapshot": { hz: 10, frame: snapshot },
-  "/ws/v1/scale/snapshot": { hz: 5, frame: () => ({ timestamp: new Date().toISOString(), weight: +(sim.scaleWeight - sim.scaleOffset).toFixed(1), flow: +sim.scaleFlow.toFixed(2), batteryLevel: sim.scaleBattery }) },
+  "/ws/v1/scale/snapshot": { hz: 10, frame: () => ({ timestamp: new Date().toISOString(), weight: +(sim.scaleWeight - sim.scaleOffset).toFixed(2), flow: +sim.scaleFlow.toFixed(2), batteryLevel: sim.scaleBattery }) },
   "/ws/v1/machine/waterLevels": { hz: 1, frame: () => ({ currentLevel: Math.round(sim.water), refillLevel: sim.refill }) },
   "/ws/v1/machine/shotSettings": { hz: 0.5, frame: () => shotSettings },
   "/ws/v1/plugins/time-to-ready.reaplugin/timeToReady": {

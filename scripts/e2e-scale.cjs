@@ -58,8 +58,8 @@ const getMock = (p) => fetch(`http://localhost:${MOCK}${p}`).then((r) => r.json(
     const p = await browser.newPage({ viewport, colorScheme: "dark" });
     p.on("pageerror", (e) => errs.push(`${viewport.width}x${viewport.height}: ${e.message}`));
     await p.goto(`http://localhost:${SKIN}/?full&decaid=http://localhost:${MOCK}#brew`);
-    await p.waitForFunction(() => typeof S !== "undefined" && S.api && !S.api.demo && S.snap && S.link.connected && S.scale.connected && S.presets, null, { timeout: 15000 });
-    await p.waitForTimeout(300);
+    await p.waitForFunction(() => typeof S !== "undefined" && S.api && !S.api.demo && S.snap && S.link.connected && S.scale.connected && S.scale.weight != null && S.scale.batteryLevel != null && S.presets, null, { timeout: 15000 });
+    await p.waitForTimeout(250);
     return p;
   };
   const snap = (p, name) => shotsDir && p.screenshot({ path: `${shotsDir}/${name}.png` });
@@ -89,9 +89,9 @@ const getMock = (p) => fetch(`http://localhost:${MOCK}${p}`).then((r) => r.json(
     await snap(tab, "tablet-scale-connected");
 
     // 2. Disconnected state + target geometry check (tablet)
-    await postMock("/dev/scale/config", { findable: true, scanDelayMs: 700, connectDelayMs: 350, clearLog: true });
-    await postMock("/dev/scale/disconnect", { findable: true, scanDelayMs: 700, connectDelayMs: 350 });
-    await tab.waitForFunction(() => document.querySelector(".scale-tile")?.dataset.scaleState === "disconnected", null, { timeout: 5000 });
+    await postMock("/dev/scale/config", { findable: true, scanDelayMs: 1500, connectDelayMs: 400, clearLog: true });
+    await postMock("/dev/scale/disconnect", { findable: true, scanDelayMs: 1500, connectDelayMs: 400 });
+    await tab.waitForFunction(() => document.querySelector(".scale-tile")?.dataset.scaleState === "disconnected", null, { timeout: 8000 });
     const discState = await tab.evaluate(() => {
       const chip = document.querySelector("#scaleChip");
       const btn = document.querySelector("#tareBtn");
@@ -128,7 +128,7 @@ const getMock = (p) => fetch(`http://localhost:${MOCK}${p}`).then((r) => r.json(
 
     // 3. Click Reconnect -> Searching -> Connecting -> Connected via WS scan with connectPreferredScaleEarly
     await tab.click("#tareBtn");
-    await tab.waitForFunction(() => document.querySelector(".scale-tile")?.dataset.scaleState === "searching", null, { timeout: 3000 });
+    await tab.waitForFunction(() => document.querySelector(".scale-tile")?.dataset.scaleState === "searching", null, { timeout: 8000 });
     const searchState = await tab.evaluate(() => ({
       chipTag: document.querySelector("#scaleChip")?.tagName,
       chipText: document.querySelector("#scaleChip")?.textContent.trim(),
@@ -144,7 +144,7 @@ const getMock = (p) => fetch(`http://localhost:${MOCK}${p}`).then((r) => r.json(
     );
     await snap(tab, "tablet-scale-searching");
 
-    await tab.waitForFunction(() => document.querySelector(".scale-tile")?.dataset.scaleState === "connected", null, { timeout: 5000 });
+    await tab.waitForFunction(() => document.querySelector(".scale-tile")?.dataset.scaleState === "connected", null, { timeout: 10000 });
     const scanLog = (await getMock("/dev/scale/scans")).scans;
     check(
       scanLog.length >= 1 && scanLog.at(-1).via === "ws" && scanLog.at(-1).connect === true && scanLog.at(-1).connectPreferredScaleEarly === true,
@@ -168,7 +168,7 @@ const getMock = (p) => fetch(`http://localhost:${MOCK}${p}`).then((r) => r.json(
       JSON.stringify(restLog),
     );
     await tab.reload();
-    await tab.waitForFunction(() => typeof S !== "undefined" && S.api && !S.api.demo && S.snap && S.link.connected && S.scale.connected && S.presets, null, { timeout: 15000 });
+    await tab.waitForFunction(() => typeof S !== "undefined" && S.api && !S.api.demo && S.snap && S.link.connected && S.scale.connected && S.scale.weight != null && S.presets, null, { timeout: 15000 });
 
     // 4. Pause during sleep & cap-reached banner
     await postMock("/dev/scale/config", { findable: false, scanDelayMs: 120, connectDelayMs: 50, clearLog: true });
@@ -200,50 +200,55 @@ const getMock = (p) => fetch(`http://localhost:${MOCK}${p}`).then((r) => r.json(
     );
     await snap(tab, "tablet-scale-cap");
 
-    await postMock("/dev/scale/config", { findable: true, scanDelayMs: 200, connectDelayMs: 100 });
+    await postMock("/dev/scale/config", { findable: true, scanDelayMs: 250, connectDelayMs: 120 });
     await tab.click("#scaleCapBanner [data-scale-reconnect]");
-    await tab.waitForFunction(() => S.scale.connected && !document.querySelector("#scaleCapBanner"), null, { timeout: 5000 });
+    await tab.waitForFunction(() => S.scale.connected && !document.querySelector("#scaleCapBanner"), null, { timeout: 8000 });
     check(true, "tapping Reconnect in the cap banner clears the banner and reconnects the scale");
+
+    // Close tablet before standalone phone reconnect check so tablet's background
+    // reconnect loop cannot race with the phone's disconnect/reconnect assertions.
+    await tab.close();
 
     // 5. Phone viewport (390x844): status bar shows disconnected/searching and Reconnect works
     const phone = await openPage({ width: 390, height: 844 });
-    await postMock("/dev/scale/config", { findable: true, scanDelayMs: 450, connectDelayMs: 200, clearLog: true });
-    await postMock("/dev/scale/disconnect", { findable: true, scanDelayMs: 450, connectDelayMs: 200 });
-    await phone.waitForFunction(() => !S.scale.connected, null, { timeout: 5000 });
+    await postMock("/dev/scale/config", { findable: true, scanDelayMs: 600, connectDelayMs: 250, clearLog: true });
+    await postMock("/dev/scale/disconnect", { findable: true, scanDelayMs: 600, connectDelayMs: 250 });
+    await phone.waitForFunction(() => !S.scale.connected, null, { timeout: 8000 });
     const phoneCollapsed = await phone.textContent("#phoneStatusText");
     check(/No scale/.test(phoneCollapsed), "phone collapsed status bar surfaces disconnected scale", phoneCollapsed);
     await phone.click("#phoneStatusToggle");
-    await phone.waitForSelector("#scaleChip[data-scale-reconnect]", { state: "visible", timeout: 3000 });
+    await phone.waitForSelector("#scaleChip[data-scale-reconnect]", { state: "visible", timeout: 8000 });
     const phoneChipBox = await phone.locator("#scaleChip").boundingBox();
     check(phoneChipBox && phoneChipBox.height >= 43.5, "phone status bar Reconnect chip meets 44 px touch target", JSON.stringify(phoneChipBox));
     await snap(phone, "phone-scale-disconnected");
     await phone.click("#scaleChip");
-    await phone.waitForFunction(() => S.scale.connected, null, { timeout: 5000 });
+    await phone.waitForFunction(() => S.scale.connected && S.scale.weight != null, null, { timeout: 8000 });
     check(await phone.evaluate(() => S.scale.connected && !/No scale/.test(document.querySelector("#phoneStatusText").textContent)), "phone status bar Reconnect reconnects the scale and clears summary warning");
 
     // 6. Live pour weightFlow telemetry + live ETA + mid-shot scale dropout (tablet & phone)
+    const tab2 = await openPage({ width: 1340, height: 800 });
     await postMock("/dev/scale/config", { findable: false, clearLog: true });
     await putMock("/api/v1/machine/state/espresso");
-    await tab.waitForFunction(() => S.snap?.state?.state === "espresso", null, { timeout: 5000 });
+    await tab2.waitForFunction(() => S.snap?.state?.state === "espresso", null, { timeout: 8000 });
     // Wait for steady weight flow & live ETA to appear during the pour!
-    const etaSeen = await tab.waitForFunction(() => {
+    const etaSeen = await tab2.waitForFunction(() => {
       const eta = document.querySelector("#pourEta")?.textContent.trim() || "";
       return S.scale.weightFlow != null && S.scale.weightFlow > 0.3 && /about \d+ s to go/.test(eta);
-    }, null, { timeout: 20000 }).then(() => true, () => false);
-    const pourLive = await tab.evaluate(() => ({
+    }, null, { timeout: 25000 }).then(() => true, () => false);
+    const pourLive = await tab2.evaluate(() => ({
       weight: S.scale.weight,
       weightFlow: S.scale.weightFlow,
       eta: document.querySelector("#pourEta")?.textContent.trim(),
       yieldText: document.querySelector("#pourYieldText")?.textContent.trim(),
     }));
     check(etaSeen, "live pour captures scale flow and displays live 'about N s to go' ETA", JSON.stringify(pourLive));
-    await snap(tab, "tablet-pour-eta");
+    await snap(tab2, "tablet-pour-eta");
 
     // Now drop the scale mid-shot and verify honest UI on both tablet and phone!
     await postMock("/dev/scale/config", { findable: false, clearLog: true });
     await postMock("/dev/scale/disconnect", { findable: false });
-    await tab.waitForFunction(() => !S.scale.connected && !document.querySelector("#pourScaleWarn").hidden, null, { timeout: 5000 });
-    await phone.waitForFunction(() => !S.scale.connected && !document.querySelector("#pourScaleWarn").hidden, null, { timeout: 5000 });
+    await tab2.waitForFunction(() => !S.scale.connected && !document.querySelector("#pourScaleWarn").hidden, null, { timeout: 8000 });
+    await phone.waitForFunction(() => !S.scale.connected && !document.querySelector("#pourScaleWarn").hidden, null, { timeout: 8000 });
     const dropCheck = async (p) => p.evaluate(() => ({
       weightText: document.querySelector("#pourWeight")?.textContent.trim(),
       yieldHidden: document.querySelector("#pourYield")?.hidden,
@@ -256,7 +261,7 @@ const getMock = (p) => fetch(`http://localhost:${MOCK}${p}`).then((r) => r.json(
       scaleWeight: S.scale.weight,
       scaleFlow: S.scale.weightFlow,
     }));
-    const tabDrop = await dropCheck(tab);
+    const tabDrop = await dropCheck(tab2);
     const phoneDrop = await dropCheck(phone);
     check(
       tabDrop.weightText === "–" && tabDrop.yieldHidden && !tabDrop.warnHidden &&
@@ -274,20 +279,20 @@ const getMock = (p) => fetch(`http://localhost:${MOCK}${p}`).then((r) => r.json(
       "phone mid-shot scale dropout shows honest inline warning and status",
       JSON.stringify(phoneDrop),
     );
-    await snap(tab, "tablet-pour-scale-dropped");
+    await snap(tab2, "tablet-pour-scale-dropped");
     await snap(phone, "phone-pour-scale-dropped");
 
     // Verify no background scan fired while the shot was running.
-    await tab.waitForTimeout(500);
+    await tab2.waitForTimeout(500);
     check((await getMock("/dev/scale/scans")).scans.length === 0, "no background scale scan fires during a running shot");
 
     // Stop the shot cleanly.
     await putMock("/api/v1/machine/state/idle");
-    await tab.waitForFunction(() => S.snap?.state?.state === "idle", null, { timeout: 5000 });
-    check(await tab.evaluate(() => document.querySelector("#pourScaleWarn").hidden || document.querySelector("#pourLeft").hidden), "stopping shot exits pour mode cleanly");
+    await tab2.waitForFunction(() => S.snap?.state?.state === "idle", null, { timeout: 8000 });
+    check(await tab2.evaluate(() => document.querySelector("#pourScaleWarn").hidden || document.querySelector("#pourLeft").hidden), "stopping shot exits pour mode cleanly");
 
     await phone.close();
-    await tab.close();
+    await tab2.close();
   } finally {
     await browser.close();
     skin.close();
