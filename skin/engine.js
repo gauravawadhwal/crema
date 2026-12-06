@@ -24,25 +24,34 @@ var CremaEngine = (() => {
   __export(engine_exports, {
     BUILT_IN_GRINDERS: () => BUILT_IN_GRINDERS,
     CATALOG: () => CATALOG,
+    CHARGING_MODES: () => CHARGING_MODES,
+    DECAID_SETTING_KEYS: () => DECAID_SETTING_KEYS,
     DEFAULT_MAINTENANCE: () => DEFAULT_MAINTENANCE,
     DEFAULT_PRESETS: () => DEFAULT_PRESETS,
     DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
     GRINDER_NAME_LIMIT: () => GRINDER_NAME_LIMIT,
     GRIND_STEPS: () => GRIND_STEPS,
     MIN_GRINDER_STEP: () => MIN_GRINDER_STEP,
+    NIGHT_MINUTE_MAX: () => NIGHT_MINUTE_MAX,
+    NIGHT_MINUTE_MIN: () => NIGHT_MINUTE_MIN,
     NOT_READY: () => NOT_READY,
     REVIEW_EVIDENCE_VERSION: () => REVIEW_EVIDENCE_VERSION,
     REVIEW_POINT_LIMIT: () => REVIEW_POINT_LIMIT,
+    SCALE_POWER_MODES: () => SCALE_POWER_MODES,
     SHOT_REVIEW_VERSION: () => SHOT_REVIEW_VERSION,
+    WAKE_UPDATE_COOLDOWN_MS: () => WAKE_UPDATE_COOLDOWN_MS,
     adoptPatch: () => adoptPatch,
     afterStartSent: () => afterStartSent,
     analyzeShot: () => analyzeShot,
     bagRemaining: () => bagRemaining,
     baseline: () => baseline,
     beanTraits: () => beanTraits,
+    classifySkinUpdate: () => classifySkinUpdate,
+    compareVersions: () => compareVersions,
     findProfile: () => findProfile,
     formatActiveProvider: () => formatActiveProvider,
     formatChainProvider: () => formatChainProvider,
+    formatChargingState: () => formatChargingState,
     formatModelName: () => formatModelName,
     formatReviewSource: () => formatReviewSource,
     fullReviewTrace: () => fullReviewTrace,
@@ -50,11 +59,14 @@ var CremaEngine = (() => {
     grinderList: () => grinderList,
     historyCurveSentence: () => historyCurveSentence,
     inferRoast: () => inferRoast,
+    isNewerVersion: () => isNewerVersion,
     isStarting: () => isStarting,
     loadDecision: () => loadDecision,
     mergeRecord: () => mergeRecord,
+    minutesToTime: () => minutesToTime,
     near: () => near,
     outlineProfile: () => outlineProfile,
+    parseSemver: () => parseSemver,
     plainError: () => plainError,
     planAt: () => planAt,
     productImageMessage: () => productImageMessage,
@@ -77,6 +89,7 @@ var CremaEngine = (() => {
     shotFacts: () => shotFacts,
     shotRunning: () => shotRunning,
     shotSim: () => shotSim,
+    shouldCheckUpdateOnWake: () => shouldCheckUpdateOnWake,
     simulateShot: () => simulateShot,
     snapshotDecision: () => snapshotDecision,
     socketFrame: () => socketFrame,
@@ -93,9 +106,11 @@ var CremaEngine = (() => {
     strip: () => strip,
     suggestRecipe: () => suggestRecipe,
     summarizeReviewTrace: () => summarizeReviewTrace,
+    timeToMinutes: () => timeToMinutes,
     toPastShot: () => toPastShot,
     trackNewRows: () => trackNewRows,
     validGrinder: () => validGrinder,
+    validateDecaidSetting: () => validateDecaidSetting,
     waitingForRecipe: () => waitingForRecipe,
     withTemperature: () => withTemperature
   });
@@ -3973,6 +3988,228 @@ var CremaEngine = (() => {
       highlightFirst: true,
       hint: missingModel ? "Update the Crema server to report model and reasoning effort" : "Tried in order. Set with LLM_PROVIDERS and CODEX_MODEL on the Crema server"
     };
+  }
+
+  // server/control/skin-update.ts
+  var SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+  var ACTIVE_OP_STATES = /* @__PURE__ */ new Set([
+    "espresso",
+    "steam",
+    "hotWater",
+    "flush",
+    "steamRinse",
+    "cleaning",
+    "descaling",
+    "fwUpgrade"
+  ]);
+  function parseSemver(raw) {
+    if (typeof raw !== "string") return null;
+    const m = raw.trim().match(SEMVER_RE);
+    if (!m) return null;
+    const major = Number(m[1]);
+    const minor = Number(m[2]);
+    const patch = Number(m[3]);
+    if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) return null;
+    const pre = m[4] ? m[4].split(".").map((part) => /^\d+$/.test(part) ? Number(part) : part) : [];
+    if (pre.some((part) => part === "")) return null;
+    return { major, minor, patch, pre };
+  }
+  function compareVersions(a, b) {
+    const va = parseSemver(a);
+    const vb = parseSemver(b);
+    if (!va || !vb) return null;
+    for (const [x, y] of [[va.major, vb.major], [va.minor, vb.minor], [va.patch, vb.patch]]) {
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    if (!va.pre.length && !vb.pre.length) return 0;
+    if (!va.pre.length) return 1;
+    if (!vb.pre.length) return -1;
+    const len = Math.max(va.pre.length, vb.pre.length);
+    for (let i = 0; i < len; i++) {
+      const x = va.pre[i];
+      const y = vb.pre[i];
+      if (x === void 0) return -1;
+      if (y === void 0) return 1;
+      if (x === y) continue;
+      if (typeof x === "number" && typeof y === "number") return x < y ? -1 : 1;
+      if (typeof x === "number") return -1;
+      if (typeof y === "number") return 1;
+      return x < y ? -1 : 1;
+    }
+    return 0;
+  }
+  function isNewerVersion(installed, current) {
+    return compareVersions(installed, current) === 1;
+  }
+  var WAKE_UPDATE_COOLDOWN_MS = 6e4;
+  function shouldCheckUpdateOnWake(input) {
+    if (!input.canCheck || input.inFlight) return false;
+    if (input.prevState !== "sleeping") return false;
+    if (!input.state || input.state === "sleeping" || input.state === "unknown") return false;
+    if (ACTIVE_OP_STATES.has(input.state)) return false;
+    const cooldown = input.cooldownMs ?? WAKE_UPDATE_COOLDOWN_MS;
+    if (input.lastCheckedAt > 0 && input.now - input.lastCheckedAt < cooldown) return false;
+    return true;
+  }
+  function cleanVersion(v) {
+    if (typeof v !== "string") return null;
+    const trimmed = v.trim().replace(/^v/i, "");
+    return trimmed || null;
+  }
+  function classifySkinUpdate(input) {
+    const currentVersion = cleanVersion(input.currentVersion);
+    const installedVersion = cleanVersion(input.installedVersion);
+    const skinId = (input.skinId ?? "crema").toLowerCase();
+    if (installedVersion && currentVersion && isNewerVersion(installedVersion, currentVersion)) {
+      return {
+        status: "update-ready",
+        currentVersion,
+        installedVersion,
+        message: `Crema v${installedVersion} is installed. Reload to use it.`
+      };
+    }
+    if (input.updateError) {
+      const code = Number(input.updateError.status ?? 0);
+      if (code === 401 || code === 403) {
+        return {
+          status: "restricted",
+          currentVersion,
+          installedVersion,
+          message: "Decaid blocked the update check from this page. Open Decaid on the tablet to check for updates."
+        };
+      }
+      if (code === 404 || code === 405 || code === 501) {
+        return {
+          status: "unsupported",
+          currentVersion,
+          installedVersion,
+          message: "This version of Decaid doesn't support in-app skin update checks."
+        };
+      }
+      return {
+        status: "failed",
+        currentVersion,
+        installedVersion,
+        message: input.updateError.message?.trim() || "Couldn't check for updates."
+      };
+    }
+    const results = Array.isArray(input.updateResponse?.results) ? input.updateResponse.results : [];
+    const cremaEntry = results.find((r) => typeof r?.item === "string" && r.item.toLowerCase().includes(skinId));
+    if (cremaEntry?.status === "failed") {
+      return {
+        status: "failed",
+        currentVersion,
+        installedVersion,
+        message: cremaEntry.error?.trim() || "Couldn't check for updates."
+      };
+    }
+    if (!currentVersion || !installedVersion) {
+      return {
+        status: "unknown",
+        currentVersion,
+        installedVersion,
+        message: installedVersion ? `Crema v${installedVersion} is installed on Decaid.` : "Update check finished, but the installed version isn't reported."
+      };
+    }
+    return {
+      status: "up-to-date",
+      currentVersion,
+      installedVersion,
+      message: `Crema v${currentVersion} is up to date.`
+    };
+  }
+
+  // server/control/decaid-settings.ts
+  var SCALE_POWER_MODES = ["disabled", "displayOff", "disconnect"];
+  var CHARGING_MODES = ["disabled", "longevity", "balanced", "highAvailability"];
+  var NIGHT_MINUTE_MIN = 0;
+  var NIGHT_MINUTE_MAX = 1439;
+  var BOOLEAN_KEYS = /* @__PURE__ */ new Set([
+    "stopHotWaterAtWeight",
+    "blockOnNoScale",
+    "blockTareDuringShot",
+    "nightModeEnabled",
+    "keepAwake",
+    "lowBatteryBrightnessLimit"
+  ]);
+  var TIME_MINUTE_KEYS = /* @__PURE__ */ new Set([
+    "nightModeSleepTime",
+    "nightModeMorningTime"
+  ]);
+  var DECAID_SETTING_KEYS = [
+    "stopHotWaterAtWeight",
+    "blockOnNoScale",
+    "blockTareDuringShot",
+    "scalePowerMode",
+    "chargingMode",
+    "nightModeEnabled",
+    "nightModeSleepTime",
+    "nightModeMorningTime",
+    "keepAwake",
+    "lowBatteryBrightnessLimit"
+  ];
+  function minutesToTime(minutes) {
+    if (typeof minutes !== "number" || !Number.isInteger(minutes)) return null;
+    if (minutes < NIGHT_MINUTE_MIN || minutes > NIGHT_MINUTE_MAX) return null;
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  }
+  function timeToMinutes(value) {
+    if (typeof value !== "string") return null;
+    const m = value.trim().match(/^(\d{2}):(\d{2})$/);
+    if (!m) return null;
+    const hours = Number(m[1]);
+    const mins = Number(m[2]);
+    if (!Number.isInteger(hours) || !Number.isInteger(mins)) return null;
+    if (hours < 0 || hours > 23 || mins < 0 || mins > 59) return null;
+    return hours * 60 + mins;
+  }
+  function validateDecaidSetting(key, value) {
+    if (BOOLEAN_KEYS.has(key)) {
+      if (typeof value !== "boolean") return { ok: false, error: `${key} must be true or false` };
+      return { ok: true, patch: { [key]: value } };
+    }
+    if (key === "scalePowerMode") {
+      if (typeof value !== "string" || !SCALE_POWER_MODES.includes(value)) {
+        return { ok: false, error: "Choose Keep on, Display off or Disconnect" };
+      }
+      return { ok: true, patch: { scalePowerMode: value } };
+    }
+    if (key === "chargingMode") {
+      if (typeof value !== "string" || !CHARGING_MODES.includes(value)) {
+        return { ok: false, error: "Choose a supported smart charging mode" };
+      }
+      return { ok: true, patch: { chargingMode: value } };
+    }
+    if (TIME_MINUTE_KEYS.has(key)) {
+      if (typeof value !== "number" || !Number.isInteger(value) || value < NIGHT_MINUTE_MIN || value > NIGHT_MINUTE_MAX) {
+        return { ok: false, error: "Enter a time between 00:00 and 23:59" };
+      }
+      return { ok: true, patch: { [key]: value } };
+    }
+    return { ok: false, error: `Unsupported setting: ${key}` };
+  }
+  var NIGHT_PHASE_LABEL = {
+    sleeping: "night hold",
+    hovering: "night hover",
+    chargingToMax: "morning top-up"
+  };
+  function formatChargingState(state) {
+    if (!state || typeof state !== "object") return null;
+    const s = state;
+    const pct = typeof s.batteryPercent === "number" && Number.isFinite(s.batteryPercent) ? Math.max(0, Math.min(100, Math.round(s.batteryPercent))) : null;
+    if (pct == null) return null;
+    const parts = [`${pct}%`];
+    if (s.isEmergency === true) {
+      parts.push("emergency charging");
+    } else if (typeof s.usbChargerOn === "boolean") {
+      parts.push(s.usbChargerOn ? "USB charger on" : "USB charger off");
+    }
+    if (s.nightModeEnabled === true && typeof s.currentPhase === "string" && NIGHT_PHASE_LABEL[s.currentPhase]) {
+      parts.push(NIGHT_PHASE_LABEL[s.currentPhase]);
+    }
+    return parts.join(" \xB7 ");
   }
   return __toCommonJS(engine_exports);
 })();

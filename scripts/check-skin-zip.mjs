@@ -39,6 +39,9 @@ try {
 
   // Every local script, stylesheet and image index.html refers to must be in the ZIP, by a relative path.
   const html = existsSync(join(dir, "index.html")) ? readFileSync(join(dir, "index.html"), "utf8") : "";
+  if (manifest && !html.includes(`<meta name="crema-version" content="${manifest.version}">`)) {
+    fail(`index.html is missing crema-version meta matching manifest version ${manifest.version}`);
+  }
   for (const [, ref] of html.matchAll(/\b(?:src|href)="([^"#?]+)[^"]*"/g)) {
     if (/^(https?:|data:|mailto:|\/\/)/.test(ref)) continue;
     if (ref.startsWith("/")) { fail(`index.html uses an absolute path (${ref}); Decaid serves skins from their own folder`); continue; }

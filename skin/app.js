@@ -550,9 +550,14 @@ function makeLiveApi(conn) {
     },
     // Decaid's WebView adds window.decentApp to the skin's page; a phone or desktop
     // browser doesn't have it. Checked each time, not cached, in case it arrives late.
+    // Skin updates only apply when this page is served directly by Decaid (not via
+    // the optional Crema server's /decaid proxy on a phone).
     host: {
       get canExit() { return typeof window.decentApp?.exitToDashboard === "function"; },
       exitToDashboard() { window.decentApp.exitToDashboard(); },
+      get canCheckUpdate() { return conn.crema !== "" && conn.decaid !== "/decaid"; },
+      skinInfo: () => j(D("/webui/skins/crema")),
+      updateSkins: () => j(D("/webui/skins/update"), { method: "POST", timeoutMs: 30000 }),
     },
     settings: {
       get: () => withFreshSettings((fresh) => fresh),
@@ -914,6 +919,7 @@ function makeLiveApi(conn) {
         };
       },
       settings: { get: () => j(D("/machine/settings")), set: (p) => post(D("/machine/settings"), p) },
+      decaidSettings: { get: () => j(D("/settings")), set: (p) => post(D("/settings"), p) },
       // `mm` is already validated and clamped by the settings view.
       waterThreshold: (mm) => post(D("/machine/waterLevels"), { refillLevel: mm }),
       presence: { get: () => j(D("/presence/settings")), set: (p) => post(D("/presence/settings"), p) },
@@ -1002,6 +1008,7 @@ const S = {
   live: [], ghost: null, lastShotId: null, opStart: 0, opKind: null, starting: null,
   catalog: null, ranking: null, ghc: local.get("ghc", false), saver: local.get("saver", true), holdWake: local.get("holdWake", false), chime: local.get("chime", false),
   shots: [], selShot: null, cmpShot: null, reviewPending: new Set(), afterViewToken: 0,
+  skinVersion: null, updateReady: null, updateStatus: null,
 };
 
 /* ================= chart ================= */
@@ -1217,6 +1224,7 @@ function renderStatus() {
   $("#phoneStatusText").textContent = `${stateTxt} · ${fmt1(s?.groupTemperature ?? s?.mixTemperature)}° · ${S.water ? low ? "Water low" : `Water ${Math.round(tank)}%` : "Water –"}`;
   const asleep = st === "sleeping";
   $("#railSleepLabel").textContent = $("#phoneSleepLabel").textContent = asleep ? "Wake" : "Sleep";
+  renderUpdateChip();
 }
 // AI is switched on but the Crema server can't be reached: the rules are standing in.
 const aiDown = () => !!(S.api && !S.api.demo && S.api.ai.enabled && (S.api.info.serverError || (S.api.ai.available && !S.api.ai.healthy)));
@@ -2249,7 +2257,7 @@ function onSnapshot(s) {
   const d = E.snapshotDecision({ prevState, state: st, shotAcross: S.shotAcross, heldLoad: S.heldLoad, startingKind: S.starting?.kind });
   S.shotAcross = false;
   if (d.clearStarting) S.starting = null; // the machine has picked up the start
-  if (d.changed) { renderControls(); renderAlerts(); updateSaver(); chimeFor(prevState, st, d.endedAway); if (d.shotStart) onShotStart(); opOverlay(); }
+  if (d.changed) { renderControls(); renderAlerts(); updateSaver(); chimeFor(prevState, st, d.endedAway); if (d.shotStart) onShotStart(); opOverlay(); maybeCheckUpdateOnWake(prevState, st); }
   if (st === "espresso") {
     // Decaid's snapshot has no timer; the simulators send one. Ignore a stale
     // value carried over from the previous operation on the first frame.
@@ -3568,6 +3576,259 @@ function renderShotDetail() {
   if (pin) pin.onclick = async () => { if (await setReference(bean, bean.bestShotId === s.id ? null : s.id)) renderShotList(); };
 }
 
+/* ================= skin updates & Decaid power/scale settings ================= */
+let skinVersionPromise = null, skinUpdateInFlight = false, lastSkinUpdateAt = 0;
+
+function initSkinVersion() {
+  if (S.skinVersion) return Promise.resolve(S.skinVersion);
+  if (skinVersionPromise) return skinVersionPromise;
+  skinVersionPromise = (async () => {
+    const meta = document.querySelector('meta[name="crema-version"]')?.getAttribute("content")?.trim();
+    if (meta) { S.skinVersion = meta; return meta; }
+    if (!S.api?.demo && S.api?.host?.canCheckUpdate && location.protocol.startsWith("http")) {
+      try {
+        const res = await fetch("./manifest.json", { signal: AbortSignal.timeout(4000) });
+        if (res.ok) {
+          const m = await res.json();
+          if (m?.id === "crema" && typeof m.version === "string" && m.version.trim()) {
+            S.skinVersion = m.version.trim();
+            return S.skinVersion;
+          }
+        }
+      } catch {}
+    }
+    if (S.api?.host?.canCheckUpdate) {
+      try {
+        const info = await S.api.host.skinInfo();
+        if (typeof info?.version === "string" && info.version.trim()) {
+          S.skinVersion = info.version.trim();
+          return S.skinVersion;
+        }
+      } catch {}
+    }
+    return null;
+  })();
+  return skinVersionPromise;
+}
+
+function renderUpdateChip() {
+  const chip = $("#updateChip");
+  if (!chip) return;
+  const show = !!(S.updateReady && !shotRunning());
+  chip.hidden = !show;
+  if (show) {
+    chip.title = S.updateReady.installedVersion
+      ? `Crema v${S.updateReady.installedVersion} is installed. Tap to reload.`
+      : "Reload to use the installed update";
+  }
+}
+
+async function checkSkinUpdate({ quiet = false } = {}) {
+  if (!S.api?.host?.canCheckUpdate || skinUpdateInFlight) return null;
+  skinUpdateInFlight = true;
+  lastSkinUpdateAt = Date.now();
+  try {
+    const currentVersion = await initSkinVersion();
+    let updateResponse = null, updateError = null;
+    try { updateResponse = await S.api.host.updateSkins(); }
+    catch (e) { updateError = { status: e?.status, message: failText(e, "Couldn't check for updates.") }; }
+    let installed = null;
+    try { installed = await S.api.host.skinInfo(); } catch {}
+    const outcome = E.classifySkinUpdate({
+      currentVersion,
+      installedVersion: installed?.version ?? null,
+      updateResponse,
+      updateError,
+    });
+    if (outcome.status === "update-ready") S.updateReady = outcome;
+    S.updateStatus = outcome;
+    renderUpdateChip();
+    refreshUpdatesRow();
+    if (!quiet) {
+      if (outcome.status === "update-ready") toast(`Crema v${outcome.installedVersion} is ready. Tap Reload to apply.`);
+      else if (outcome.status === "up-to-date") toast(S.api.demo ? "Up to date (simulated in demo)" : outcome.message);
+      else toast(outcome.message);
+    }
+    return outcome;
+  } finally {
+    skinUpdateInFlight = false;
+  }
+}
+
+function maybeCheckUpdateOnWake(prevState, state) {
+  if (E.shouldCheckUpdateOnWake({
+    prevState,
+    state,
+    canCheck: !!(S.api && !S.api.demo && S.api.host?.canCheckUpdate),
+    inFlight: skinUpdateInFlight,
+    lastCheckedAt: lastSkinUpdateAt,
+    now: Date.now(),
+  })) {
+    void checkSkinUpdate({ quiet: true });
+  }
+}
+
+function updatesRowHtml() {
+  if (!S.api.host.canCheckUpdate) {
+    return `<div class="set-row first" id="updatesRow"><span>Skin updates<span class="hint">Updates are checked on the tablet through Decaid. This page is served by your Crema server.</span></span></div>`;
+  }
+  const ver = S.skinVersion ? `Running v${esc(S.skinVersion)}` : "";
+  const statusText = S.updateReady
+    ? `Crema v${esc(S.updateReady.installedVersion)} is installed. Reload to use it.`
+    : S.updateStatus?.message
+      ? esc(S.updateStatus.message)
+      : "Checks automatically after the machine wakes";
+  const hint = [ver, statusText].filter(Boolean).join(" · ");
+  return `<div class="set-row first" id="updatesRow"><span>Skin updates<span class="hint" id="updateHint">${hint}</span></span><div class="set-actions">${S.updateReady ? `<button class="btn small primary" type="button" id="reloadUpdateBtn" ${shotRunning() ? "disabled" : ""}>Reload</button>` : ""}<button class="btn small" type="button" id="checkUpdateBtn">Check for updates</button></div></div>`;
+}
+
+function refreshUpdatesRow() {
+  const row = $("#updatesRow");
+  if (!row) return;
+  const t = document.createElement("template");
+  t.innerHTML = updatesRowHtml();
+  row.replaceWith(t.content.firstElementChild);
+  wireUpdatesRow($("#settings"));
+}
+
+function wireUpdatesRow(el) {
+  const checkBtn = $("#checkUpdateBtn", el);
+  if (checkBtn) checkBtn.onclick = () => checkSkinUpdate({ quiet: false });
+  const reloadBtn = $("#reloadUpdateBtn", el);
+  if (reloadBtn) reloadBtn.onclick = () => { if (!shotRunning()) reloadClean(); };
+}
+
+function decaidPowerCardHtml(ds) {
+  if (!ds) {
+    return `<div class="panel stack" data-card="decaid-power"><h2>Scale and tablet power</h2><p class="muted">Decaid settings aren't reachable right now.</p></div>`;
+  }
+  const hasBool = (k) => typeof ds[k] === "boolean";
+  const swOpt = (id, k) => hasBool(k)
+    ? sw(id, ds[k])
+    : `<span class="muted small">Unavailable</span>`;
+  const hasScaleMode = typeof ds.scalePowerMode === "string" && E.SCALE_POWER_MODES.includes(ds.scalePowerMode);
+  const hasChargeMode = typeof ds.chargingMode === "string" && E.CHARGING_MODES.includes(ds.chargingMode);
+  const sleepTime = E.minutesToTime(ds.nightModeSleepTime);
+  const morningTime = E.minutesToTime(ds.nightModeMorningTime);
+  const batteryText = E.formatChargingState(ds.chargingState);
+  return `<div class="panel stack" data-card="decaid-power"><h2>Scale and tablet power</h2><p class="muted small">Managed by Decaid on the tablet. Saved only when you change a setting.</p>
+    <div class="set-row first"><span>Stop hot water by weight<span class="hint">Tares the scale and stops hot water at the preset volume in grams</span></span>${swOpt("dStopWaterW", "stopHotWaterAtWeight")}</div>
+    <div class="set-row"><span>Require a scale to brew<span class="hint">Blocks espresso from starting when no scale is connected</span></span>${swOpt("dBlockNoScale", "blockOnNoScale")}</div>
+    <div class="set-row"><span>Ignore tare while pouring<span class="hint">Blocks app tare commands during a shot to protect stop-at-weight</span></span>${swOpt("dBlockTare", "blockTareDuringShot")}</div>
+    <div class="set-row stacked"><span>Scale when machine sleeps<span class="hint">Automatic scale power action when the DE1 goes to sleep</span></span>${hasScaleMode ? seg("dScalePower", [["disabled", "Keep on"], ["displayOff", "Display off"], ["disconnect", "Disconnect"]], ds.scalePowerMode) : '<span class="muted small">Unavailable</span>'}</div>
+    ${batteryText ? `<div class="set-row"><span>Tablet battery<span class="hint">Reported by Decaid on the tablet</span></span><span class="num small" id="dChargingState">${esc(batteryText)}</span></div>` : ""}
+    <div class="set-row stacked"><span>Smart charging<span class="hint">Controls DE1 USB power for battery health. Off uses manual USB charging; Longevity 45–55%; Balanced 40–80%; High 80–95%</span></span>${hasChargeMode ? seg("dChargingMode", [["disabled", "Off"], ["longevity", "Longevity"], ["balanced", "Balanced"], ["highAvailability", "High"]], ds.chargingMode) : '<span class="muted small">Unavailable</span>'}</div>
+    <div class="set-row"><span>Night charging schedule<span class="hint">Holds the battery lower overnight and tops up before morning</span></span>${swOpt("dNightMode", "nightModeEnabled")}</div>
+    <div class="set-row"><span><label for="dNightSleep">Night starts</label><span class="hint">When overnight charging begins (00:00–23:59)</span></span><input type="time" class="set-time" id="dNightSleep" value="${sleepTime ?? ""}" ${sleepTime == null ? "disabled" : ""}></div>
+    <div class="set-row"><span><label for="dNightMorning">Morning ready by</label><span class="hint">When the tablet finishes topping up (00:00–23:59)</span></span><input type="time" class="set-time" id="dNightMorning" value="${morningTime ?? ""}" ${morningTime == null ? "disabled" : ""}></div>
+    <div class="set-row"><span>Keep tablet screen awake<span class="hint">Keeps the wake lock active while Decaid is open</span></span>${swOpt("dKeepAwake", "keepAwake")}</div>
+    <div class="set-row"><span>Dim screen on low battery<span class="hint">Caps screen brightness when tablet battery drops below 30%</span></span>${swOpt("dLowBattDim", "lowBatteryBrightnessLimit")}</div>
+  </div>`;
+}
+
+function wireDecaidPowerCard(el, m, initial) {
+  if (!initial) return;
+  let confirmed = { ...initial };
+  const updateBattery = (fresh) => {
+    const out = $("#dChargingState", el);
+    const txt = E.formatChargingState(fresh?.chargingState);
+    if (out && txt) out.textContent = txt;
+  };
+  const writeSetting = async (key, value, label) => {
+    const checked = E.validateDecaidSetting(key, value);
+    if (!checked.ok) throw new Error(checked.error);
+    await m.decaidSettings.set(checked.patch);
+    const fresh = await m.decaidSettings.get().catch(() => ({ ...confirmed, ...checked.patch }));
+    if (fresh && key in fresh) confirmed = { ...confirmed, ...fresh };
+    else confirmed = { ...confirmed, ...checked.patch };
+    updateBattery(confirmed);
+    toast("Saved");
+    return confirmed[key];
+  };
+
+  const switches = [
+    ["dStopWaterW", "stopHotWaterAtWeight", "stop hot water by weight"],
+    ["dBlockNoScale", "blockOnNoScale", "require a scale to brew"],
+    ["dBlockTare", "blockTareDuringShot", "ignore tare while pouring"],
+    ["dNightMode", "nightModeEnabled", "night charging schedule"],
+    ["dKeepAwake", "keepAwake", "keep tablet screen awake"],
+    ["dLowBattDim", "lowBatteryBrightnessLimit", "dim screen on low battery"],
+  ];
+  for (const [id, key, label] of switches) {
+    const input = $(`#${id}`, el);
+    if (!input) continue;
+    input.onchange = async () => {
+      const want = input.checked;
+      input.disabled = true;
+      try {
+        const actual = await writeSetting(key, want, label);
+        if (typeof actual === "boolean") input.checked = actual;
+      } catch (e) {
+        input.checked = Boolean(confirmed[key]);
+        toast(`Couldn't save ${label}: ${failText(e)}`);
+      } finally {
+        input.disabled = false;
+      }
+    };
+  }
+
+  const segs = [
+    ["dScalePower", "scalePowerMode", "scale power mode"],
+    ["dChargingMode", "chargingMode", "smart charging"],
+  ];
+  for (const [id, key, label] of segs) {
+    const buttons = $$(`#${id} button`, el);
+    if (!buttons.length) continue;
+    const syncPressed = (val) => buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === val)));
+    buttons.forEach((b) => {
+      b.onclick = async () => {
+        const want = b.dataset.v;
+        if (want === confirmed[key]) return;
+        syncPressed(want);
+        buttons.forEach((x) => (x.disabled = true));
+        try {
+          const actual = await writeSetting(key, want, label);
+          syncPressed(typeof actual === "string" ? actual : confirmed[key]);
+        } catch (e) {
+          syncPressed(confirmed[key]);
+          toast(`Couldn't save ${label}: ${failText(e)}`);
+        } finally {
+          buttons.forEach((x) => (x.disabled = false));
+        }
+      };
+    });
+  }
+
+  const times = [
+    ["dNightSleep", "nightModeSleepTime", "night start time"],
+    ["dNightMorning", "nightModeMorningTime", "morning ready time"],
+  ];
+  for (const [id, key, label] of times) {
+    const input = $(`#${id}`, el);
+    if (!input || input.disabled) continue;
+    input.onchange = async () => {
+      const minutes = E.timeToMinutes(input.value);
+      const prevTime = E.minutesToTime(confirmed[key]) ?? "";
+      if (minutes == null) {
+        input.value = prevTime;
+        toast(`Couldn't save ${label}: Enter a time between 00:00 and 23:59`);
+        return;
+      }
+      if (minutes === confirmed[key]) return;
+      input.disabled = true;
+      try {
+        const actual = await writeSetting(key, minutes, label);
+        input.value = E.minutesToTime(actual) ?? E.minutesToTime(minutes) ?? prevTime;
+      } catch (e) {
+        input.value = prevTime;
+        toast(`Couldn't save ${label}: ${failText(e)}`);
+      } finally {
+        input.disabled = false;
+      }
+    };
+  }
+}
+
 /* ================= settings ================= */
 function sw(id, checked) { return `<label class="switch"><input type="checkbox" id="${id}" ${checked ? "checked" : ""}><span></span></label>`; }
 // Decaid 0.9.1 REST: sleep 0..240 (0 disables idle sleep). DE1 fan MMR:
@@ -3655,15 +3916,17 @@ async function renderSettings() {
   const el = $("#settings");
   el.innerHTML = `<p class="muted">Loading…</p>`;
   const m = S.api.machine;
-  const [wf, ms, pres, scheds, disp, plugins, maint] = await Promise.all([
+  const [wf, ms, ds, pres, scheds, disp, plugins, maint] = await Promise.all([
     m.workflowSettings.get().catch(() => null),
     m.settings.get().catch(() => null),
+    m.decaidSettings.get().catch(() => null),
     m.presence.get().catch(() => null),
     m.schedules.list().catch(() => []),
     m.display.get().catch(() => null),
     m.plugins().catch(() => []),
     S.api.maintenance.get().catch(() => null),
     S.api.refreshConfig?.().catch(() => null),
+    initSkinVersion().catch(() => null),
   ]);
   S.maint = maint;
   const p = S.prefs, theme = local.get("theme", "auto");
@@ -3700,6 +3963,8 @@ async function renderSettings() {
     ${ms ? `<div class="set-row"><span>Tablet USB charging</span>${sw("sUsb", ms.usb === true || ms.usb === "enable")}</div>
     <div class="set-row"><span>Fan threshold<span class="hint">Current Decaid value. DE1 accepts 0–50 °C; Crema does not set a default</span></span>${mini("sFan", ms.fan, 5, "°C")}</div>` : ""}
   </div>
+
+  ${decaidPowerCardHtml(ds)}
 
   <div class="panel stack"><h2>Sleep and wake</h2>
     ${pres ? `<div class="set-row first"><span>Sleep when idle</span>${sw("sPresence", pres.userPresenceEnabled)}</div>
@@ -3738,9 +4003,10 @@ async function renderSettings() {
     <div class="set-row"><span>Crema server<span class="hint">${S.api.demo ? "Simulated in the demo" : S.api.info.server ? `Connected · ${esc(S.api.info.server)}` : S.api.info.serverError ? `Can't reach ${esc(S.api.info.serverError)}` : "Not connected. Optional, for AI features"}</span></span><button class="btn small" id="changeServer">${S.api.demo ? "Connect" : "Change"}</button></div>
     <div class="set-row"><span>Visualizer upload<span class="hint">${viz ? "Decaid's Visualizer plugin uploads shots. Set your account in Decaid's plugin settings" : "Install Decaid's Visualizer plugin to upload shots"}</span></span>${viz ? '<span class="pill good">Available</span>' : '<span class="pill plain">Not found</span>'}</div>
   </div>
-  ${S.api.host.canExit ? `<div class="panel stack"><h2>Decaid</h2>
-    <div class="set-row first"><span>Leave Crema<span class="hint">Closes Crema and shows Decaid's dashboard, for scale pairing, plugins and skins. Not while the machine is running</span></span><button class="btn small" id="exitDash" ${exitBlocked() ? "disabled" : ""}>Open Decaid</button></div>
-  </div>` : ""}`;
+  <div class="panel stack"><h2>Decaid</h2>
+    ${updatesRowHtml()}
+    ${S.api.host.canExit ? `<div class="set-row"><span>Leave Crema<span class="hint">Closes Crema and shows Decaid's dashboard, for scale pairing, plugins and skins. Not while the machine is running</span></span><button class="btn small" id="exitDash" ${exitBlocked() ? "disabled" : ""}>Open Decaid</button></div>` : ""}
+  </div>`;
 
   // The section index (tablet and desktop): one button per card, scrolling it into view.
   const cards = $$("#settings > .panel");
@@ -3865,6 +4131,8 @@ async function renderSettings() {
   $("#editPresets").onclick = editPresets;
   $("#changeServer").onclick = () => connectSheet();
   const ex = $("#exitDash"); if (ex) ex.onclick = exitToDashboard;
+  wireDecaidPowerCard(el, m, ds);
+  wireUpdatesRow(el);
   $("#sAi").onchange = async (e) => {
     try { applyAppSettings(await S.api.settings.set({ aiEnabled: e.target.checked })); } catch (err) { renderSettings(); return toast(`Couldn't save: ${failText(err)}`); }
     renderStatus(); renderSettings();
@@ -4113,6 +4381,8 @@ async function boot() {
     $("#phoneStatusToggle").setAttribute("aria-expanded", String(expanded));
   };
   $("#railSleep").onclick = $("#phoneSleep").onclick = sleepWake;
+  $("#updateChip").onclick = () => { if (!shotRunning()) reloadClean(); };
+  void initSkinVersion();
   wireSaver();
   $("#sheetBack").onclick = (e) => { if (e.target === $("#sheetBack")) closeSheet(); };
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });

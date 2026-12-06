@@ -168,7 +168,7 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
     // edits must use the actual API units and never leave impossible values shown.
     {
       const writes = [];
-      const capture = (r) => { if (r.method() === "POST" && /\/api\/v1\/(machine\/settings|machine\/waterLevels|presence\/settings)$/.test(r.url())) writes.push({ url: r.url(), body: r.postDataJSON() }); };
+      const capture = (r) => { if (r.method() === "POST" && /\/api\/v1\/(machine\/settings|machine\/waterLevels|presence\/settings|settings)$/.test(r.url())) writes.push({ url: r.url(), body: r.postDataJSON() }); };
       page.on("request", capture);
       await S(() => renderSettings());
       check(writes.length === 0, "opening Settings never applies machine defaults");
@@ -205,6 +205,112 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
       await page.unroute(/\/api\/v1\/machine\/settings$/);
       await S(() => renderSettings());
       page.off("request", capture);
+    }
+
+    // Decaid scale and tablet power settings (/api/v1/settings): read current values,
+    // send only single-key validated writes on explicit user changes, and roll back on error.
+    {
+      const decaidWrites = [];
+      const capDecaid = (r) => { if (r.method() === "POST" && /\/api\/v1\/settings$/.test(r.url())) decaidWrites.push(r.postDataJSON()); };
+      page.on("request", capDecaid);
+      await S(() => renderSettings());
+      check(decaidWrites.length === 0, "opening Settings writes nothing to /api/v1/settings");
+      const initPower = await S(() => ({
+        stopWater: document.querySelector("#dStopWaterW")?.checked,
+        blockNoScale: document.querySelector("#dBlockNoScale")?.checked,
+        blockTare: document.querySelector("#dBlockTare")?.checked,
+        scalePower: document.querySelector('#dScalePower button[aria-pressed="true"]')?.dataset.v,
+        chargingMode: document.querySelector('#dChargingMode button[aria-pressed="true"]')?.dataset.v,
+        nightMode: document.querySelector("#dNightMode")?.checked,
+        nightSleep: document.querySelector("#dNightSleep")?.value,
+        nightMorning: document.querySelector("#dNightMorning")?.value,
+        keepAwake: document.querySelector("#dKeepAwake")?.checked,
+        lowBatt: document.querySelector("#dLowBattDim")?.checked,
+        battery: document.querySelector("#dChargingState")?.textContent,
+      }));
+      check(
+        initPower.stopWater === true && initPower.blockNoScale === false && initPower.blockTare === false
+        && initPower.scalePower === "disconnect" && initPower.chargingMode === "longevity"
+        && initPower.nightMode === false && initPower.nightSleep === "22:00" && initPower.nightMorning === "07:00"
+        && initPower.keepAwake === true && initPower.lowBatt === true && /52%/.test(initPower.battery || ""),
+        "Settings reads Decaid scale and tablet power values accurately",
+        JSON.stringify(initPower),
+      );
+      await page.locator("#dBlockNoScale").evaluate((el) => el.click());
+      await page.waitForFunction(() => !document.querySelector("#dBlockNoScale").disabled && document.querySelector("#dBlockNoScale").checked === true);
+      check(JSON.stringify(decaidWrites.at(-1)) === JSON.stringify({ blockOnNoScale: true }), "toggling Require a scale writes only blockOnNoScale");
+      await page.click('#dScalePower [data-v="displayOff"]');
+      await page.waitForFunction(() => document.querySelector('#dScalePower [data-v="displayOff"]').getAttribute("aria-pressed") === "true" && !document.querySelector('#dScalePower [data-v="displayOff"]').disabled);
+      check(JSON.stringify(decaidWrites.at(-1)) === JSON.stringify({ scalePowerMode: "displayOff" }), "changing scale power mode writes only scalePowerMode");
+      await page.click('#dChargingMode [data-v="balanced"]');
+      await page.waitForFunction(() => document.querySelector('#dChargingMode [data-v="balanced"]').getAttribute("aria-pressed") === "true" && !document.querySelector('#dChargingMode [data-v="balanced"]').disabled);
+      check(JSON.stringify(decaidWrites.at(-1)) === JSON.stringify({ chargingMode: "balanced" }), "changing smart charging writes only chargingMode");
+      await page.fill("#dNightSleep", "23:15");
+      await page.locator("#dNightSleep").dispatchEvent("change");
+      await page.waitForFunction(() => !document.querySelector("#dNightSleep").disabled && document.querySelector("#dNightSleep").value === "23:15");
+      check(JSON.stringify(decaidWrites.at(-1)) === JSON.stringify({ nightModeSleepTime: 1395 }), "changing night start time writes integer minutes since midnight");
+      // Failure rollback on POST /api/v1/settings
+      const failRoute = (r) => (r.request().method() === "POST" ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Settings write failed" }) }) : r.fallback());
+      await page.route(/\/api\/v1\/settings$/, failRoute);
+      await S(() => { document.querySelector("#toast").textContent = ""; });
+      await page.locator("#dBlockTare").evaluate((el) => el.click());
+      await page.waitForFunction(() => !document.querySelector("#dBlockTare").disabled && /Couldn't save/.test(document.querySelector("#toast").textContent));
+      check(await page.isChecked("#dBlockTare") === false, "failed switch write to /api/v1/settings reverts and shows failure toast");
+      await S(() => { document.querySelector("#toast").textContent = ""; });
+      await page.click('#dScalePower [data-v="disabled"]');
+      await page.waitForFunction(() => !document.querySelector('#dScalePower [data-v="disabled"]').disabled && /Couldn't save/.test(document.querySelector("#toast").textContent));
+      check(await page.getAttribute('#dScalePower [data-v="displayOff"]', "aria-pressed") === "true", "failed segmented write to /api/v1/settings reverts");
+      await page.unroute(/\/api\/v1\/settings$/, failRoute);
+      // Missing keys stay unavailable instead of inventing defaults
+      const emptyRoute = (r) => (r.request().method() === "GET" ? r.fulfill({ status: 200, contentType: "application/json", body: "{}" }) : r.fallback());
+      await page.route(/\/api\/v1\/settings$/, emptyRoute);
+      const writesBeforeEmpty = decaidWrites.length;
+      await S(() => renderSettings());
+      check(decaidWrites.length === writesBeforeEmpty && await page.locator("#dStopWaterW").count() === 0 && await page.isDisabled("#dNightSleep"), "missing /api/v1/settings fields stay unavailable with zero writes");
+      await page.unroute(/\/api\/v1\/settings$/, emptyRoute);
+      // Restore defaults in mock-decaid
+      await fetch(`http://localhost:${MOCK}/api/v1/settings`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ blockOnNoScale: false, scalePowerMode: "disconnect", chargingMode: "longevity", nightModeSleepTime: 1320 }) });
+      await S(() => renderSettings());
+      page.off("request", capDecaid);
+    }
+
+    // Skin update check on wake, top-bar 'Update ready - Reload' pill, and manual Settings check.
+    {
+      const stageUpdate = (b) => fetch(`http://localhost:${MOCK}/dev/skins/stage-update`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+      await page.goto(`http://localhost:${SKIN}/?full#settings`); await page.waitForSelector("#checkUpdateBtn", { timeout: 10000 });
+      check(await page.isHidden("#updateChip"), "update pill starts hidden when up to date");
+      await S(() => { document.querySelector("#toast").textContent = ""; });
+      await page.click("#checkUpdateBtn");
+      await page.waitForFunction(() => /up to date/i.test(document.querySelector("#toast").textContent), null, { timeout: 10000 });
+      check(await page.isHidden("#updateChip"), "manual check when up to date keeps update pill hidden");
+
+      // Stage a newer version and trigger a sleep -> wake transition; reset cooldown first.
+      await stageUpdate({ version: "0.99.0" });
+      await S(() => { lastSkinUpdateAt = 0; });
+      await page.goto(`http://localhost:${SKIN}/?full#brew`);
+      await fetch(`http://localhost:${MOCK}/api/v1/machine/state/sleeping`, { method: "PUT" });
+      await page.waitForFunction(() => S.snap?.state?.state === "sleeping", null, { timeout: 5000 });
+      await fetch(`http://localhost:${MOCK}/api/v1/machine/state/idle`, { method: "PUT" });
+      await page.waitForSelector("#updateChip:not([hidden])", { timeout: 10000 });
+      check((await page.textContent("#updateChip")).trim() === "Update ready - Reload", "waking from sleep quietly detects a newer skin and shows 'Update ready - Reload' pill");
+      // Pill hides during an active shot and returns when the shot ends.
+      await S(() => startOp("espresso"));
+      await page.waitForFunction(() => S.snap?.state?.state === "espresso", null, { timeout: 10000 });
+      check(await page.isHidden("#updateChip"), "update pill hides while a shot is pouring");
+      await S(() => stopMachine());
+      await page.waitForSelector("#updateChip:not([hidden])", { timeout: 10000 });
+      // Settings reflects the ready update with a Reload button.
+      await page.goto(`http://localhost:${SKIN}/?full#settings`); await page.waitForSelector("#reloadUpdateBtn", { timeout: 10000 });
+      check(/0\.99\.0/.test(await page.textContent("#updateHint")), "Settings shows the newly installed skin version and Reload button");
+      // Restricted (403) error on manual check shows a clear plain-language explanation.
+      await stageUpdate({ reset: true });
+      await stageUpdate({ httpStatus: 403, error: "Origin not allowed" });
+      await S(() => { S.updateReady = null; S.updateStatus = null; renderUpdateChip(); refreshUpdatesRow(); document.querySelector("#toast").textContent = ""; });
+      await page.click("#checkUpdateBtn");
+      await page.waitForFunction(() => /blocked the update check/i.test(document.querySelector("#toast").textContent), null, { timeout: 10000 });
+      check(true, "403 from Decaid update check explains plainly in Settings");
+      await stageUpdate({ reset: true });
+      await S(() => { S.updateReady = null; S.updateStatus = null; renderUpdateChip(); });
     }
 
     // Changing a preference says "Recommendations updated", so every coffee's recipe must be
@@ -1224,6 +1330,28 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
     check(phoneStop, "phone proxy keeps Stop visible and enabled after scrolling during a shot");
     await phone.click('#stopBtn');
     await phone.waitForFunction(() => !shotRunning());
+    // NAS-served phone UI: no Decaid skin update trigger, clear explanation in Settings,
+    // and Decaid scale/power settings still work through the server proxy.
+    {
+      let phoneUpdateCalls = 0;
+      phone.on("request", (r) => { if (/\/webui\/skins\/update/.test(r.url())) phoneUpdateCalls++; });
+      check(await phone.evaluate(() => S.api.host.canCheckUpdate === false), "NAS-served phone UI disables Decaid skin update checks");
+      await fetch(`http://localhost:${MOCK}/api/v1/machine/state/sleeping`, { method: "PUT" });
+      await phone.waitForFunction(() => S.snap?.state?.state === "sleeping", null, { timeout: 5000 });
+      await fetch(`http://localhost:${MOCK}/api/v1/machine/state/idle`, { method: "PUT" });
+      await phone.waitForFunction(() => S.snap?.state?.state !== "sleeping", null, { timeout: 5000 });
+      await phone.waitForTimeout(400);
+      check(phoneUpdateCalls === 0 && await phone.isHidden("#updateChip"), "NAS-served phone UI does not call /webui/skins/update on wake");
+      await phone.goto(`http://localhost:${CREMA}/?full#settings`);
+      await phone.waitForSelector("#updatesRow", { timeout: 10000 });
+      check(await phone.locator("#checkUpdateBtn").count() === 0 && /served by your Crema server/i.test(await phone.textContent("#updatesRow")), "NAS-served phone UI explains why skin updates are on the tablet");
+      const beforeStop = await phone.isChecked("#dStopWaterW");
+      await phone.locator("#dStopWaterW").evaluate((el) => el.click());
+      await phone.waitForFunction((want) => !document.querySelector("#dStopWaterW").disabled && document.querySelector("#dStopWaterW").checked === want, !beforeStop, { timeout: 5000 });
+      check((await (await fetch(`http://localhost:${MOCK}/api/v1/settings`)).json()).stopHotWaterAtWeight === !beforeStop, "phone proxy writes Decaid scale settings cleanly");
+      await phone.locator("#dStopWaterW").evaluate((el) => el.click());
+      await phone.waitForFunction((want) => !document.querySelector("#dStopWaterW").disabled && document.querySelector("#dStopWaterW").checked === want, beforeStop, { timeout: 5000 });
+    }
   } catch (e) {
     check(false, e.message.split("\n")[0]);
   }

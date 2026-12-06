@@ -21,4 +21,7 @@ export {
   mergeRecord, recommendPatch, saveBeanPatch, refetchImagePatch, productImageMessage, pruneNewRows, sameGrind, shotAcrossOnLoss, shotRunning, snapshotDecision, socketFrame, socketLost, startGate, startSettled, startSteps, trackNewRows, waitingForRecipe,
   plainError, steadyWeightFlow, stepProgress, stepTimes, stopReason,
   formatModelName, formatReviewSource, formatChainProvider, formatActiveProvider,
+  parseSemver, compareVersions, isNewerVersion, shouldCheckUpdateOnWake, classifySkinUpdate, WAKE_UPDATE_COOLDOWN_MS,
+  SCALE_POWER_MODES, CHARGING_MODES, NIGHT_MINUTE_MIN, NIGHT_MINUTE_MAX, DECAID_SETTING_KEYS,
+  minutesToTime, timeToMinutes, validateDecaidSetting, formatChargingState,
 } from "./control/index.js";

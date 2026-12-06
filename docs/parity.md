@@ -58,7 +58,7 @@ Matching names do not guarantee matching behavior across these versions.
 | Streamline page | Crema exposure | Proposed owner and route |
 |---|---|---|
 | Machine | Partial: status/retry and Decaid address; no device discovery/preference/forget UI | Decaid/device screens or specialist Settings |
-| Scale | Partial: weight, battery, tare; no pairing/reconnect, Wi-Fi entry, power-mode or Scale Required editor | Decaid owns devices/policy; specialist Settings route. Crema's setup scale switch affects recommendations, not pairing or `blockOnNoScale` |
+| Scale | Partial: weight, battery, tare; no pairing/reconnect or Wi-Fi entry; Settings edits Decaid's stop-at-weight, `blockOnNoScale`, tare-block and scale power-mode policies | Decaid owns devices/policy. Crema's setup scale switch affects recommendations, not pairing or `blockOnNoScale` |
 | Grinder | Missing device/plugin discovery, Follow Grinder and Send Grind | Decaid + grinder plugin / Streamline. Released Settings plugin lacks this page; defer native integration |
 
 ### Calibration
@@ -77,7 +77,7 @@ Matching names do not guarantee matching behavior across these versions.
 
 | Streamline page | Crema exposure | Proposed owner and route |
 |---|---|---|
-| Smart Charging | Partial: USB on/off only | Decaid charging policy through specialist Settings; targets/night schedule differ from USB |
+| Smart Charging | Partial: USB on/off plus Decaid charging mode, night schedule, keep-awake, low-battery dimming and live charging state in Settings | Decaid charging policy; remaining targets differ from USB |
 | Cup Warmer | Conditional: absent | Bengle-only; no DE1 Pro work |
 | Lighting | Conditional: absent | Bengle-only; no DE1 Pro work |
 | Machine Information | Partial: capability reads, no information page | Specialist Settings / Decaid |

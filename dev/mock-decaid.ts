@@ -16,6 +16,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { WebSocketServer, type WebSocket } from "ws";
 import { findProfile } from "../server/profiles/catalog.js";
 import { outlineProfile, shotSim } from "../server/profiles/curve.js";
+import { CHARGING_MODES, NIGHT_MINUTE_MAX, NIGHT_MINUTE_MIN, SCALE_POWER_MODES } from "../server/control/decaid-settings.js";
 
 type Json = Record<string, any>;
 
@@ -64,6 +65,51 @@ function applyWorkflowSettings() {
 let presence: Json = { userPresenceEnabled: true, sleepTimeoutMinutes: 30 };
 const schedules: Json[] = [{ id: randomUUID(), time: "06:45", daysOfWeek: [1, 2, 3, 4, 5], enabled: true }];
 let display: Json = { wakeLockEnabled: true, wakeLockOverride: false, brightness: 80, requestedBrightness: 80, lowBatteryBrightnessActive: false, platformSupported: { brightness: true, wakeLock: true } };
+const pkgVersion: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version ?? "0.1.0";
+let reaSettings: Json = {
+  gatewayMode: "tracking",
+  logLevel: "INFO",
+  weightFlowMultiplier: 1.0,
+  volumeFlowMultiplier: 0.3,
+  hotWaterFlowMultiplier: 0.3,
+  scalePowerMode: "disconnect",
+  blockOnNoScale: false,
+  blockTareDuringShot: false,
+  stopHotWaterAtWeight: true,
+  preferredMachineId: "SIM-DE1",
+  preferredScaleId: "SIM-SCALE",
+  defaultSkinId: "crema",
+  automaticUpdateCheck: true,
+  chargingMode: "longevity",
+  nightModeEnabled: false,
+  nightModeSleepTime: 1320,
+  nightModeMorningTime: 420,
+  lowBatteryBrightnessLimit: true,
+  keepAwake: true,
+  chargingState: {
+    mode: "longevity",
+    nightModeEnabled: false,
+    currentPhase: "inactive",
+    batteryPercent: 52,
+    usbChargerOn: false,
+    isEmergency: false,
+  },
+};
+let cremaSkin: Json = {
+  id: "crema",
+  name: "Crema",
+  path: "/mock/web-ui/crema",
+  description: "A custom home screen and companion app for the Decent DE1 espresso machine.",
+  version: pkgVersion,
+  isBundled: false,
+  reaMetadata: {
+    skinId: "crema",
+    sourceUrl: `github_release:example/crema@v${pkgVersion}`,
+    installedAt: new Date().toISOString(),
+    lastChecked: new Date().toISOString(),
+  },
+};
+let stagedSkinUpdate: { version?: string; status?: string; error?: string; httpStatus?: number } | null = null;
 
 // ---------------- the simulated machine ----------------
 const sim = {
@@ -320,6 +366,69 @@ const server = createServer(async (req, res) => {
     if (p === "/api/v1/machine/settings") {
       if (m === "POST") settings = { ...settings, ...(await body(req)) };
       return send(res, 200, settings);
+    }
+    if (p === "/api/v1/settings") {
+      if (m === "POST") {
+        const b = await body(req);
+        for (const k of ["stopHotWaterAtWeight", "blockOnNoScale", "blockTareDuringShot", "nightModeEnabled", "keepAwake", "lowBatteryBrightnessLimit", "automaticUpdateCheck"]) {
+          if (k in b && typeof b[k] !== "boolean") return send(res, 400, { error: `${k} must be a boolean` });
+        }
+        if ("scalePowerMode" in b && !(SCALE_POWER_MODES as readonly string[]).includes(b.scalePowerMode)) {
+          return send(res, 400, { error: `Invalid scalePowerMode: ${b.scalePowerMode}` });
+        }
+        if ("chargingMode" in b && !(CHARGING_MODES as readonly string[]).includes(b.chargingMode)) {
+          return send(res, 400, { error: `Invalid chargingMode: ${b.chargingMode}` });
+        }
+        for (const k of ["nightModeSleepTime", "nightModeMorningTime"]) {
+          if (k in b && (typeof b[k] !== "number" || !Number.isInteger(b[k]) || b[k] < NIGHT_MINUTE_MIN || b[k] > NIGHT_MINUTE_MAX)) {
+            return send(res, 400, { error: `${k} must be an integer between ${NIGHT_MINUTE_MIN} and ${NIGHT_MINUTE_MAX}` });
+          }
+        }
+        reaSettings = { ...reaSettings, ...b };
+        if (reaSettings.chargingState) {
+          reaSettings.chargingState = {
+            ...reaSettings.chargingState,
+            mode: reaSettings.chargingMode,
+            nightModeEnabled: reaSettings.nightModeEnabled,
+          };
+        }
+      }
+      return send(res, 200, reaSettings);
+    }
+    if (m === "GET" && p === "/api/v1/webui/skins") return send(res, 200, [cremaSkin]);
+    if (m === "GET" && (match = p.match(/^\/api\/v1\/webui\/skins\/([^/]+)$/))) {
+      const id = decodeURIComponent(match[1]);
+      if (id !== cremaSkin.id) return send(res, 404, { error: "Skin not found" });
+      return send(res, 200, cremaSkin);
+    }
+    if (m === "POST" && p === "/api/v1/webui/skins/update") {
+      if (stagedSkinUpdate?.httpStatus && stagedSkinUpdate.httpStatus >= 400) {
+        return send(res, stagedSkinUpdate.httpStatus, { error: stagedSkinUpdate.error ?? "Skin update failed" });
+      }
+      const now = new Date().toISOString();
+      cremaSkin.reaMetadata = { ...cremaSkin.reaMetadata, lastChecked: now };
+      if (stagedSkinUpdate?.status === "failed") {
+        return send(res, 200, { message: "Skin update check completed", results: [{ item: "crema", status: "failed", error: stagedSkinUpdate.error ?? "Download failed" }] });
+      }
+      if (stagedSkinUpdate?.version && stagedSkinUpdate.version !== cremaSkin.version) {
+        cremaSkin = {
+          ...cremaSkin,
+          version: stagedSkinUpdate.version,
+          reaMetadata: { ...cremaSkin.reaMetadata, sourceUrl: `github_release:example/crema@v${stagedSkinUpdate.version}`, lastChecked: now },
+        };
+        return send(res, 200, { message: "Skin update check completed", results: [{ item: "crema", status: "updated" }] });
+      }
+      return send(res, 200, { message: "Skin update check completed", results: [{ item: "crema", status: "alreadyCurrent" }] });
+    }
+    if (m === "POST" && p === "/dev/skins/stage-update") {
+      const b = await body(req);
+      if (b.reset) {
+        stagedSkinUpdate = null;
+        cremaSkin = { ...cremaSkin, version: b.currentVersion ?? pkgVersion };
+      } else {
+        stagedSkinUpdate = { version: b.version, status: b.status, error: b.error, httpStatus: b.httpStatus };
+      }
+      return send(res, 200, { skin: cremaSkin, staged: stagedSkinUpdate });
     }
     if (p === "/api/v1/machine/waterLevels") {
       if (m === "POST") {
