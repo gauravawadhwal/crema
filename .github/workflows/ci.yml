@@ -81,6 +81,9 @@ jobs:
       - name: Independent shot-history panes, source and built demo
         if: matrix.group == 'demo'
         run: node scripts/e2e-shot-history.cjs && node scripts/e2e-shot-history.cjs --built
+      - name: Chart scrub, Brew this again, and bean dosing meter
+        if: matrix.group == 'demo'
+        run: node scripts/e2e-history-niceties.cjs && node scripts/e2e-history-niceties.cjs --built
       - name: Live mode against the simulator
         if: matrix.group == 'live'
         run: node scripts/e2e-live.cjs

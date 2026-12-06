@@ -521,6 +521,22 @@ const server = createServer(async (req, res) => {
       sim.scaleOffset = sim.scaleWeight;
       return send(res, 200, { ok: true });
     }
+    // test helper: set simulated scale weight or connection state
+    if (m === "POST" && p === "/dev/scale") {
+      const b = await body(req);
+      if (typeof b.connected === "boolean") {
+        sim.scaleConnected = b.connected;
+        for (const ws of scaleSockets) if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ status: sim.scaleConnected ? "connected" : "disconnected" }));
+        devicesChanged(res);
+        return;
+      }
+      if (typeof b.weight === "number" && Number.isFinite(b.weight)) {
+        sim.scaleWeight = sim.scaleOffset + b.weight;
+        const frame = JSON.stringify(streams["/ws/v1/scale/snapshot"].frame());
+        for (const ws of scaleSockets) if (ws.readyState === ws.OPEN && sim.scaleConnected) ws.send(frame);
+      }
+      return send(res, 200, { connected: sim.scaleConnected, weight: +(sim.scaleWeight - sim.scaleOffset).toFixed(1) });
+    }
     // demo helper: refill the tank
     if (m === "POST" && p === "/dev/refill") {
       sim.water = 58;

@@ -999,6 +999,34 @@ body.pouring #controls { position: relative; z-index: 5; }
   #view-brew .live-col.has-after .chart-box { height: 80px; min-height: 80px; }
   .result-line { font-size: var(--t-xl); }
 }
+
+/* Completed-chart touch-to-scrub readout (History and After-Shot). */
+.chart-box canvas.scrubbable { touch-action: pan-y; cursor: crosshair; }
+.chart-scrub {
+  position: absolute; top: 6px; z-index: 4; pointer-events: none;
+  padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--shadow); font-size: var(--t-xs); line-height: 1.3;
+  max-width: calc(100% - 72px); display: grid; gap: 3px;
+}
+.chart-scrub .scrub-t { font-family: var(--font-mono); font-weight: 600; color: var(--fg); }
+.chart-scrub .scrub-grid { display: grid; grid-template-columns: auto auto; gap: 2px 10px; }
+.chart-scrub .scrub-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.chart-scrub .scrub-val { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--fg); }
+.chart-scrub .scrub-tgt { color: var(--muted); }
+.chart-scrub.compact-scrub { padding: 3px 6px; gap: 2px 8px; display: flex; flex-wrap: wrap; align-items: baseline; }
+.chart-scrub.compact-scrub .scrub-grid { display: contents; }
+
+/* Inline single-dosing bean indicator inside the resting scale tile. */
+.scale-reading { position: relative; }
+.scale-tile[data-dose="add"] .scale-sub { color: var(--warn); font-weight: 600; }
+#controls .scale-tile[data-dose="ready"] { border-color: var(--good); }
+.scale-tile[data-dose="ready"] .scale-sub { color: var(--good); font-weight: 600; }
+.scale-tile[data-dose="remove"] .scale-sub { color: var(--bad); font-weight: 600; }
+.dose-meter { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--surface-2); pointer-events: none; overflow: hidden; }
+.dose-meter > span { display: block; height: 100%; width: 0%; background: var(--warn); }
+.scale-tile[data-dose="ready"] .dose-meter > span { background: var(--good); }
+.scale-tile[data-dose="remove"] .dose-meter > span { background: var(--bad); }
 </style>
 <div class="app">
   <nav class="rail" aria-label="Sections">
@@ -1247,9 +1275,11 @@ var CremaEngine = (() => {
     bagRemaining: () => bagRemaining,
     baseline: () => baseline,
     beanTraits: () => beanTraits,
+    chartTimeFromX: () => chartTimeFromX,
     clampWeightFlowMultiplier: () => clampWeightFlowMultiplier,
     classifySkinUpdate: () => classifySkinUpdate,
     compareVersions: () => compareVersions,
+    doseProgress: () => doseProgress,
     findProfile: () => findProfile,
     fitStopModel: () => fitStopModel,
     formatActiveProvider: () => formatActiveProvider,
@@ -1277,6 +1307,7 @@ var CremaEngine = (() => {
     parseSemver: () => parseSemver,
     plainError: () => plainError,
     planAt: () => planAt,
+    planBrewAgain: () => planBrewAgain,
     planManualStopApply: () => planManualStopApply,
     planProfileStopApply: () => planProfileStopApply,
     planStopUndo: () => planStopUndo,
@@ -1303,12 +1334,14 @@ var CremaEngine = (() => {
     scaleReconnectDecision: () => scaleReconnectDecision,
     scaleSnapshotUpdate: () => scaleSnapshotUpdate,
     scaleView: () => scaleView,
+    scrubSample: () => scrubSample,
     shotAcrossOnLoss: () => shotAcrossOnLoss,
     shotFacts: () => shotFacts,
     shotRunning: () => shotRunning,
     shotSim: () => shotSim,
     shouldCheckUpdateOnWake: () => shouldCheckUpdateOnWake,
     simulateShot: () => simulateShot,
+    snapGrind: () => snapGrind,
     snapshotDecision: () => snapshotDecision,
     socketFrame: () => socketFrame,
     socketLost: () => socketLost,
@@ -6224,6 +6257,264 @@ var CremaEngine = (() => {
     }
     return "Stops when the profile finishes or when you tap Stop. Changes you make now load when this shot ends.";
   }
+
+  // server/control/scrub.ts
+  function num3(v) {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function lerpChannel(a, b, frac) {
+    const va = num3(a), vb = num3(b);
+    if (va != null && vb != null) return va + (vb - va) * frac;
+    if (va != null && frac <= 0.5) return va;
+    if (vb != null && frac >= 0.5) return vb;
+    return va ?? vb;
+  }
+  function bracket(points, timeS) {
+    const last = points.length - 1;
+    if (timeS <= points[0].t || last === 0) return { a: points[0], b: points[0], frac: 0 };
+    if (timeS >= points[last].t) return { a: points[last], b: points[last], frac: 0 };
+    let lo = 0, hi = last;
+    while (hi - lo > 1) {
+      const mid = lo + hi >> 1;
+      if (points[mid].t <= timeS) lo = mid;
+      else hi = mid;
+    }
+    const a = points[lo], b = points[hi];
+    const span = b.t - a.t;
+    const frac = span > 0 ? Math.max(0, Math.min(1, (timeS - a.t) / span)) : 0;
+    return { a, b, frac };
+  }
+  function chartTimeFromX(clientX, rectLeft, rectWidth, maxT, padLeft = 30, padRight = 34) {
+    if (![clientX, rectLeft, rectWidth, maxT].every(Number.isFinite) || maxT <= 0) return null;
+    const innerWidth = rectWidth - padLeft - padRight;
+    if (innerWidth <= 0) return null;
+    const frac = Math.max(0, Math.min(1, (clientX - rectLeft - padLeft) / innerWidth));
+    return frac * maxT;
+  }
+  function scrubSample(points, timeS, planPoints) {
+    if (!points?.length || !Number.isFinite(timeS)) return null;
+    const firstT = points[0].t, lastT = points[points.length - 1].t;
+    if (!Number.isFinite(firstT) || !Number.isFinite(lastT)) return null;
+    const t = Math.max(firstT, Math.min(lastT, timeS));
+    const { a, b, frac } = bracket(points, t);
+    let tp = lerpChannel(a.tp, b.tp, frac);
+    let tf = lerpChannel(a.tf, b.tf, frac);
+    let targetTemp = lerpChannel(a.targetTemp, b.targetTemp, frac);
+    if (planPoints?.length && (tp == null || tf == null || targetTemp == null)) {
+      const plan = bracket(planPoints, t);
+      if (tp == null) tp = lerpChannel(plan.a.tp, plan.b.tp, plan.frac);
+      if (tf == null) tf = lerpChannel(plan.a.tf, plan.b.tf, plan.frac);
+      if (targetTemp == null) targetTemp = lerpChannel(plan.a.temp, plan.b.temp, plan.frac);
+    }
+    return {
+      t,
+      p: lerpChannel(a.p, b.p, frac),
+      tp,
+      f: lerpChannel(a.f, b.f, frac),
+      tf,
+      w: lerpChannel(a.w, b.w, frac),
+      temp: lerpChannel(a.temp, b.temp, frac),
+      targetTemp,
+      groupTemp: lerpChannel(a.groupTemp, b.groupTemp, frac),
+      targetGroupTemp: lerpChannel(a.targetGroupTemp, b.targetGroupTemp, frac)
+    };
+  }
+
+  // server/control/brew-again.ts
+  function decimalPlaces2(n) {
+    const [digits, exp = "0"] = String(n).split("e");
+    return Math.max(0, (digits.split(".")[1]?.length ?? 0) - Number(exp));
+  }
+  function clamp(n, lo, hi) {
+    return Math.max(lo, Math.min(hi, n));
+  }
+  function finite2(v) {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function normText(s) {
+    return String(s ?? "").trim().toLowerCase();
+  }
+  function snapGrind(setting2, grinder) {
+    const raw = String(setting2 ?? "").trim();
+    if (!raw) return { value: null, adjusted: false };
+    const parsed = Number(raw);
+    const step = Number(grinder?.step);
+    if (!Number.isFinite(parsed) || !Number.isFinite(step) || step <= 0) {
+      return { value: raw, adjusted: false };
+    }
+    const decimals = Math.min(6, decimalPlaces2(step));
+    const snapped = Math.round(parsed / step) * step;
+    const formatted = String(+snapped.toFixed(decimals));
+    const adjusted = Math.abs(snapped - parsed) > 1e-6;
+    return { value: formatted, adjusted };
+  }
+  function matchProfile(shot, library) {
+    const title = shot.profileTitle?.trim() || "";
+    const titleLower = title.toLowerCase();
+    const shape = shot.profileShape || null;
+    if (shape) {
+      const exactBoth = title ? library.find((p) => p.profileShape === shape && p.title === title) : null;
+      if (exactBoth) return exactBoth;
+      const byShape = library.find((p) => p.profileShape === shape);
+      if (byShape) return byShape;
+    }
+    if (title) {
+      const exactTitle = library.find((p) => p.title === title);
+      if (exactTitle) return exactTitle;
+      const ciTitle = library.find((p) => p.title.toLowerCase() === titleLower);
+      if (ciTitle) return ciTitle;
+    }
+    return null;
+  }
+  function matchBag(shot, shelf) {
+    const hasRecordedCoffee = !!(shot.batch || shot.beanId || normText(shot.coffee));
+    if (!hasRecordedCoffee) return { bagMode: "noBag", bag: null, note: null };
+    if (shot.batch) {
+      const exact = shelf.find((b) => b.batch === shot.batch);
+      if (exact) return { bagMode: "exact", bag: exact, note: null };
+    }
+    let candidates = [];
+    if (shot.beanId) {
+      candidates = shelf.filter((b) => b.id === shot.beanId);
+    }
+    if (!candidates.length && normText(shot.coffee)) {
+      const wantName = normText(shot.coffee);
+      const wantRoaster = normText(shot.roaster);
+      candidates = shelf.filter((b) => {
+        if (normText(b.info?.name?.value) !== wantName) return false;
+        if (wantRoaster && normText(b.info?.roaster?.value) && normText(b.info?.roaster?.value) !== wantRoaster) return false;
+        return true;
+      });
+    }
+    if (candidates.length) {
+      const newest = candidates.reduce(
+        (best, cur) => (cur.bagNo ?? 0) >= (best.bagNo ?? 0) ? cur : best
+      );
+      const label = newest.info?.name?.value || shot.coffee || "this coffee";
+      const bagSuffix = (newest.bags ?? 0) > 1 && newest.bagNo ? ` (Bag ${newest.bagNo})` : "";
+      return {
+        bagMode: "fallbackBag",
+        bag: newest,
+        note: shot.batch ? `Original bag finished; using ${label}${bagSuffix}` : null
+      };
+    }
+    const missingName = shot.coffee?.trim();
+    return {
+      bagMode: "noBag",
+      bag: null,
+      note: missingName ? `${missingName} is no longer on the shelf; loaded without a bag` : "Original bag is no longer on the shelf; loaded without a bag"
+    };
+  }
+  function planBrewAgain(input) {
+    const { shot, library, shelf, grinder, defaultDoseG = 18, hasGhc = false } = input;
+    const profile = matchProfile(shot, library);
+    if (!profile) {
+      const title = shot.profileTitle?.trim();
+      return {
+        ok: false,
+        reason: "profile_missing",
+        message: title ? `The profile "${title}" isn't installed on the machine` : "That shot's profile isn't installed on the machine"
+      };
+    }
+    const manual = profile.manual ?? shot.manual ?? null;
+    if (manual && !hasGhc) {
+      return {
+        ok: false,
+        reason: "needs_ghc",
+        message: "Manual brewing needs a connected group-head controller"
+      };
+    }
+    const { bagMode, bag, note: bagNote } = matchBag(shot, shelf);
+    const notes = [];
+    if (bagNote) notes.push(bagNote);
+    const rawDose = finite2(shot.doseG) ?? finite2(bag?.recipe?.doseG) ?? finite2(defaultDoseG) ?? 18;
+    const doseG = +clamp(Math.round(rawDose * 10) / 10, 5, 30).toFixed(1);
+    const sameAsBagRecipe = !!bag?.recipe && bag.recipe.profileTitle === profile.title;
+    const direct = !sameAsBagRecipe;
+    const allowManualYield = !!(manual || direct || bagMode === "noBag");
+    const minYield = allowManualYield ? 0 : 10;
+    const targetYield = finite2(shot.targetYieldG);
+    const actualYield = finite2(shot.yieldG);
+    const fallbackYield = finite2(profile.targetWeight) ?? finite2(bag?.recipe?.yieldG) ?? 36;
+    let yieldG;
+    if (targetYield != null && targetYield >= minYield) {
+      yieldG = +clamp(Math.round(targetYield * 10) / 10, minYield, 1e3).toFixed(1);
+    } else if (actualYield != null && actualYield > 0) {
+      yieldG = clamp(Math.round(actualYield), minYield, 1e3);
+    } else {
+      yieldG = +clamp(Math.round(fallbackYield * 10) / 10, minYield, 1e3).toFixed(1);
+    }
+    const rawTemp = finite2(shot.tempC) ?? finite2(profile.tempC) ?? finite2(bag?.recipe?.tempC);
+    if (rawTemp == null) {
+      return {
+        ok: false,
+        reason: "invalid_profile",
+        message: "That shot has no usable temperature. Check the profile in Decaid"
+      };
+    }
+    const tempC = +clamp(Math.round(rawTemp * 10) / 10, 60, 100).toFixed(1);
+    const { value: grind, adjusted: grindAdjusted } = snapGrind(shot.grinderSetting, grinder);
+    if (shot.grinderModel && grinder.name && normText(shot.grinderModel) !== normText(grinder.name)) {
+      notes.push(`Shot used ${shot.grinderModel}; active grinder is ${grinder.name}`);
+    } else if (grindAdjusted && grind != null) {
+      notes.push(`Grind rounded to ${grind} for ${grinder.name || "active grinder"} step (${grinder.step})`);
+    }
+    const targetTimeS = manual ? null : shot.targetTimeS ?? (sameAsBagRecipe ? bag?.recipe?.targetTimeS ?? null : null);
+    return {
+      ok: true,
+      bagMode,
+      bagKey: bag?.key ?? null,
+      coffeeName: bag?.info?.name?.value ?? null,
+      grindAdjusted,
+      notes,
+      next: {
+        beanId: bag?.id ?? null,
+        profileTitle: profile.title,
+        profileId: profile.id,
+        profileShape: profile.profileShape ?? shot.profileShape ?? null,
+        direct,
+        manual,
+        fromHistory: true,
+        doseG,
+        yieldG,
+        tempC,
+        targetTimeS,
+        grind
+      }
+    };
+  }
+
+  // server/control/dose.ts
+  function fmtCompact(n) {
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
+  }
+  function doseProgress(input) {
+    const { connected, active, weightG, targetG, toleranceG = 0.1 } = input;
+    if (!connected || active) return null;
+    if (weightG == null || targetG == null) return null;
+    const w = Number(weightG), t = Number(targetG);
+    if (!Number.isFinite(w) || !Number.isFinite(t) || t <= 0) return null;
+    if (w < 0.3 || w > t * 1.5) return null;
+    const delta = t - w;
+    const absRaw = Math.abs(delta);
+    const absDeltaG = Math.round(absRaw * 10) / 10;
+    const status = absRaw <= toleranceG + 1e-9 ? "ready" : delta > 0 ? "add" : "remove";
+    const label = status === "ready" ? "Dose ready" : status === "add" ? `Add ${absDeltaG.toFixed(1)} g` : `Remove ${absDeltaG.toFixed(1)} g`;
+    return {
+      status,
+      weightG: Math.round(w * 10) / 10,
+      targetG: t,
+      deltaG: Math.round(delta * 10) / 10,
+      absDeltaG,
+      fraction: Math.max(0, Math.min(1, w / t)),
+      reading: `${w.toFixed(1)} / ${fmtCompact(t)} g`,
+      label
+    };
+  }
   return __toCommonJS(engine_exports);
 })();
 </script>
@@ -6409,7 +6700,8 @@ function makeDemoApi() {
     const generated = {
       id: `s${i}`, timestamp: new Date(Date.now() - hoursAgo * 36e5).toISOString(), beanId: b.id, batch: b.batch,
       coffee: b.info.name.value, roaster: b.info.roaster.value, profileTitle: r.profileTitle, doseG: r.doseG,
-      yieldG: landedG, targetYieldG: r.yieldG, targetTimeS: r.targetTimeS ?? null, timeS: secs, enjoyment: rating, notes: "", taste: {},
+      yieldG: landedG, targetYieldG: r.yieldG, targetTimeS: r.targetTimeS ?? null, timeS: secs,
+      grinderSetting: String(+(10 + (1 - resistance) * 5).toFixed(2)), enjoyment: rating, notes: "", taste: {},
       profile: recordedProfile, stopReason: "targetWeight", review: savedReviewOf(`s${i}`), points,
     };
     shots.push(savedReviews[`s${i}`]?.shot ? clone(savedReviews[`s${i}`].shot) : generated);
@@ -6527,10 +6819,12 @@ function makeDemoApi() {
   }
 
   function snapshot(finished = null) {
+    const targetTemp = sim.samples.at(-1)?.targetTemp ?? workflow.profile?.steps?.[0]?.temperature ?? 92.8;
     emit("snapshot", {
       state: { state: sim.state, substate: sim.substate },
       pressure: sim.live.p, flow: sim.live.f, targetPressure: sim.live.tp, targetFlow: sim.live.tf, profileFrame: sim.live.frame ?? null,
-      mixTemperature: sim.group - (sim.state === "espresso" ? 0.3 : 0), groupTemperature: sim.group, targetGroupTemperature: 92.8,
+      mixTemperature: sim.group - (sim.state === "espresso" ? 0.3 : 0), targetMixTemperature: targetTemp,
+      groupTemperature: sim.group, targetGroupTemperature: targetTemp,
       steamTemperature: sim.steamTemp, elapsed: sim.live.t, finished,
     });
   }
@@ -6939,7 +7233,7 @@ document.addEventListener("click", (ev) => {
   }
 }, true);
 function pendingButton(btn) {
-  return btn.matches('#loadBtn, #confirmFinish, #confirmBag, #confirmLeft, #saveBean, #useProfile, #askAgain, #reviewShot, #reviewDetail, #pinShot, #pinDetail, #clearRef, #favClear, #favSave, #favUpdate, #savePresets, #addWake, #doneBackflush, #doneDescale, [data-act], [data-brew], [data-use], [data-del], [data-stop-apply], [data-stop-undo], [data-stop-clear]') || !!btn.closest('#view-settings');
+  return btn.matches('#loadBtn, #confirmFinish, #confirmBag, #confirmLeft, #saveBean, #useProfile, #askAgain, #reviewShot, #reviewDetail, #brewAgainBtn, #pinShot, #pinDetail, #clearRef, #favClear, #favSave, #favUpdate, #savePresets, #addWake, #doneBackflush, #doneDescale, [data-act], [data-brew], [data-use], [data-del], [data-stop-apply], [data-stop-undo], [data-stop-clear]') || !!btn.closest('#view-settings');
 }
 const PENDING = new Map();
 let pendingSeq = 0;
@@ -7214,7 +7508,7 @@ function makeLiveApi(conn) {
     return { id: s.id, timestamp: s.timestamp, beanId: null, batch: ctx.beanBatchId, coffee: ctx.coffeeName, roaster: ctx.coffeeRoaster, profileTitle: s.workflow?.profile?.title ?? s.workflow?.name,
       manual: manualKind(s.workflow?.profile), doseG: s.annotations?.actualDoseWeight ?? ctx.targetDoseWeight ?? null, yieldG: s.annotations?.actualYield ?? (points.length ? points.at(-1).w : null), timeS: points.length ? Math.round(points.at(-1).t) : null,
       enjoyment: s.annotations?.enjoyment ?? null, notes: s.annotations?.espressoNotes ?? "",
-      tasteTags: readTasteTags(s.annotations?.extras?.crema?.tasteTags), grinderSetting: ctx.grinderSetting, points,
+      tasteTags: readTasteTags(s.annotations?.extras?.crema?.tasteTags), grinderSetting: ctx.grinderSetting, grinderModel: ctx.grinderModel ?? null, points,
       targetYieldG: ctx.targetYield ?? s.workflow?.profile?.target_weight ?? null, targetTimeS: s.annotations?.extras?.crema?.targetTimeS ?? null,
       profile: s.workflow?.profile ?? null, stopReason: s.stopReason ?? s.annotations?.stopReason ?? null,
       review: s.annotations?.extras?.crema?.review ?? null,
@@ -7864,7 +8158,7 @@ const S = {
 
 /* ================= chart ================= */
 function drawChart(canvas, pts, o = {}) {
-  const { maxT = 40, maxW = 50, compact = false, ghost = null, targets = true, plan = null, weightAxis = true, ahead = null, shade = null, endLabels = false, thumb = false } = o;
+  const { maxT = 40, maxW = 50, compact = false, ghost = null, targets = true, plan = null, weightAxis = true, ahead = null, shade = null, endLabels = false, thumb = false, scrub = null } = o;
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width) return;
@@ -7985,6 +8279,160 @@ function drawChart(canvas, pts, o = {}) {
       }
     }
   }
+  if (scrub && !compact) {
+    const sx = x(scrub.t);
+    ctx.save();
+    ctx.strokeStyle = css("--fg"); ctx.globalAlpha = .55; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(sx, pad.t); ctx.lineTo(sx, pad.t + ih); ctx.stroke();
+    ctx.globalAlpha = 1;
+    const bg = css("--surface");
+    for (const [k, c, y] of [["temp", "--temp", yT], ["w", "--weight", yW], ["f", "--flow", yB], ["p", "--pressure", yB]]) {
+      if (scrub[k] == null || !Number.isFinite(Number(scrub[k]))) continue;
+      ctx.fillStyle = css(c); ctx.strokeStyle = bg; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(sx, y(scrub[k]), 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/* ================= completed-chart scrub ================= */
+const SCRUB_CHARTS = new WeakMap();
+let activeScrubCanvas = null, scrubDismissBound = false;
+function scrubPairHtml(val, tgt, unit) {
+  const t = tgt != null && Number.isFinite(Number(tgt)) ? ` <span class="scrub-tgt">/ ${fmt1(tgt)}</span>` : "";
+  return `<span class="scrub-val">${fmt1(val)}${t} ${unit}</span>`;
+}
+function scrubTooltipHtml(r) {
+  const items = [];
+  if (r.p != null) items.push(`<span class="scrub-item"><span class="swatch" style="background:var(--pressure)"></span>${scrubPairHtml(r.p, r.tp, "bar")}</span>`);
+  if (r.f != null) items.push(`<span class="scrub-item"><span class="swatch" style="background:var(--flow)"></span>${scrubPairHtml(r.f, r.tf, "ml/s")}</span>`);
+  if (r.w != null) items.push(`<span class="scrub-item"><span class="swatch" style="background:var(--weight)"></span><span class="scrub-val">${fmt1(r.w)} g</span></span>`);
+  if (r.temp != null) items.push(`<span class="scrub-item"><span class="swatch" style="background:var(--temp)"></span>${scrubPairHtml(r.temp, r.targetTemp, "°C")}</span>`);
+  if (r.groupTemp != null) items.push(`<span class="scrub-item"><span class="scrub-tgt">Puck</span> ${scrubPairHtml(r.groupTemp, r.targetGroupTemp, "°C")}</span>`);
+  return `<div class="scrub-t">${fmt1(r.t)} s</div><div class="scrub-grid">${items.join("")}</div>`;
+}
+function ensureScrubDismiss() {
+  if (scrubDismissBound) return;
+  scrubDismissBound = true;
+  document.addEventListener("pointerdown", (e) => {
+    if (!activeScrubCanvas) return;
+    if (!activeScrubCanvas.isConnected) { activeScrubCanvas = null; return; }
+    const box = activeScrubCanvas.parentElement;
+    if (box && box.contains(e.target)) return;
+    clearChartScrub(activeScrubCanvas);
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && activeScrubCanvas && $("#sheetBack")?.hidden) clearChartScrub(activeScrubCanvas);
+  });
+}
+function scrubTipFor(canvas, create = false) {
+  const box = canvas?.parentElement;
+  if (!box) return null;
+  let tip = $(".chart-scrub", box);
+  if (!tip && create) {
+    tip = document.createElement("div");
+    tip.className = "chart-scrub";
+    tip.hidden = true;
+    box.append(tip);
+  }
+  return tip;
+}
+function clearChartScrub(canvas) {
+  if (!canvas) return;
+  const ctrl = SCRUB_CHARTS.get(canvas);
+  const tip = scrubTipFor(canvas, false);
+  if (tip) { tip.hidden = true; delete tip.dataset.scrubT; }
+  if (activeScrubCanvas === canvas) activeScrubCanvas = null;
+  if (ctrl && ctrl.t != null) {
+    ctrl.t = null;
+    if (ctrl.data?.pts?.length && canvas.isConnected && !(canvas.id === "liveChart" && shotRunning())) {
+      drawChart(canvas, ctrl.data.pts, ctrl.data.opts);
+    }
+  }
+}
+function renderChartScrub(canvas, timeS) {
+  const ctrl = SCRUB_CHARTS.get(canvas);
+  if (!ctrl?.data?.pts?.length || !canvas.isConnected) return;
+  const { pts, opts } = ctrl.data;
+  const reading = E.scrubSample(pts, timeS, ctrl.data.planPoints ?? opts.plan?.points);
+  if (!reading) return clearChartScrub(canvas);
+  if (activeScrubCanvas && activeScrubCanvas !== canvas) clearChartScrub(activeScrubCanvas);
+  ctrl.t = reading.t;
+  activeScrubCanvas = canvas;
+  drawChart(canvas, pts, { ...opts, scrub: reading });
+  const tip = scrubTipFor(canvas, true);
+  if (!tip) return;
+  const rect = canvas.getBoundingClientRect();
+  tip.classList.toggle("compact-scrub", rect.height < 120);
+  tip.innerHTML = scrubTooltipHtml(reading);
+  tip.dataset.scrubT = reading.t.toFixed(2);
+  tip.hidden = false;
+  const padL = 30, padR = 34, iw = Math.max(1, rect.width - padL - padR);
+  const sx = padL + (reading.t / (opts.maxT || 40)) * iw;
+  const tipW = tip.offsetWidth || 160;
+  const preferRight = sx < padL + iw / 2;
+  const rawLeft = preferRight ? sx + 10 : sx - tipW - 10;
+  const minLeft = padL + 4, maxLeft = Math.max(minLeft, rect.width - padR - tipW - 4);
+  tip.style.left = `${Math.round(clamp(rawLeft, minLeft, maxLeft))}px`;
+}
+function bindChartScrub(canvas) {
+  if (!canvas || canvas._scrubBound) return;
+  canvas._scrubBound = true;
+  ensureScrubDismiss();
+  let gesture = null;
+  const timeFor = (clientX) => {
+    const ctrl = SCRUB_CHARTS.get(canvas);
+    if (!ctrl?.data?.pts?.length || (canvas.id === "liveChart" && shotRunning())) return null;
+    const rect = canvas.getBoundingClientRect();
+    return E.chartTimeFromX(clientX, rect.left, rect.width, ctrl.data.opts.maxT || 40);
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const t = timeFor(e.clientX);
+    if (t == null) return;
+    const ctrl = SCRUB_CHARTS.get(canvas);
+    gesture = { id: e.pointerId, mouse: e.pointerType === "mouse", x: e.clientX, y: e.clientY, wasOpen: ctrl?.t != null, horiz: e.pointerType === "mouse" };
+    if (gesture.mouse) try { canvas.setPointerCapture(e.pointerId); } catch {}
+    renderChartScrub(canvas, t);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!gesture || gesture.id !== e.pointerId) return;
+    if (!gesture.horiz) {
+      const dx = Math.abs(e.clientX - gesture.x), dy = Math.abs(e.clientY - gesture.y);
+      if (dx < 4 && dy < 4) return;
+      if (dy > dx) return;
+      gesture.horiz = true;
+    }
+    const t = timeFor(e.clientX);
+    if (t != null) renderChartScrub(canvas, t);
+  });
+  const end = (e) => {
+    if (!gesture || gesture.id !== e.pointerId) return;
+    if (gesture.mouse && canvas.hasPointerCapture?.(e.pointerId)) try { canvas.releasePointerCapture(e.pointerId); } catch {}
+    gesture = null;
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", (e) => {
+    if (!gesture || gesture.id !== e.pointerId) return;
+    const cancelOpen = !gesture.wasOpen && !gesture.horiz;
+    gesture = null;
+    if (cancelOpen) clearChartScrub(canvas);
+  });
+}
+function setChartScrubData(canvas, data) {
+  if (!canvas) return;
+  let ctrl = SCRUB_CHARTS.get(canvas);
+  if (!data?.pts?.length) {
+    canvas.classList.remove("scrubbable");
+    if (ctrl) ctrl.data = null;
+    clearChartScrub(canvas);
+    return;
+  }
+  if (!ctrl) { ctrl = { data: null, t: null }; SCRUB_CHARTS.set(canvas, ctrl); }
+  ctrl.data = data;
+  canvas.classList.add("scrubbable");
+  bindChartScrub(canvas);
+  if (ctrl.t != null) renderChartScrub(canvas, ctrl.t);
 }
 // Who chose a recipe, in words for the person at the machine; the provider id belongs in Settings.
 function pickLabel(src) { return src === "rules" ? "Rules pick" : src === "saved" ? "Saved pick" : "AI pick"; }
@@ -8358,7 +8806,7 @@ function renderNextShot() {
       ${b && S.shelf.length > 1 ? `<div class="cycler"><button class="btn icon-only small" id="prevBean" aria-label="Previous coffee">‹</button><button class="btn icon-only small" id="nextBean" aria-label="Next coffee">›</button></div>` : ""}</div>
     </div>
     ${n ? `
-    <div class="field-row first"><span class="label">Profile</span><button class="profile-btn" id="profileBtn"><span style="min-width:0"><span class="t ${n.profileTitle.length > 45 ? "long" : ""}">${esc(n.profileTitle)}</span><span class="muted small pick-src">${esc(n.manual ? `Adjust ${n.manual} on the group-head controller` : n.fromMachine ? "As set on the machine" : n.direct ? "Selected from installed profiles" : b?.recipeSource ? pickLabel(b.recipeSource) : "Selected from installed profiles")}</span></span><span>›</span></button></div>
+    <div class="field-row first"><span class="label">Profile</span><button class="profile-btn" id="profileBtn"><span style="min-width:0"><span class="t ${n.profileTitle.length > 45 ? "long" : ""}">${esc(n.profileTitle)}</span><span class="muted small pick-src">${esc(n.manual ? `Adjust ${n.manual} on the group-head controller` : n.fromMachine ? "As set on the machine" : n.fromHistory ? "From shot history" : n.direct ? "Selected from installed profiles" : b?.recipeSource ? pickLabel(b.recipeSource) : "Selected from installed profiles")}</span></span><span>›</span></button></div>
     <div class="recipe-tiles">${Object.entries(RECIPE_FIELDS).map(([key, f]) => `<button type="button" class="recipe-tile" data-value="${key}"><span class="label">${f.label}</span><span class="num">${key === "yield" && n.yieldG === 0 ? "Off" : fmtC(n[f.field])}<small>${key === "yield" && n.yieldG === 0 ? "" : f.unit}</small></span><span class="muted">${key === "dose" ? `${fmtC(S.prefs.basketDoseG ?? n.doseG)} g basket` : key === "yield" ? ratio ? `1:${ratio}` : "Manual stop" : "all steps"}</span></button>`).join("")}</div>
     <div class="field-row"><span class="label">Grind</span><div class="stepper"><button type="button" data-step="grind:-1" aria-label="${lowerIsFiner ? "Finer" : "Coarser"}">−</button><input id="grindInput" inputmode="decimal" value="${esc(n.grind)}" placeholder="setting" aria-label="Grinder setting"><button type="button" data-step="grind:1" aria-label="${lowerIsFiner ? "Coarser" : "Finer"}">+</button></div></div>
     <div class="row"><button class="btn ${S.loaded ? "" : "primary"} grow" id="loadBtn">${S.heldLoad ? "Loads after this shot" : S.loaded ? "Loaded ✓" : "Load onto machine"}</button><button class="btn ghost" id="resetRecipe">Reset</button></div>
@@ -8382,7 +8830,7 @@ function renderNextShot() {
   $$("[data-step]", el).forEach((btn) => bindRepeat(btn, () => { step(btn.dataset.step, false); $("#grindInput").value = S.next.grind; }, syncNextShotLoad));
   $("#grindInput").onchange = (e) => { n.grind = e.target.value = e.target.value.trim(); local.set(grindKey(b?.id), n.grind); recipeEdited(); syncNextShotLoad(); };
   $("#loadBtn").onclick = () => loadOntoMachine();
-  $("#resetRecipe").onclick = () => resetReviewEdit() || (n.direct ? chooseInstalledProfile(S.library?.find((p) => p.id === n.profileId), S.noBag) : (setNextFromRecipe(b), renderNextShot()));
+  $("#resetRecipe").onclick = () => resetReviewEdit() || (n.fromHistory && b ? (setNextFromRecipe(b), renderNextShot(), renderControls()) : n.direct ? chooseInstalledProfile(S.library?.find((p) => p.id === n.profileId), S.noBag) : (setNextFromRecipe(b), renderNextShot(), renderControls()));
 }
 function syncNextShotLoad() {
   const loadBtn = $("#loadBtn");
@@ -8982,13 +9430,13 @@ function renderControls() {
   const sel = p.selected;
   const steam = p.steam[sel.steam] || p.steam[0], water = p.water[sel.water] || p.water[0], flush = p.flush[sel.flush] || p.flush[0];
   const split = (name, run, kind, preset, detail) => `<div class="ctl split-ctl"><button class="ctl-btn two-line" data-run="${run}" ${disabled || busy ? "disabled" : ""}>${name}<span class="sub">${String(preset.label).replace(/\s+/g, "").toLowerCase() === detail.replace(/\s+/g, "").toLowerCase() ? esc(detail) : `${esc(preset.label)} · ${detail}`}</span></button><button class="preset-open" data-presets="${kind}" aria-label="Choose ${name.toLowerCase()} preset" ${busy ? "disabled" : ""}>⌄</button></div>`;
-  const sv = currentScaleView();
+  const sv = scaleTileState();
   patchHtml($("#controls"), `
     <div class="ctl espresso-ctl"><button class="ctl-btn two-line ${st === "espresso" ? "" : "go"}" data-run="espresso" ${disabled || busy || !S.next ? "disabled" : ""}>Espresso<span class="sub">${S.ghc ? "Start at group head" : S.next ? `${fmtC(S.next.doseG)} → ${S.next.yieldG > 0 ? `${fmtC(S.next.yieldG)} g` : "manual stop"}${S.loaded ? "" : " · loads first"}` : "Choose a profile"}</span></button></div>
     ${split("Steam", "steam", "steam", steam, steam.seconds ? `${steam.seconds} s` : "until stopped")}
     ${split("Hot water", "hotWater", "water", water, `${water.ml} ml`)}
     ${split("Flush", "flush", "flush", flush, `${flush.seconds} s`)}
-    <div class="ctl split-ctl scale-tile" data-scale-state="${sv.phase}"><div class="scale-reading"><span class="scale-primary${sv.phase === "connected" ? " num" : ""}"><span class="dot${sv.dot ? ` ${sv.dot}` : ""}"></span><span class="scale-main">${esc(sv.tileMain)}</span></span><span class="muted scale-sub">${esc(sv.tileSub)}</span></div><button class="preset-open" id="tareBtn" type="button" aria-label="${esc(sv.tileBtnAria)}" ${sv.tileBtnDisabled ? "disabled" : ""}>${esc(sv.tileBtnLabel)}</button></div>
+    <div class="ctl split-ctl scale-tile" data-scale-state="${sv.phase}"${sv.dose ? ` data-dose="${sv.dose.status}"` : ""}><div class="scale-reading"><span class="scale-primary${sv.phase === "connected" ? " num" : ""}"><span class="dot${sv.dot ? ` ${sv.dot}` : ""}"></span><span class="scale-main">${esc(sv.tileMain)}</span></span><span class="muted scale-sub">${esc(sv.tileSub)}</span><span class="dose-meter" aria-hidden="true"${sv.dose ? "" : " hidden"}><span style="width:${sv.dose ? Math.round(sv.dose.fraction * 100) : 0}%"></span></span></div><button class="preset-open" id="tareBtn" type="button" aria-label="${esc(sv.tileBtnAria)}" ${sv.tileBtnDisabled ? "disabled" : ""}>${esc(sv.tileBtnLabel)}</button></div>
     <div class="stop-wrap"><button class="stop-btn ${busy ? "active" : ""}" id="stopBtn" ${S.snap || isStarting() ? "" : "disabled"}>STOP</button></div>`);
   $("#controls").title = S.ghc ? "Use the group head controller to start. Crema sets the recipe and presets." : "";
   $$("[data-run]").forEach((b) => (b.onclick = () => startOp(b.dataset.run)));
@@ -9097,11 +9545,27 @@ function stopMachine() {
 
 /* ================= live panel + running overlay ================= */
 const PHASE = { preinfusion: "Preinfusion", pouring: "Pouring", pouringDone: "Done", preparingForShot: "Preparing" };
+function currentDoseMeter() {
+  const st = S.snap?.state?.state;
+  const active = shotRunning() || ["espresso", "steam", "hotWater", "flush"].includes(st) || isStarting();
+  return E.doseProgress({ connected: !!S.scale.connected, active, weightG: S.scale.weight, targetG: S.next?.doseG ?? null });
+}
+function scaleTileState() {
+  const sv = currentScaleView();
+  const dose = sv.phase === "connected" ? currentDoseMeter() : null;
+  return dose ? { ...sv, dose, tileMain: dose.reading, tileSub: dose.label } : { ...sv, dose: null };
+}
 function renderScaleTile() {
   const tile = $(".scale-tile");
   if (!tile) return;
-  const sv = currentScaleView();
+  const sv = scaleTileState();
   if (tile.dataset.scaleState !== sv.phase) tile.dataset.scaleState = sv.phase;
+  if (sv.dose) { if (tile.dataset.dose !== sv.dose.status) tile.dataset.dose = sv.dose.status; } else delete tile.dataset.dose;
+  const bar = $(".dose-meter", tile);
+  if (bar) {
+    bar.hidden = !sv.dose;
+    if (sv.dose) bar.firstElementChild.style.width = `${Math.round(sv.dose.fraction * 100)}%`;
+  }
   const primary = $(".scale-primary", tile);
   const primaryCls = `scale-primary${sv.phase === "connected" ? " num" : ""}`;
   if (primary && primary.className !== primaryCls) primary.className = primaryCls;
@@ -9260,7 +9724,10 @@ function renderLive() {
   rail.hidden = !!after || !plan;
   patchHtml(rail, plan ? stepsRailHtml(plan.steps.map((step) => ({ name: step.name, detail: plan.timed === "shot" && step.end - step.start < .05 ? "not reached" : `${plan.timed === "shot" ? "" : "up to "}${fmtC(step.end - step.start)} s · ${fmtC(step.target)} ${step.pump === "flow" ? "ml/s" : "bar"}`, weight: step.end - step.start }))) : "");
   const maxT = Math.max(40, Math.ceil((pts.at(-1)?.t ?? 0) / 10) * 10, S.ghost ? Math.ceil(S.ghost.at(-1).t / 10) * 10 : 0, plan ? Math.ceil(planWindow(plan) / 10) * 10 : 0);
-  drawChart($("#liveChart"), trace, { maxT: Math.max(maxT, Math.ceil((trace.at(-1)?.t ?? 0) / 10) * 10), maxW: Math.max(50, target + 10, (after?.shot?.yieldG ?? 0) + 10), ghost: S.ghost, plan });
+  const liveCanvas = $("#liveChart");
+  const liveOpts = { maxT: Math.max(maxT, Math.ceil((trace.at(-1)?.t ?? 0) / 10) * 10), maxW: Math.max(50, target + 10, (after?.shot?.yieldG ?? 0) + 10), ghost: S.ghost, plan };
+  drawChart(liveCanvas, trace, liveOpts);
+  setChartScrubData(liveCanvas, after && trace.length ? { pts: trace, opts: liveOpts } : null);
   const st = S.snap?.state?.state;
   const about = [plan ? `Dashed: what ${after?.shot?.profileTitle ?? after?.context?.profileTitle ?? S.next?.profileTitle ?? "the profile"} asks for, ${plan.timed === "shot" ? "timed from your last shot with it" : "each step at its time limit (most end sooner)"}.` : "", S.ghost ? "Faint: your reference shot for this coffee." : ""].filter(Boolean).join(" ");
   $("#chartEmpty").hidden = pts.length > 0;
@@ -9327,7 +9794,7 @@ function onSnapshot(s) {
     const local = (Date.now() - S.opStart) / 1000;
     const t = s.elapsed != null && !(S.live.length === 0 && s.elapsed > 2) ? s.elapsed : local;
     const hasW = S.scale.connected && S.scale.weight != null;
-    S.live.push({ t, p: s.pressure ?? 0, f: s.flow ?? 0, w: hasW ? S.scale.weight : null, weightFlow: S.scale.connected ? (S.scale.weightFlow ?? null) : null, temp: s.mixTemperature, tp: s.targetPressure, tf: s.targetFlow, frame: s.profileFrame ?? null });
+    S.live.push({ t, p: s.pressure ?? 0, f: s.flow ?? 0, w: hasW ? S.scale.weight : null, weightFlow: S.scale.connected ? (S.scale.weightFlow ?? null) : null, temp: s.mixTemperature, tp: s.targetPressure, tf: s.targetFlow, targetTemp: s.targetMixTemperature ?? null, groupTemp: s.groupTemperature ?? null, targetGroupTemp: s.targetGroupTemperature ?? null, frame: s.profileFrame ?? null });
     $("#shotClock").textContent = t.toFixed(1);
     if (!$("#view-brew").hidden) renderLive();
   } else if (["steam", "hotWater", "flush"].includes(st)) {
@@ -9341,6 +9808,8 @@ function onSnapshot(s) {
   if (st === "espresso" || st !== prevState) { if (!$("#view-brew").hidden) renderLive(); }
 }
 function onShotStart() {
+  clearChartScrub($("#liveChart"));
+  setChartScrubData($("#liveChart"), null);
   S.live = []; S.opStart = Date.now(); S.pourMaxT = 40; S.shotTiming = null;
   S.shotScaleSeen = scaleIsConnected(); S.shotScaleDropped = false;
   syncScaleReconnect();
@@ -9705,7 +10174,7 @@ function showAfterShot(shot, pts, context = {}) {
   bindReviewAdjustment($("#reviewBox"), shot);
   bindTasteScales(shot, { sourBitter: "sb", body: "bd" });
   // Closing the review readies the chart for the next shot: the profile again, not this one.
-  $("#closeAfter").onclick = () => { p.hidden = true; $(".live-col").classList.remove("has-after"); if (S.snap?.state?.state !== "espresso") S.live = []; renderLive(); };
+  $("#closeAfter").onclick = () => { p.hidden = true; $(".live-col").classList.remove("has-after"); clearChartScrub($("#liveChart")); setChartScrubData($("#liveChart"), null); if (S.snap?.state?.state !== "espresso") S.live = []; renderLive(); };
   $(".live-col").classList.add("has-after");
   requestAnimationFrame(renderLive);
   // The rating saves as soon as it's set; asking for a review is separate.
@@ -10609,6 +11078,7 @@ function renderShotDetail() {
   const s = S.shots.find((x) => x.id === S.selShot), c = S.shots.find((x) => x.id === S.cmpShot);
   if (!s) { $("#shotDetail").innerHTML = ""; return; }
   const detail = $("#shotDetail"), changedShot = detail.dataset.shotId !== s.id, scrollTop = detail.scrollTop;
+  if (changedShot && activeScrubCanvas?.id === "detailChart") activeScrubCanvas = null;
   detail.dataset.shotId = s.id;
   const bean = S.shelf.find((b) => b.id === s.beanId || (s.batch && b.batch === s.batch));
   $("#shotDetail").innerHTML = `
@@ -10620,11 +11090,18 @@ function renderShotDetail() {
     ${shotNotesHtml(s, "shotNotes")}
     ${s.manual ? "" : tasteScalesHtml(s.taste, { sourBitter: "detailSb", body: "detailBody" })}
     <div class="row">${bean ? `<button class="btn" id="pinDetail">${bean.bestShotId === s.id ? "Remove as reference" : "Make this the reference shot"}</button>` : ""}<span class="muted small">Uploads to Visualizer through Decaid's Visualizer plugin (Settings).</span></div>
-    <div class="row"><button class="btn primary" id="reviewDetail">${s.review ? "Review again" : "Review shot"}</button></div>
+    <div class="row"><button class="btn primary" id="reviewDetail">${s.review ? "Review again" : "Review shot"}</button><button class="btn" id="brewAgainBtn">Brew this again</button></div>
     <div id="detailReview">${reviewHtml(s.review, s)}</div>
     <div id="detailStopTune">${shotStopTuningHtml(s)}</div>`;
   detail.scrollTop = changedShot ? 0 : scrollTop;
-  requestAnimationFrame(() => drawChart($("#detailChart"), s.points, { maxT: Math.max(40, Math.ceil(Math.max(s.timeS || 0, c?.timeS || 0) / 10) * 10), maxW: Math.max(50, (s.yieldG || 36) + 10), ghost: c?.points }));
+  requestAnimationFrame(() => {
+    const canvas = $("#detailChart");
+    if (!canvas) return;
+    const opts = { maxT: Math.max(40, Math.ceil(Math.max(s.timeS || 0, s.points?.at(-1)?.t || 0, c?.timeS || 0) / 10) * 10), maxW: Math.max(50, (s.yieldG || 36) + 10), ghost: c?.points };
+    const planPoints = s.profile?.steps?.length ? E.profileCurve(s.profile, E.stepDurations(s.points || [], s.profile.steps.length))?.points : null;
+    drawChart(canvas, s.points, opts);
+    setChartScrubData(canvas, s.points?.length ? { pts: s.points, opts, planPoints } : null);
+  });
   bindStars($("#detailStars"), s.enjoyment, async (n) => {
     const before = s.enjoyment;
     const draw = () => {
@@ -10642,6 +11119,54 @@ function renderShotDetail() {
   const pin = $("#pinDetail");
   if (pin) pin.onclick = async () => { if (await setReference(bean, bean.bestShotId === s.id ? null : s.id)) renderShotList(); };
   wireShotStopTuning(s);
+  const again = $("#brewAgainBtn");
+  if (again) again.onclick = () => brewShotAgain(s);
+}
+async function brewShotAgain(shot) {
+  if (!shot) return;
+  if (!S.library) S.library = await S.api.library().catch(() => []);
+  if (!S.machineInfo && S.api.machine?.info) S.machineInfo = await S.api.machine.info().catch(() => null);
+  const plan = E.planBrewAgain({
+    shot: {
+      ...shot,
+      profileShape: brewProfileShape(shot.profile),
+      tempC: recordedReviewNumber(shot.profile?.steps?.[0]?.temperature, 0, 150),
+    },
+    library: S.library || [],
+    shelf: S.shelf,
+    grinder: grindSettings(),
+    defaultDoseG: S.prefs?.basketDoseG ?? 18,
+    hasGhc: S.machineInfo?.GHC === true,
+  });
+  if (!plan.ok) { toast(plan.message); return; }
+  if (plan.bagMode === "noBag") {
+    S.noBag = true; S.current = null; S.ghost = null; local.set("current", NO_BAG);
+  } else {
+    const bag = S.shelf.find((b) => b.key === plan.bagKey) || null;
+    S.noBag = !bag; S.current = bag; local.set("current", bag ? bag.key : NO_BAG);
+    S.ghost = null;
+    if (bag) await loadGhost();
+  }
+  S.next = { ...plan.next, grind: plan.next.grind ?? savedGrind(S.current?.id) };
+  S.reviewEdit = null;
+  S.loaded = false;
+  saveBrewChoice();
+  if (!shotRunning()) {
+    $("#afterShot").hidden = true;
+    $(".live-col").classList.remove("has-after");
+    S.live = [];
+    clearChartScrub($("#liveChart"));
+    setChartScrubData($("#liveChart"), null);
+  }
+  const n = S.next;
+  const yieldPart = n.yieldG > 0 ? `${fmtC(n.yieldG)} g` : "manual stop";
+  const grindPart = n.grind ? `, grind ${n.grind}` : "";
+  const notePart = plan.notes.length ? ` (${plan.notes.join("; ")})` : "";
+  const msg = `Ready in next shot: ${n.profileTitle}, ${fmtC(n.doseG)} → ${yieldPart} at ${fmtC(n.tempC)} °C${grindPart}${notePart}`;
+  $("#coffeeAnnouncement").textContent = msg;
+  if (location.hash !== "#brew") location.hash = "#brew";
+  else { renderNextShot(); renderFavs(); renderControls(); renderReadouts(); requestAnimationFrame(renderLive); }
+  toast(msg, { duration: 4200 });
 }
 
 /* ================= stop-at-weight tuning ================= */
@@ -11573,6 +12098,7 @@ function connectSheet(message = "") {
 /* ================= routing + boot ================= */
 const VIEWS = ["brew", "shelf", "add", "profiles", "shots", "settings"];
 function route(scroll = true) {
+  if (activeScrubCanvas) clearChartScrub(activeScrubCanvas);
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "brew";
   VIEWS.forEach((n) => ($(`#view-${n}`).hidden = n !== v));
   document.body.classList.toggle("on-brew", v === "brew");
@@ -11673,7 +12199,16 @@ async function boot() {
 
   window.addEventListener("hashchange", () => { if (location.hash !== "#add") stopListening(false); route(); });
   window.addEventListener("crema:ai", () => renderStatus());
-  window.addEventListener("resize", () => { if (!$("#view-brew").hidden) renderLive(); });
+  window.addEventListener("resize", () => {
+    if (!$("#view-brew").hidden) renderLive();
+    if (!$("#view-shots").hidden) {
+      const c = $("#detailChart"), ctrl = c && SCRUB_CHARTS.get(c);
+      if (ctrl?.data?.pts?.length) {
+        drawChart(c, ctrl.data.pts, ctrl.data.opts);
+        if (ctrl.t != null) renderChartScrub(c, ctrl.t);
+      }
+    }
+  });
   new ResizeObserver(() => { if (!$("#view-brew").hidden) renderLive(); }).observe($("#liveChart").parentElement);
   renderStatus(); renderAlerts();
   route();

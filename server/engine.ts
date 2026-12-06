@@ -32,4 +32,7 @@ export {
   applyProfileStopTuning, autoApplyProfileStopTuning, undoStopTuningChange,
   INITIAL_SCALE_READING, INITIAL_SCALE_DEVICE, SCALE_RECONNECT_INITIAL_MS, SCALE_RECONNECT_MAX_DELAY_MS, SCALE_RECONNECT_MAX_ATTEMPTS, SCALE_SCAN_GRACE_MS,
   scaleSnapshotUpdate, parseDevicesScale, scalePhase, scaleBackoffDelay, scaleReconnectDecision, scaleView, scalePourNote,
+  chartTimeFromX, scrubSample,
+  planBrewAgain, snapGrind,
+  doseProgress,
 } from "./control/index.js";

@@ -12,3 +12,6 @@ export * from "./skin-update.js";
 export * from "./decaid-settings.js";
 export * from "./stop-tuning.js";
 export * from "./scale.js";
+export * from "./scrub.js";
+export * from "./brew-again.js";
+export * from "./dose.js";

@@ -180,7 +180,8 @@ function makeDemoApi() {
     const generated = {
       id: `s${i}`, timestamp: new Date(Date.now() - hoursAgo * 36e5).toISOString(), beanId: b.id, batch: b.batch,
       coffee: b.info.name.value, roaster: b.info.roaster.value, profileTitle: r.profileTitle, doseG: r.doseG,
-      yieldG: landedG, targetYieldG: r.yieldG, targetTimeS: r.targetTimeS ?? null, timeS: secs, enjoyment: rating, notes: "", taste: {},
+      yieldG: landedG, targetYieldG: r.yieldG, targetTimeS: r.targetTimeS ?? null, timeS: secs,
+      grinderSetting: String(+(10 + (1 - resistance) * 5).toFixed(2)), enjoyment: rating, notes: "", taste: {},
       profile: recordedProfile, stopReason: "targetWeight", review: savedReviewOf(`s${i}`), points,
     };
     shots.push(savedReviews[`s${i}`]?.shot ? clone(savedReviews[`s${i}`].shot) : generated);
@@ -298,10 +299,12 @@ function makeDemoApi() {
   }
 
   function snapshot(finished = null) {
+    const targetTemp = sim.samples.at(-1)?.targetTemp ?? workflow.profile?.steps?.[0]?.temperature ?? 92.8;
     emit("snapshot", {
       state: { state: sim.state, substate: sim.substate },
       pressure: sim.live.p, flow: sim.live.f, targetPressure: sim.live.tp, targetFlow: sim.live.tf, profileFrame: sim.live.frame ?? null,
-      mixTemperature: sim.group - (sim.state === "espresso" ? 0.3 : 0), groupTemperature: sim.group, targetGroupTemperature: 92.8,
+      mixTemperature: sim.group - (sim.state === "espresso" ? 0.3 : 0), targetMixTemperature: targetTemp,
+      groupTemperature: sim.group, targetGroupTemperature: targetTemp,
       steamTemperature: sim.steamTemp, elapsed: sim.live.t, finished,
     });
   }
