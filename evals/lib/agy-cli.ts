@@ -13,7 +13,7 @@ const settings = JSON.stringify({
   permissions: { deny: ["command", "read_file", "write_file", "read_url", "execute_url", "mcp"].map(tool => `${tool}(*)`) },
 });
 const count = z.number().int().nonnegative();
-export const AGY_DEFAULT_TIMEOUT_MS = 360_000;
+export const AGY_DEFAULT_TIMEOUT_MS = 480_000;
 const Envelope = z.object({
   status: z.literal("SUCCESS"),
   num_turns: z.literal(1),

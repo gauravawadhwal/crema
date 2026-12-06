@@ -35,7 +35,7 @@ describe("Antigravity eval provider", () => {
       assert.equal(value("-p"), "Judge the answer.\\n\\n---\\n\\nEvidence and answer.");
       assert.equal(value("--model"), "${opus}");
       assert.equal(value("--output-format"), "json");
-      assert.equal(value("--print-timeout"), "359s");
+      assert.equal(value("--print-timeout"), "479s");
       assert.equal(JSON.parse(value("--json-schema")).properties.verdict.const, "ok");
       assert.equal(JSON.parse(value("--settings")).useG1Credits, false);
       assert.equal(JSON.parse(value("--settings")).toolPermission, "strict");

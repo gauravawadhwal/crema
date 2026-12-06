@@ -13,7 +13,7 @@ import { PairwiseInput, PairwiseVerdict, pairwiseMarkdown, pairwiseOutcome, pair
 const usage = `npm run eval:pairwise -- --input pairs.json --out NEW_DIRECTORY
   [--provider claude-cli|codex-cli|agy-cli] [--model opus] [--effort low|medium|high]
   [--max-calls 100] [--max-tokens 10000000] [--max-call-tokens 100000]
-  [--timeout-ms 360000] [--stop ABSOLUTE_OR_RELATIVE_PATH]`;
+  [--timeout-ms MILLISECONDS] [--stop ABSOLUTE_OR_RELATIVE_PATH]`;
 
 function positiveInt(value: string, flag: string, max = Number.MAX_SAFE_INTEGER) {
   const number = Number(value);

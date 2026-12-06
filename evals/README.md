@@ -83,7 +83,7 @@ npm run eval -- --task review --provider rules --judge agy-cli:claude-opus-5-5-h
 ```
 
 Use `AGY_BIN` to point to a specific executable if `agy` is absent from PATH
-or you need a pinned installation. The per-call timeout defaults to 360 seconds.
+or you need a pinned installation. The per-call timeout defaults to 480 seconds.
 Set `AGY_TIMEOUT_MS` to override it for unmetered evals. Metered iteration uses
 the approved sandbox timeout. Input, cache reads and output are recorded as
 Antigravity reports them. Cache reads can exceed uncached input, and reported
@@ -295,8 +295,9 @@ npm run eval:pairwise -- --input pairs.json --out /tmp/crema-pairwise-run \
 The output directory must be new. Claude CLI Opus is the default. Use
 `--provider codex-cli --model <id>` or `--provider agy-cli --model <id>` to
 select another judge. `--effort` sets Claude or Codex effort (default `medium`).
-`--timeout-ms` overrides the per-call timeout, including `AGY_TIMEOUT_MS` for
-Antigravity. The defaults allow 100 CLI attempts, 10 million accounted tokens
+`--timeout-ms` overrides the per-call timeout. Claude and Codex default to
+360 seconds. Antigravity uses `AGY_TIMEOUT_MS` or its 480-second default.
+The defaults allow 100 CLI attempts, 10 million accounted tokens
 and a 100,000-token reservation per presentation. Use `--max-call-tokens` to
 adjust the reservation. The runner reserves both presentations before starting a
 pair, counts failed attempts against the budget, and stops on provider or budget
