@@ -4,7 +4,7 @@ import { z } from "zod";
 import { jsonSchemaFor, type StructuredRequest, type Usage } from "../../../server/llm/types.js";
 import { AgyCliProvider } from "../agy-cli.js";
 import type { EvalProvider } from "../providers.js";
-import { agyQuotaWindows, assertPrivateDirectory, Meter, processOutput, quotaWindows, type Vendor } from "./runtime.js";
+import { agyQuotaWindows, assertPrivateDirectory, type Meter, processOutput, quotaWindows, type Vendor } from "./runtime.js";
 
 const file = z.string().refine(isAbsolute, "use an absolute path");
 const version = z.string().regex(/^[a-z0-9][a-z0-9.-]+$/);
@@ -109,14 +109,18 @@ function codexResult(stdout: string) {
 
 // These eval-only adapters implement the server's LlmProvider contract. They
 // deliberately bypass the general-purpose CLI adapters' inherited host config.
+type EvalCliReporting = { allowAlias?: boolean; includeReportedUsage?: boolean };
+
 export class IsolatedCli implements EvalProvider {
   readonly billing = "metered subscription";
   meteringMs = 0;
   get id() { return this.pin.provider; }
   get model() { return this.pin.model; }
+  get reasoningEffort() { return this.pin.effort; }
   get vendor() { return vendorOf(this.pin); }
   constructor(readonly pin: CliPin, private readonly sandbox: z.infer<typeof Sandbox>,
-    private readonly cwd: string, private readonly stop: string, private readonly meter: Meter) {}
+    private readonly cwd: string, private readonly stop: string, private readonly meter: Pick<Meter, "call">,
+    private readonly reporting: EvalCliReporting = {}) {}
 
   async checkVersion() {
     const version = await processOutput(this.pin.binary, ["--version"], {
@@ -136,6 +140,7 @@ export class IsolatedCli implements EvalProvider {
       try {
         const { raw, usage } = await requestEvalCli(this.pin, req, {
           cwd: this.cwd, env: isolatedEnv(this.sandbox, this.vendor), timeoutMs: this.sandbox.timeoutMs, stop: this.stop,
+          ...this.reporting,
         });
         if (!usage) throw new Error("Antigravity did not report token usage");
         return { value: { raw, usage }, tokens: totalTokens(usage) };
@@ -151,7 +156,7 @@ export class IsolatedCli implements EvalProvider {
 export async function requestEvalCli(
   pin: Pick<CliPin, "provider" | "binary" | "model" | "effort">,
   req: StructuredRequest<z.ZodType>,
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; stop: string; allowAlias?: boolean },
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; stop: string } & EvalCliReporting,
 ): Promise<{ raw: unknown; usage?: Usage }> {
   if (pin.provider === "agy-cli") {
     return new AgyCliProvider(pin.model, { ...options, binary: pin.binary, scratchRoot: options.cwd }).request(req);

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crema · Review labeling</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #eceeed; --surface: #f8f8f6; --surface-2: #e3e5e3; --line: #d0d3d0;
+  --fg: #231a14; --muted: #6c625a; --accent: #885015; --accent-ink: #fff8ef;
+  --pressure: #1f7b55; --flow: #2a6db5; --bad: #a0352c;
+  --display: Georgia, "Times New Roman", serif;
+  font: 15px/1.5 system-ui, -apple-system, sans-serif;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e1a15; --surface: #15241e; --surface-2: #1d3128; --line: #344d41;
+  --fg: #ede6d4; --muted: #a9b9aa; --accent: #c9a24a; --accent-ink: #17140a;
+  --pressure: #7fd6a6; --flow: #79b4e8; --bad: #ef9c8e;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); }
+button, select, textarea { color: inherit; font: inherit; }
+button, select {
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface);
+  min-height: 44px; padding: .35rem .72rem; cursor: pointer;
+}
+button:hover, button[aria-pressed="true"], [role="tab"][aria-selected="true"] { border-color: var(--accent); }
+button[aria-pressed="true"], [role="tab"][aria-selected="true"] { background: var(--surface-2); color: var(--accent); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--flow); outline-offset: 2px; }
+textarea { width: 100%; resize: vertical; min-height: 4.2rem; padding: .55rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+h1, h2 { font-family: var(--display); font-weight: 550; line-height: 1.1; margin: 0; }
+h1 { font-size: clamp(1.55rem, 3vw, 2.2rem); }
+h2 { font-size: 1.55rem; overflow-wrap: anywhere; }
+h3, p { margin: 0; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+.shell { width: min(100% - 32px, 1680px); margin-inline: auto; }
+.top { border-bottom: 1px solid var(--line); background: var(--surface); padding: 14px 0; }
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.between { justify-content: space-between; }
+.brand { margin-bottom: 2px; color: var(--accent); font-weight: 700; }
+main { padding-block: 16px 24px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: clamp(12px, 2vw, 22px); }
+.progress { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-bottom: 14px; font-variant-numeric: tabular-nums; }
+progress { width: 100%; height: .55rem; accent-color: var(--accent); }
+.muted { color: var(--muted); }
+.small { font-size: .86rem; }
+.context { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(320px, 2fr); gap: clamp(12px, 3vw, 40px); }
+.context h2 { margin-block: 4px 12px; }
+.metadata { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 4px 0 10px; }
+.metadata div { min-width: 53px; }
+.metadata dt, .eyebrow { color: var(--muted); font-size: .78rem; font-weight: 650; }
+.metadata dd { margin: 0; font-weight: 650; }
+.taste, .note { white-space: pre-wrap; }
+.chart { display: block; width: 100%; min-height: 125px; max-height: 214px; }
+.chart text { fill: var(--muted); font: 10px system-ui, sans-serif; }
+.chart .values { font-variant-numeric: tabular-nums; }
+.pressure { color: var(--pressure); }
+.flow { color: var(--flow); }
+.legend { justify-content: center; }
+.legend span::before { content: ""; display: inline-block; vertical-align: middle; width: 14px; height: 2px; background: currentColor; margin-right: 6px; }
+.decision { margin: 12px 0; padding: 10px 12px; }
+.decision h3 { margin-right: .5rem; font-size: 1rem; }
+#tabs { display: none; }
+.cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(7px, 1.1vw, 16px); align-items: start; }
+.card { padding: clamp(9px, 1.15vw, 18px); min-width: 0; }
+.card header { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 11px; }
+.card h3 { font-family: var(--display); font-weight: 550; font-size: 1.25rem; }
+.card .model { color: var(--accent); font-weight: 650; }
+.review { display: flex; flex-direction: column; gap: 9px; font-size: .91rem; }
+.review strong { font-weight: 680; }
+.stage { border-left: 2px solid var(--line); padding-left: .55rem; }
+.stage b { color: var(--muted); font-size: .81rem; }
+.callout { background: var(--surface-2); padding: .6rem; border-radius: 8px; }
+.inputs { display: grid; gap: 9px; border-top: 1px solid var(--line); padding-top: 9px; margin-top: 12px; }
+.inputs button { font-size: .81rem; min-height: 40px; padding-inline: .48rem; }
+.tag-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.inputs summary { cursor: pointer; min-height: 32px; }
+label { display: grid; gap: 4px; }
+label.check { display: flex; gap: 6px; align-items: center; min-height: 40px; }
+.shot-notes { margin-block: 12px; }
+.bottom { position: sticky; bottom: 0; border-top: 1px solid var(--line); background: var(--surface); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
+#status { min-height: 1.4em; }
+#status[data-error="true"] { color: var(--bad); }
+.summary-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); margin-top: 14px; }
+.summary-grid article > * + * { margin-top: 10px; }
+.summary-grid ul { margin: 6px 0 0; padding-left: 1.25rem; }
+kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+@media (max-width: 860px) {
+  .shell { width: calc(100% - 20px); }
+  .context { gap: 16px; }
+  .card .review { font-size: .86rem; }
+  .card { padding: 8px; }
+}
+@media (max-width: 730px) {
+  .context { grid-template-columns: 1fr; }
+  #tabs { display: flex; gap: 5px; margin-bottom: 8px; }
+  #tabs button { flex: 1; }
+  .cards { display: block; }
+  .card { padding: 13px; }
+  .cards .card:not(.active) { display: none; }
+  .review { font-size: .95rem; }
+  .shortcuts { display: none; }
+}
+@media (max-width: 420px) {
+  .bottom button { padding-inline: .55rem; }
+  .bottom .row { gap: 5px; }
+}
+</style>
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="shell row between">
+    <div><div class="brand">Crema</div><h1>Review labeling</h1></div>
+    <div class="row"><button id="theme" type="button">Theme</button><button id="toggle-summary" type="button">Summary</button></div>
+  </div>
+</header>
+<main class="shell">
+  <section id="session" hidden>
+    <div class="progress">
+      <strong id="position"></strong>
+      <progress id="progress" aria-label="Shots labeled"></progress>
+      <span id="progress-text" class="muted small"></span>
+    </div>
+    <section id="context" class="context panel" aria-label="Shot details"></section>
+    <section class="panel row decision" aria-labelledby="decision-label">
+      <h3 id="decision-label">Best review</h3><div id="choices" class="row"></div>
+    </section>
+    <div id="tabs" role="tablist" aria-label="Candidate reviews"></div>
+    <section id="cards" class="cards" aria-label="Candidate reviews"></section>
+    <label class="panel shot-notes">Note about this shot<textarea id="shot-note" maxlength="8000"></textarea></label>
+  </section>
+  <section id="summary" hidden aria-label="Labeling summary">
+    <div class="row between"><h2>Labeling summary</h2><button id="export" class="primary" type="button">Export labels</button></div>
+    <p id="summary-progress" class="muted"></p>
+    <div id="summary-models" class="summary-grid"></div>
+  </section>
+  <p id="empty" class="panel" hidden>No completed reviews are available yet.</p>
+</main>
+<footer class="bottom">
+  <div class="shell">
+    <div class="row between" id="nav" hidden>
+      <div class="row">
+        <button id="previous" type="button">Previous</button><button id="next" type="button">Next</button><button id="undo" type="button">Undo</button>
+      </div>
+      <div class="row">
+        <button id="skip" type="button">Skip</button><button id="submit" class="primary" type="button">Save &amp; reveal</button>
+      </div>
+    </div>
+    <div class="row between"><p id="status" class="muted small" role="status" aria-live="polite"></p>
+      <button id="retry" type="button" hidden>Retry</button><span class="small muted shortcuts"><kbd>←</kbd> <kbd>→</kbd> Navigate · <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>Z</kbd> Undo</span></div>
+  </div>
+</footer>
+</body>
+</html>
