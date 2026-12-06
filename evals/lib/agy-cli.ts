@@ -13,6 +13,7 @@ const settings = JSON.stringify({
   permissions: { deny: ["command", "read_file", "write_file", "read_url", "execute_url", "mcp"].map(tool => `${tool}(*)`) },
 });
 const count = z.number().int().nonnegative();
+export const AGY_DEFAULT_TIMEOUT_MS = 360_000;
 const Envelope = z.object({
   status: z.literal("SUCCESS"),
   num_turns: z.literal(1),
@@ -70,7 +71,12 @@ export class AgyCliProvider {
 
   async request(req: StructuredRequest<z.ZodType>): Promise<{ raw: unknown; usage?: Usage }> {
     if (req.images?.length || req.web) throw new Error("agy-cli accepts text-only eval requests");
-    const { binary = process.env.AGY_BIN || "agy", stop, timeoutMs = 180_000 } = this.options;
+    const { binary = process.env.AGY_BIN || "agy", stop } = this.options;
+    const timeoutMs = this.options.timeoutMs ??
+      (process.env.AGY_TIMEOUT_MS === undefined ? AGY_DEFAULT_TIMEOUT_MS : Number(process.env.AGY_TIMEOUT_MS));
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
+      throw new Error("Antigravity timeout must be a positive integer in milliseconds within the Node timer range");
+    }
     const root = await realpath(this.options.scratchRoot ?? tmpdir());
     const rel = relative(await realpath(repo), root);
     if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) {
@@ -94,14 +100,11 @@ export class AgyCliProvider {
         if (raw.status !== "SUCCESS") checkExit(this.model, 1, stdout, "");
         const envelope = Envelope.parse(raw);
         const u = envelope.usage;
-        if (u && (u.cache_read_tokens > u.input_tokens ||
-            (u.total_tokens !== undefined && u.total_tokens < u.input_tokens + u.output_tokens))) {
-          throw new Error("Invalid Antigravity token usage");
-        }
+        // Antigravity reports cache reads separately from input and includes
+        // thinking in output_tokens. Neither field needs to be adjusted.
         return {
           raw: envelope.structured_output ?? extractJson(envelope.response ?? ""),
-          usage: u && { inputTokens: u.input_tokens - u.cache_read_tokens, cacheTokens: u.cache_read_tokens,
-            outputTokens: Math.max(u.output_tokens + u.thinking_tokens, (u.total_tokens ?? 0) - u.input_tokens) },
+          usage: u && { inputTokens: u.input_tokens, cacheTokens: u.cache_read_tokens, outputTokens: u.output_tokens },
         };
       }
       return { raw };

@@ -10,6 +10,7 @@
     "typecheck": "tsc -p .",
     "eval": "tsx evals/run.ts",
     "eval:compare": "tsx evals/compare.ts",
+    "eval:pairwise": "tsx evals/pairwise.ts",
     "eval:labels": "node evals/fixtures/render-labels.cjs",
     "build:demo": "node scripts/build-demo.mjs",
     "e2e": "node scripts/e2e-demo.cjs",

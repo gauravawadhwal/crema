@@ -25,7 +25,7 @@ export type CliPin = z.infer<typeof CliPin>;
 export const vendorOf = (pin: CliPin): Vendor => pin.provider === "agy-cli" ? "agy" : pin.provider === "codex-cli" ? "codex" : "claude";
 export const Sandbox = z.strictObject({
   home: file, codexProfile: file.optional(), claudeProfile: file.optional(), quotaBinary: file,
-  timeoutMs: positive.max(300_000),
+  timeoutMs: positive.max(600_000),
 });
 
 export function isolatedEnv(config: z.infer<typeof Sandbox>, vendor: Vendor) {
@@ -58,7 +58,7 @@ export function makeQuotaReader(config: z.infer<typeof Sandbox>, cwd: string, st
 }
 
 const count = z.number().int().nonnegative();
-export function claudeResult(stdout: string, pin: CliPin, options: { jsonSchema?: boolean } = {}) {
+export function claudeResult(stdout: string, pin: Pick<CliPin, "model">, options: { jsonSchema?: boolean; allowAlias?: boolean } = {}) {
   const jsonSchema = options.jsonSchema ?? true;
   const envelope = z.object({
     is_error: z.literal(false),
@@ -72,10 +72,14 @@ export function claudeResult(stdout: string, pin: CliPin, options: { jsonSchema?
   }).parse(JSON.parse(stdout));
   const u = envelope.usage;
   if (Object.values(u.server_tool_use ?? {}).some(n => n > 0)) throw new Error("Unexpected server tool use");
-  if (Object.keys(envelope.modelUsage).join() !== pin.model) throw new Error("Claude reported a different model");
+  const models = Object.keys(envelope.modelUsage);
+  if (models.length !== 1 || (models[0] !== pin.model &&
+      !(options.allowAlias && ["opus", "sonnet", "haiku"].includes(pin.model) && models[0].startsWith(`claude-${pin.model}-`)))) {
+    throw new Error("Claude reported a different model");
+  }
   return { raw: envelope.structured_output, usage: {
     inputTokens: u.input_tokens, cacheTokens: u.cache_creation_input_tokens + u.cache_read_input_tokens,
-    outputTokens: u.output_tokens, model: pin.model,
+    outputTokens: u.output_tokens, model: models[0],
   } };
 }
 
@@ -130,9 +134,11 @@ export class IsolatedCli implements EvalProvider {
     const { raw, usage } = await this.meter.call(this.vendor, this.pin.maxCallTokens, async () => {
       const clientStarted = performance.now();
       try {
-        const parsed = this.id === "agy-cli" ? await this.agy(req) :
-          this.id === "claude-cli" ? await this.claude(req, schema) : await this.codex(req, schema);
-        return { value: parsed, tokens: totalTokens(parsed.usage) };
+        const { raw, usage } = await requestEvalCli(this.pin, req, {
+          cwd: this.cwd, env: isolatedEnv(this.sandbox, this.vendor), timeoutMs: this.sandbox.timeoutMs, stop: this.stop,
+        });
+        if (!usage) throw new Error("Antigravity did not report token usage");
+        return { value: { raw, usage }, tokens: totalTokens(usage) };
       } finally {
         clientMs += performance.now() - clientStarted;
       }
@@ -140,48 +146,41 @@ export class IsolatedCli implements EvalProvider {
     req.onUsage?.(usage);
     return req.schema.parse(raw);
   }
+}
 
-  private async agy(req: StructuredRequest<z.ZodType>) {
-    const provider = new AgyCliProvider(this.pin.model, {
-      binary: this.pin.binary, env: isolatedEnv(this.sandbox, "agy"), scratchRoot: this.cwd,
-      timeoutMs: this.sandbox.timeoutMs, stop: this.stop,
-    });
-    const { raw, usage } = await provider.request(req);
-    if (!usage) throw new Error("Antigravity did not report token usage");
-    return { raw, usage };
+export async function requestEvalCli(
+  pin: Pick<CliPin, "provider" | "binary" | "model" | "effort">,
+  req: StructuredRequest<z.ZodType>,
+  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; stop: string; allowAlias?: boolean },
+): Promise<{ raw: unknown; usage?: Usage }> {
+  if (pin.provider === "agy-cli") {
+    return new AgyCliProvider(pin.model, { ...options, binary: pin.binary, scratchRoot: options.cwd }).request(req);
   }
-
-  private async claude(req: StructuredRequest<z.ZodType>, schema: string) {
-    const stdout = await this.command([
+  const schema = JSON.stringify(jsonSchemaFor(req.schema));
+  const command = (args: string[], stdin: string) => processOutput(pin.binary, args, { ...options, stdin });
+  if (pin.provider === "claude-cli") {
+    const stdout = await command([
       "-p", "--safe-mode", "--restricted", "--strict-mcp-config", "--tools", "", "--disable-slash-commands",
       "--setting-sources", "", "--no-session-persistence", "--output-format", "json",
-      "--model", this.pin.model, "--effort", this.pin.effort, "--system-prompt", req.system, "--json-schema", schema,
+      "--model", pin.model, "--effort", pin.effort, "--system-prompt", req.system, "--json-schema", schema,
     ], req.prompt);
-    return claudeResult(stdout, this.pin, { jsonSchema: true });
+    return claudeResult(stdout, pin, { allowAlias: options.allowAlias });
   }
 
-  private async codex(req: StructuredRequest<z.ZodType>, schema: string) {
-    const schemaFile = join(this.cwd, "output-schema.json");
-    writeFileSync(schemaFile, schema, { mode: 0o600, flag: "wx" });
-    try {
-      const stdout = await this.command([
-        "exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--ephemeral",
-        "--strict-config", "--sandbox", "read-only", "--json", "--model", this.pin.model,
-        "-c", "approval_policy='never'", "-c", "web_search='disabled'", "-c", "service_tier='default'",
-        "-c", `model_reasoning_effort='${this.pin.effort}'`,
-        ...["plugins", "remote_plugin", "shell_tool", "unified_exec", "enable_mcp_apps", "tool_search",
-          "request_permissions_tool", "skill_search", "code_mode_only_strict_3p_tools"].flatMap(feature => ["--disable", feature]),
-        "--output-schema", schemaFile, "-",
-      ], `${req.system}\n\n---\n\n${req.prompt}`);
-      return codexResult(stdout);
-    } finally { unlinkSync(schemaFile); }
-  }
-
-  private command(args: string[], stdin: string) {
-    return processOutput(this.pin.binary, args, {
-      cwd: this.cwd, env: isolatedEnv(this.sandbox, this.vendor), timeoutMs: this.sandbox.timeoutMs, stop: this.stop, stdin,
-    });
-  }
+  const schemaFile = join(options.cwd, "output-schema.json");
+  writeFileSync(schemaFile, schema, { mode: 0o600, flag: "wx" });
+  try {
+    const stdout = await command([
+      "exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--ephemeral",
+      "--strict-config", "--sandbox", "read-only", "--json", "--model", pin.model,
+      "-c", "approval_policy='never'", "-c", "web_search='disabled'", "-c", "service_tier='default'",
+      "-c", `model_reasoning_effort='${pin.effort}'`,
+      ...["plugins", "remote_plugin", "shell_tool", "unified_exec", "enable_mcp_apps", "tool_search",
+        "request_permissions_tool", "skill_search", "code_mode_only_strict_3p_tools"].flatMap(feature => ["--disable", feature]),
+      "--output-schema", schemaFile, "-",
+    ], `${req.system}\n\n---\n\n${req.prompt}`);
+    return codexResult(stdout);
+  } finally { unlinkSync(schemaFile); }
 }
 
 export function totalTokens(usage: Usage) {

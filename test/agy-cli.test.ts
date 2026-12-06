@@ -35,6 +35,7 @@ describe("Antigravity eval provider", () => {
       assert.equal(value("-p"), "Judge the answer.\\n\\n---\\n\\nEvidence and answer.");
       assert.equal(value("--model"), "${opus}");
       assert.equal(value("--output-format"), "json");
+      assert.equal(value("--print-timeout"), "359s");
       assert.equal(JSON.parse(value("--json-schema")).properties.verdict.const, "ok");
       assert.equal(JSON.parse(value("--settings")).useG1Credits, false);
       assert.equal(JSON.parse(value("--settings")).toolPermission, "strict");
@@ -48,8 +49,35 @@ describe("Antigravity eval provider", () => {
     const provider = new AgyCliProvider(opus, { binary, scratchRoot: dir, env: { ...process.env, GEMINI_API_KEY: "test-key" } });
     const observed: unknown[] = [];
     expect(await provider.structured({ ...req, onUsage: usage => observed.push(usage) })).toEqual({ verdict: "ok" });
-    expect(observed).toEqual([{ inputTokens: 18, cacheTokens: 5, outputTokens: 5 }]);
+    expect(observed).toEqual([{ inputTokens: 23, cacheTokens: 5, outputTokens: 3 }]);
     expect(readdirSync(dir)).toEqual(["agy"]);
+  });
+
+  it("keeps warm-cache counts even when they exceed uncached input", async () => {
+    stub(`
+      console.log(JSON.stringify({ status: "SUCCESS", num_turns: 1, structured_output: { verdict: "ok" },
+        usage: { input_tokens: 5160, cache_read_tokens: 9864, output_tokens: 21000, thinking_tokens: 20600, total_tokens: 26160 } }));
+    `);
+    const provider = new AgyCliProvider("gemini-4-neon-high", { binary, scratchRoot: dir });
+    const observed: unknown[] = [];
+    await expect(provider.structured({ ...req, onUsage: usage => observed.push(usage) })).resolves.toEqual({ verdict: "ok" });
+    expect(observed).toEqual([{ inputTokens: 5160, cacheTokens: 9864, outputTokens: 21000 }]);
+  });
+
+  it("gives a slow Neon call headroom at both CLI and subprocess timeout layers", async () => {
+    // Scaled wall time exercises the subprocess timeout on the same delayed
+    // reply. The stub also emulates agy rejecting the old 179s print deadline.
+    stub(`
+      const args = process.argv;
+      const seconds = parseInt(args[args.indexOf("--print-timeout") + 1]);
+      if (seconds === 179) { console.error("print mode timed out"); process.exit(1); }
+      setTimeout(() => console.log('{"verdict":"ok"}'), 300);
+    `);
+    const model = "gemini-4-neon-high";
+    await expect(new AgyCliProvider(model, { binary, scratchRoot: dir, timeoutMs: 180_000 }).structured(req)).rejects.toThrow("timed out");
+    await expect(new AgyCliProvider(model, { binary, scratchRoot: dir, timeoutMs: 180 }).structured(req)).rejects.toThrow("timed out");
+    await expect(new AgyCliProvider(model, { binary, scratchRoot: dir, timeoutMs: 2_000 }).structured(req)).resolves.toEqual({ verdict: "ok" });
+    await expect(new AgyCliProvider(model, { binary, scratchRoot: dir }).structured(req)).resolves.toEqual({ verdict: "ok" });
   });
 
   it("validates raw text output and rejects malformed or multi-turn responses", async () => {
