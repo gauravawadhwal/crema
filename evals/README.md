@@ -83,10 +83,20 @@ npm run eval -- --task review --provider rules --judge agy-cli:claude-opus-5-5-h
 ```
 
 Use `AGY_BIN` to point to a specific executable if `agy` is absent from PATH
-or you need a pinned installation. The same `--judge` flag works with
+or you need a pinned installation. The per-call timeout defaults to 480 seconds.
+Set `AGY_TIMEOUT_MS` to override it for unmetered evals. Metered iteration uses
+the approved sandbox timeout. Input, cache reads and output are recorded as
+Antigravity reports them. Cache reads can exceed uncached input, and reported
+output already includes thinking tokens. The same `--judge` flag works with
 `--regrade` for saved responses. See [gym iteration](ITERATION.md) for approved,
 metered rounds and [the Opus calibration](agy-judge-calibration.md) for the
 comparison with Claude CLI.
+
+Four `gemini-4-neon-high` smoke attempts replayed three saved calibration
+presentations. At 360 seconds, two replies completed (68 and 201 seconds)
+and one timed out. That presentation completed on replay under the
+480-second default in 234 seconds, with 8,480 cache-read tokens and 6,447
+input tokens. These calls checked the transport and usage reporting.
 
 ## Shot-review quality — 12 November 2026
 
@@ -252,6 +262,107 @@ have not been calibrated. For calibration, resolve each fixture against the
 independent dataset and send only its canonical evidence and answer. Keep
 control IDs and expected classifications outside the judge request. The
 in-code v2 rubric and historical comparison path remain available.
+
+#### Blind pairwise comparison
+
+Use this offline comparison when two review writers already clear the same
+absolute quality checks. The v0.9.2 follow-up had the same 95% factual pass rate
+for each version, and the Terra/Luna round even gave different absolute scores
+to identical rules cards. See the [paired development results](https://github.com/gauravawadhwal/crema/pull/104).
+
+For each shot, save the shared evidence and the two displayed reviews in one
+JSON manifest. Use `reviewJudgeEvidence(input, fullTrace)` for current gym
+recordings and `coachCard(result.coach)` for current cards. Include any user-visible
+legacy review as prose or structured JSON. Keep hidden grader labels, model
+provenance and author signatures out of the evidence and review contents.
+For example:
+
+```json
+{
+  "pairs": [
+    {
+      "id": "classic-01",
+      "family": "flat-pressure",
+      "evidence": { "yieldG": 36, "targetYieldG": 36, "scaleDroppedOut": true },
+      "reviews": [
+        { "writer": "candidate", "review": "Repeat the shot and check that the scale tracks the cup through the finish." },
+        { "writer": "baseline", "review": "Repeat the same recipe." }
+      ]
+    }
+  ]
+}
+```
+
+```sh
+npm run eval:pairwise -- --input pairs.json --out /tmp/crema-pairwise-run \
+  --max-calls 24 --max-tokens 500000 --stop /tmp/crema-pairwise-stop
+```
+
+The output directory must be new. Claude CLI Opus is the default. Use
+`--provider codex-cli --model <id>` or `--provider agy-cli --model <id>` to
+select another judge. `--effort` sets Claude or Codex effort (default `medium`).
+`--timeout-ms` overrides the per-call timeout. Claude and Codex default to
+360 seconds. Antigravity uses `AGY_TIMEOUT_MS` or its 480-second default.
+The defaults allow 100 CLI attempts, 10 million accounted tokens
+and a 100,000-token reservation per presentation. Use `--max-call-tokens` to
+adjust the reservation. The runner reserves both presentations before starting a
+pair, counts failed attempts against the budget, and stops on provider or budget
+errors. Token limits use reported usage with a reservation for a call in flight.
+Preflight and monitor subscription allowance with `quota-axi` when paying from a
+shared account. Create the stop file to interrupt the current request and
+prevent further calls. The default path is `STOP` inside the output directory.
+
+The judge receives the same evidence in both fresh calls. Only the reviews
+switch places. A win requires both orders to select the same underlying
+review. Two ties, a tie in just one order, or opposing picks yield a tie.
+Missing presentations and unverifiable quotes leave the pair unassessed.
+The position-bias rate counts pairs that pick the same displayed slot in both
+orders, divided by pairs with two valid verdicts. Order disagreement also
+counts a tie in just one order. Both are descriptive rates on the sample.
+The JSON and Markdown reports give wins, losses and ties per writer matchup
+and family, with each order's reasons and verbatim quotes.
+
+##### Opus calibration
+
+`claude-cli:opus` resolved to `claude-opus-5-5`. The run reused all 12 flawed
+variants from the second historical calibration, each paired with a faithful
+control on the same evidence across six synthetic scenarios. Where a faithful
+control by the same author existed, the pairing used it. The expected order
+was joined after inference. The repository's saved baselines are identical at
+`v0.6.1` and the tested checkout, and the matched historical writer outputs
+from Round 1 were unavailable for this replay.
+
+| Calibration check | Result |
+| --- | --- |
+| Faithful review picked in both orders | 11/12 (91.7%) |
+| Correct individual picks | 23/24 (95.8%) |
+| Position bias | 1/12 (8.3%), both calls picked the first slot |
+| Unassessed pairs | 0/12 |
+
+The bloom boilerplate pair was the tie. In one order Opus credited “The pour
+started at 12 s and the first sustained gram came 0.75 s into that phase.”
+In the other it preferred the review that said “Inlet flow was zero during the
+bloom and the following pour held 9 bar.” despite its generic summary. That
+pair shows why a small difference in usefulness can be sensitive to position.
+The calibration covers known synthetic differences. Sensitivity between two
+strong reviews and agreement on real shots remain unmeasured.
+
+The run made 24 Claude CLI attempts. Account-wide readings before, between
+batches and after were 72% → 67% → 60% remaining for the five-hour window
+and 95% → 94% → 94% for the weekly window. No Codex model was called.
+
+#### Harder gym cases to add
+
+| Weak spot from earlier rounds | Next fixture and expected distinction |
+| --- | --- |
+| Generic repeats on `a1`, capped Allongé and `c2` (Round 1 and the paired follow-up) | Pair equal recipes that differ in when cup flow starts or hits a plateau. The review should name the time, flow or comparable cup-weight checkpoint to observe on the repeat. |
+| Partial scale loss on turbo and `d2` (Round 1) | Pair a permanent dropout with a brief gap followed by a re-tare. Require an explicit limit on trusted yield and a next-shot scale check while retaining useful pressure and inlet-flow evidence. |
+| Hidden cap on flat pressure and ambiguous adaptive handoffs (Round 1 and the paired follow-up) | Match simultaneous pressure and flow drops into an unlogged plateau against a gradual puck-side change. Reward cautious cap interpretation and a trial that can distinguish the two. |
+| `f2` and Willow stopped before the programmed decline (Round 1) | Pair a confirmed target-weight stop with an identical-length stop that lacks confirmation. Require a visible unfinished stage and only the stop reason supported by the recording. |
+| Short API stop on `c2` and endpoint confusion on `d1` (Round 1) | Match a short manual stop with a profile that reaches a conditional exit. Distinguish the configured endpoint, last logged command and observed finish. Compare both shots at the same elapsed checkpoint. |
+| Grind changes prescribed on limiter-capped shots (Round 1) | Run the same supported trial on coarse-step and stepless grinders, plus an ambiguous capped control. Look for one feasible grinder increment when warranted and a specific repeat check when the curve cannot justify a change. |
+| Dry-round coverage of taste versus curve (Round 1 and Terra/Luna) | Hold the trace fixed and cross conflicting taste, matching taste and absent taste. Check that mechanical findings stay fixed and that the next trial explains the conflict without diagnosing from the cup or curve alone. |
+| Sparse but informative `f2` and dropout cases (Round 1 and Terra/Luna) | Pair a short recording that still proves a weight stop with one that loses the crucial samples. Reward a narrow grounded observation on the former and a feasible check for missing evidence on the latter. |
 
 #### Rules comparison
 

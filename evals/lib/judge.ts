@@ -95,7 +95,7 @@ export function reviewJudgeProvenance(evidence: ReviewJudgeEvidence, version: Re
 
 // Citations for displayed answers must occur inside a single text field.
 // Searching the serialized answer would allow quotes stitched across fields.
-function containsQuote(value: unknown, quote: string): boolean {
+export function containsQuote(value: unknown, quote: string): boolean {
   if (!quote.trim()) return false;
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value).includes(quote);
   return value !== null && typeof value === "object" && Object.values(value).some(field => containsQuote(field, quote));
