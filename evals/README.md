@@ -203,6 +203,14 @@ including a second call for some taste notes, and retries count separately
 against the provider ceilings. Quota readings and calls are journaled. A quota
 stop can leave some shots with fewer reviews. Those slots stay anonymous.
 
+If a fresh Claude budget is explicitly authorized, resume with
+`--vendor claude --claude-continuation /absolute/path/to/private-budget.json`.
+The budget specifies `id`, `priorCalls`, `additionalCalls`, and `sessionFloor`.
+The journal binds the budget to the existing call count and starts a separate
+weekly quota comparison. Keep the same budget file on subsequent resumes.
+The continuation reuses successful reviews and opens retries for previously
+unavailable reviews within the new call ceiling.
+
 **Export labels** writes `human-labels.v1.json` in the private data directory.
 It replaces the previous derived export. `labels.jsonl` is the append-only
 source of truth and `anonymous.json` stores assignments separately. The export

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import type { z } from "zod";
+import { z } from "zod";
 import type { StructuredRequest, Usage } from "../../server/llm/types.js";
 import { reviewShot } from "../../server/recommend/review.js";
 import { SHOT_REVIEW_VERSION, type CoachReviewResult } from "../../server/recommend/review-types.js";
@@ -28,6 +28,15 @@ type Call =
 type Quota = { kind: "quota"; vendor: CallVendor; windows: Windows; at: string; weeklyUsed: number };
 type Binding = { kind: "binding"; revision: string; input: string };
 
+export const ClaudeContinuation = z.strictObject({
+  id: z.string().regex(/^[a-z0-9-]+$/),
+  priorCalls: z.number().int().nonnegative(),
+  additionalCalls: z.number().int().min(1).max(CAPS.claude),
+  sessionFloor: z.number().int().min(0).max(99),
+});
+export type ClaudeContinuation = z.infer<typeof ClaudeContinuation>;
+type Grant = { kind: "claude-continuation"; at: string; budget: ClaudeContinuation };
+
 export type ReviewProvenance = Omit<CliPin, "binary" | "maxCallTokens" | "tier"> & {
   reviewVersion: number;
   pipelineRevision: string;
@@ -46,7 +55,7 @@ export interface ReviewRecord {
   review?: CoachReviewResult;
 }
 
-type Entry = Call | Quota | ReviewRecord | Binding;
+type Entry = Call | Quota | ReviewRecord | Binding | Grant;
 const at = () => new Date().toISOString();
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const readRun = (dir: string) => readJournal<Entry>(join(dir, "run.jsonl"));
@@ -58,6 +67,7 @@ class Limit extends Error {}
 export class ReviewRun {
   private readonly path: string;
   readonly entries: Entry[];
+  private activeGrant?: Grant;
   constructor(dir: string, readonly revision: string, input: unknown) {
     this.path = join(dir, "run.jsonl");
     this.entries = readRun(dir);
@@ -78,8 +88,36 @@ export class ReviewRun {
     return this.entries.filter(entry => entry.kind === "start" && entry.vendor === vendor).length;
   }
 
+  useClaudeContinuation(budget: ClaudeContinuation) {
+    const previous = this.entries.find((entry): entry is Grant => entry.kind === "claude-continuation");
+    if (previous && hash(previous.budget) !== hash(budget)) throw new Error("The authorized Claude budget differs from the journal");
+    if (!previous && this.attempts("claude") !== budget.priorCalls) throw new Error("The Claude attempt count differs from the authorization");
+    this.activeGrant = previous ?? { kind: "claude-continuation", at: at(), budget };
+    if (!previous) this.append(this.activeGrant);
+  }
+
+  ceiling(vendor: CallVendor) {
+    if (vendor !== "claude" || !this.activeGrant) return CAPS[vendor];
+    const { priorCalls, additionalCalls } = this.activeGrant.budget;
+    return priorCalls + additionalCalls;
+  }
+
+  private currentRound(vendor: CallVendor) {
+    return vendor === "claude" && this.activeGrant ? this.entries.slice(this.entries.indexOf(this.activeGrant) + 1) : this.entries;
+  }
+
+  claudeFinished(shotId: string, writer: string) {
+    const matches = (entry: Entry): entry is ReviewRecord => entry.kind === "review" && entry.shotId === shotId &&
+      entry.writer === writer && entry.provenance.provider === "claude-cli";
+    return this.entries.some(entry => matches(entry) && entry.status === "ready") ||
+      this.currentRound("claude").some(matches);
+  }
+
   quota(vendor: CallVendor, windows: Windows) {
-    const previous = this.entries.findLast((entry): entry is Quota => entry.kind === "quota" && entry.vendor === vendor);
+    if (vendor === "claude" && !this.activeGrant && this.entries.some(entry => entry.kind === "claude-continuation")) {
+      throw new Limit("Supply the authorized Claude continuation to resume");
+    }
+    const previous = this.currentRound(vendor).findLast((entry): entry is Quota => entry.kind === "quota" && entry.vendor === vendor);
     const weekly = windows.filter(window => window.kind === "weekly");
     const previousWeekly = previous?.windows.filter(window => window.kind === "weekly") ?? [];
     if (previous && weekly.some(window => {
@@ -95,8 +133,9 @@ export class ReviewRun {
     const weeklyUsed = (previous?.weeklyUsed ?? 0) + delta;
     this.append({ kind: "quota", vendor, windows, at: at(), weeklyUsed });
     const reserve = 1;
+    const floor = vendor === "claude" ? this.activeGrant?.budget.sessionFloor ?? SESSION_FLOOR.claude : SESSION_FLOOR[vendor];
     if (!weekly.length || weeklyUsed >= WEEKLY_CHANGE[vendor] - reserve ||
-        windows.some(window => window.percentRemaining <= reserve + (window.kind === "session" ? SESSION_FLOOR[vendor] : 0))) {
+        windows.some(window => window.percentRemaining <= reserve + (window.kind === "session" ? floor : 0))) {
       throw new Limit("Quota ceiling or reserve reached");
     }
   }
@@ -111,14 +150,24 @@ export class ReviewRun {
   }
 
   async review(record: RequestRecord, writer: string, pin: CliPin,
-    makeProvider: (meter: MeterCall) => EvalProvider, callLimit = CAPS[vendorOf(pin)]): Promise<ReviewRecord | null> {
+    makeProvider: (meter: MeterCall) => EvalProvider, callLimit = this.ceiling(vendorOf(pin))): Promise<ReviewRecord | null> {
     const { shot, request } = record;
     const { binary: _binary, maxCallTokens: _tokens, tier: _tier, ...settings } = pin;
     const provenance = { ...settings, reviewVersion: SHOT_REVIEW_VERSION, pipelineRevision: this.revision };
     const reviewId = hash([shot.id, writer, provenance]);
-    const saved = this.entries.find((entry): entry is ReviewRecord => entry.kind === "review" && entry.reviewId === reviewId);
-    if (saved) return saved;
     const vendor = vendorOf(pin);
+    const grantId = vendor === "claude" ? this.activeGrant?.budget.id : undefined;
+    const saved = this.entries.find((entry): entry is ReviewRecord => entry.kind === "review" && entry.reviewId === reviewId && entry.status === "ready") ??
+      this.currentRound(vendor).find((entry): entry is ReviewRecord => entry.kind === "review" && entry.reviewId === reviewId);
+    if (saved) return saved;
+    const stageKey = (stage: Stage) => grantId ? `${reviewId}:${grantId}:${stage}` : `${reviewId}:${stage}`;
+    const priorTerminal = grantId && this.entries.some(entry => entry.kind === "review" && entry.reviewId === reviewId);
+    const stageState = (stage: Stage) => {
+      const current = this.stage(stageKey(stage));
+      if (!grantId || priorTerminal || current.started) return current;
+      const prior = this.stage(`${reviewId}:${stage}`);
+      return prior.result ? prior : current;
+    };
     const started = performance.now();
     const stages = new Set<Stage>();
     let limited = false;
@@ -130,8 +179,8 @@ export class ReviewRun {
         if (stage !== "CurveNarrative" && stage !== "ReviewNotes") throw new Error("Unexpected review stage");
         if (limited) throw new Limit("Call ceiling reached");
         stages.add(stage);
-        const key = `${reviewId}:${stage}`;
-        const ready = this.stage(key);
+        const key = stageKey(stage);
+        const ready = stageState(stage);
         if (ready.result) {
           if (ready.result.result.usage) req.onUsage?.(ready.result.result.usage);
           return req.schema.parse(ready.result.result.raw);
@@ -140,7 +189,7 @@ export class ReviewRun {
           call: async <R>(actualVendor: Vendor, _tokens: number, run: () => Promise<{ value: R; tokens: number }>) => {
             if (actualVendor !== vendor) throw new Error("Unexpected provider");
             for (let attempt = ready.started + 1; attempt <= 2; attempt++) {
-              if (this.attempts(vendor) >= Math.min(callLimit, CAPS[vendor])) {
+              if (this.attempts(vendor) >= Math.min(callLimit, this.ceiling(vendor))) {
                 limited = true;
                 throw new Limit("Call ceiling reached");
               }
@@ -174,7 +223,7 @@ export class ReviewRun {
     const review = await reviewShot(evalProviderChain(provider), input, fullTrace);
     if (limited) return null;
     const report = [...stages].map(stage => {
-      const state = this.stage(`${reviewId}:${stage}`);
+      const state = stageState(stage);
       return { stage, usage: state.result?.result.usage ?? null,
         latencyMs: (state.result?.latencyMs ?? 0) + state.errors.reduce((sum, error) => sum + error.latencyMs, 0),
         attempts: state.started };

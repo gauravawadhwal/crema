@@ -9,7 +9,7 @@ import { capture } from "../evals/label/capture.js";
 import { fixtureReviews, fixtureSnapshot } from "../evals/label/fixtures/prepare.js";
 import { buildRequests, reviewableDataset, sampleShots } from "../evals/label/requests.js";
 import { LabelStore, exportLabels, makePanel, shuffled, summarize } from "../evals/label/labels.js";
-import { ReviewRun } from "../evals/label/runner.js";
+import { ReviewRun, type Windows } from "../evals/label/runner.js";
 import { lockWriter } from "../evals/label/files.js";
 
 const folders: string[] = [];
@@ -154,6 +154,52 @@ describe("resumable writer", () => {
     expect(answer?.status).toBe("ready");
     expect(answer?.stages.map(stage => [stage.stage, stage.attempts])).toEqual([["CurveNarrative", 1], ["ReviewNotes", 1]]);
     expect(calls).toEqual(["CurveNarrative", "ReviewNotes"]);
+  });
+  it("resumes an authorized Claude budget in a fresh quota window, retrying only missing reviews", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const dir = directory();
+    const dataset = await buildRequests(fixtureSnapshot());
+    const claude = { ...pin, provider: "claude-cli", model: "sonnet" } satisfies CliPin;
+    let calls = 0;
+    const provider = (meter: Meter) => ({
+      id: claude.provider, model: claude.model, billing: "fixture",
+      async structured<T extends z.ZodType>(req: StructuredRequest<T>) {
+        const value = await meter.call("claude", 1, async () => {
+          calls++;
+          if (calls <= 2) throw new Error("Subprocess timed out");
+          return { value: { raw: { rewrites: [{ slot: "headline", text: "Fixture review", evidenceIds: [] }] } }, tokens: 1 };
+        });
+        return req.schema.parse(value.raw);
+      },
+    });
+    const windows = (resetsAt: string, percentRemaining = 100, sessionRemaining = 70): Windows => [
+      { id: "five_hour", kind: "session", percentRemaining: sessionRemaining, resetsAt },
+      { id: "seven_day", kind: "weekly", percentRemaining, resetsAt },
+    ];
+    const lastWeek = windows("2099-12-01T00:00:00Z");
+    const newWeek = windows("2099-12-08T00:00:00Z");
+    let runner = new ReviewRun(dir, "fixture", dataset);
+    runner.quota("claude", lastWeek);
+    const incomplete = dataset.usable[1];
+    const complete = dataset.usable[2];
+    expect((await runner.review(incomplete, "sonnet", claude, provider))?.status).toBe("unavailable");
+    expect((await runner.review(complete, "sonnet", claude, provider))?.status).toBe("ready");
+    expect(() => runner.quota("claude", newWeek)).toThrow("Weekly quota window changed");
+    const budget = { id: "approved", priorCalls: 3, additionalCalls: 1, sessionFloor: 20 };
+    runner.useClaudeContinuation(budget);
+    expect(runner.claudeFinished(complete.shot.id, "sonnet")).toBe(true);
+    expect(runner.claudeFinished(incomplete.shot.id, "sonnet")).toBe(false);
+    runner.quota("claude", newWeek);
+    expect((await runner.review(incomplete, "sonnet", claude, provider))?.status).toBe("ready");
+    expect(calls).toBe(4);
+    runner = new ReviewRun(dir, "fixture", dataset);
+    expect(() => runner.quota("claude", newWeek)).toThrow("Supply the authorized Claude continuation");
+    runner.useClaudeContinuation(budget);
+    expect(runner.ceiling("claude")).toBe(4);
+    expect((await runner.review(incomplete, "sonnet", claude, provider))?.status).toBe("ready");
+    expect(await runner.review(dataset.usable[0], "sonnet", claude, provider)).toBeNull();
+    expect(calls).toBe(4);
+    expect(() => runner.quota("claude", windows(newWeek[0].resetsAt!, 98, 20))).toThrow("Quota ceiling or reserve reached");
   });
 });
 

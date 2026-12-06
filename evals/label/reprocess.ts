@@ -7,7 +7,7 @@ import { IsolatedCli, CliPin, isolatedEnv, makeQuotaReader, Sandbox, vendorOf } 
 import { processOutput, type Vendor } from "../lib/iteration/runtime.js";
 import { lockWriter, privateDirectory, readJson, writeJson } from "./files.js";
 import { reviewableDataset, type Dataset, type RequestRecord } from "./requests.js";
-import { CAPS, Limit, ReviewRun } from "./runner.js";
+import { ClaudeContinuation, Limit, ReviewRun } from "./runner.js";
 
 const Config = z.strictObject({
   sandbox: Sandbox,
@@ -26,6 +26,7 @@ async function main() {
   const { values } = parseArgs({ options: {
     data: { type: "string" }, config: { type: "string" }, vendor: { type: "string" },
     pilot: { type: "boolean" }, neon: { type: "boolean" },
+    "claude-continuation": { type: "string" },
   } });
   const dir = privateDirectory(values.data ?? "");
   const config = Config.parse(readJson(values.config ?? join(dir, "reprocess-config.json")));
@@ -41,6 +42,8 @@ async function main() {
   const vendors = ["codex", "agy", "claude"] as const;
   const vendorFilter = z.enum(vendors).optional().parse(values.vendor);
   if (values.pilot && (vendorFilter !== "agy" || values.neon)) throw new Error("Use --vendor agy --pilot for the Hydrogen pilot.");
+  const budget = values["claude-continuation"];
+  if (budget && vendorFilter !== "claude") throw new Error("Use --vendor claude for a Claude continuation.");
   const scratch = join(dir, "runner-scratch");
   mkdirSync(scratch, { recursive: true, mode: 0o700 });
   const stop = join(dir, "STOP");
@@ -50,6 +53,7 @@ async function main() {
   const workers = vendors.filter(vendor => !vendorFilter || vendor === vendorFilter);
   let exitCode = 0;
   try {
+    if (budget) run.useClaudeContinuation(ClaudeContinuation.parse(readJson(budget)));
     await Promise.all(workers.map(async vendor => {
       const sandbox = { ...config.sandbox, timeoutMs: vendor === "agy" ? Math.max(390_000, config.sandbox.timeoutMs) : config.sandbox.timeoutMs };
       const cwd = mkdtempSync(join(scratch, `${vendor}-`));
@@ -97,8 +101,9 @@ async function main() {
           if (!records.length) records = selected.slice(0, 1);
         }
         const jobs = records.flatMap(record => pins.map(set => ({ ...set, record })))
-          .filter(({ record, writer }) => !finished.has(`${record.shot.id}:${writer}`));
-        const ceiling = values.pilot ? 2 : CAPS[vendor];
+          .filter(({ record, writer }) => budget ? !run.claudeFinished(record.shot.id, writer) :
+            !finished.has(`${record.shot.id}:${writer}`));
+        const ceiling = values.pilot ? 2 : run.ceiling(vendor);
         const width = values.pilot ? 2 : vendor === "codex" ? 5 : 4;
         let badWaves = 0;
         for (let offset = 0; offset < jobs.length && run.attempts(vendor) < ceiling; offset += width) {
