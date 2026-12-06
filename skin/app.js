@@ -117,7 +117,7 @@ document.addEventListener("click", (ev) => {
   }
 }, true);
 function pendingButton(btn) {
-  return btn.matches('#loadBtn, #confirmFinish, #confirmBag, #confirmLeft, #saveBean, #useProfile, #askAgain, #reviewShot, #reviewDetail, #pinShot, #pinDetail, #clearRef, #favClear, #favSave, #favUpdate, #savePresets, #addWake, #doneBackflush, #doneDescale, [data-act], [data-brew], [data-use], [data-del]') || !!btn.closest('#view-settings');
+  return btn.matches('#loadBtn, #confirmFinish, #confirmBag, #confirmLeft, #saveBean, #useProfile, #askAgain, #reviewShot, #reviewDetail, #pinShot, #pinDetail, #clearRef, #favClear, #favSave, #favUpdate, #savePresets, #addWake, #doneBackflush, #doneDescale, [data-act], [data-brew], [data-use], [data-del], [data-stop-apply], [data-stop-undo], [data-stop-clear]') || !!btn.closest('#view-settings');
 }
 const PENDING = new Map();
 let pendingSeq = 0;
@@ -499,7 +499,7 @@ function makeLiveApi(conn) {
   const WORKFLOW_SETTINGS = ["steamSettings", "hotWaterData", "rinseData"];
   const pickSettings = (o) => Object.fromEntries(WORKFLOW_SETTINGS.filter((k) => o?.[k]).map((k) => [k, o[k]]));
 
-  let heartbeatAt = 0, settingsRequests = Promise.resolve(), configRefresh = null;
+  let heartbeatAt = 0, settingsRequests = Promise.resolve(), stopTuningRequests = Promise.resolve(), configRefresh = null;
   const withFreshSettings = (update) => {
     const request = settingsRequests.then(async () => {
       const fresh = await kvGet("settings", {});
@@ -877,6 +877,19 @@ function makeLiveApi(conn) {
       },
     },
     presets: { get: () => kvGet("presets", E.DEFAULT_PRESETS), set: async (p) => { await kvSet("presets", p); return p; } },
+    stopTuning: {
+      async get() { return E.normalizeStopTuningConfig(await kvGet("stopTuning", E.DEFAULT_STOP_TUNING)); },
+      set(patch) {
+        const request = stopTuningRequests.then(async () => {
+          const fresh = E.normalizeStopTuningConfig(await kvGet("stopTuning", E.DEFAULT_STOP_TUNING));
+          const updated = E.normalizeStopTuningConfig(typeof patch === "function" ? await patch(fresh) : E.mergeStopTuningRecord(fresh, patch));
+          await kvSet("stopTuning", updated);
+          return updated;
+        });
+        stopTuningRequests = request.catch(() => {});
+        return request;
+      },
+    },
     maintenance: {
       async get() {
         const m = { ...E.DEFAULT_MAINTENANCE, ...(await kvGet("maintenance", {})) };
@@ -1005,6 +1018,7 @@ const S = {
   link: { connected: null, error: null }, // from Decaid's ws/v1/devices; null until it says
   prefs: {}, favourites: [], presets: null, maint: null,
   appSettings: null, // S.api.settings, once read
+  stopTuning: null, stopTuneLastChange: null, stopTuneLastWritten: null, decaidWeightFlowMultiplier: null,
   live: [], ghost: null, lastShotId: null, opStart: 0, opKind: null, starting: null,
   catalog: null, ranking: null, ghc: local.get("ghc", false), saver: local.get("saver", true), holdWake: local.get("holdWake", false), chime: local.get("chime", false),
   shots: [], selShot: null, cmpShot: null, reviewPending: new Set(), afterViewToken: 0,
@@ -1545,6 +1559,7 @@ async function loadNow(silent, queued) {
     S.loaded = S.next === n && S.current === b && JSON.stringify(n) === draft;
     if (S.loaded) { n.profileShape = S.loadedRecipe.profileShape; saveBrewChoice(); }
     renderNextShot();
+    await maybeAutoApplyStopTuning(n.profileTitle);
     if (!silent) toast(`Loaded ${n.profileTitle}: ${n.doseG} g → ${n.yieldG} g at ${n.tempC} °C`);
     return S.loaded;
   } catch (e) { toast(`Couldn't load the recipe: ${failText(e)}`); return false; }
@@ -3555,7 +3570,8 @@ function renderShotDetail() {
     ${s.manual ? "" : tasteScalesHtml(s.taste, { sourBitter: "detailSb", body: "detailBody" })}
     <div class="row">${bean ? `<button class="btn" id="pinDetail">${bean.bestShotId === s.id ? "Remove as reference" : "Make this the reference shot"}</button>` : ""}<span class="muted small">Uploads to Visualizer through Decaid's Visualizer plugin (Settings).</span></div>
     <div class="row"><button class="btn primary" id="reviewDetail">${s.review ? "Review again" : "Review shot"}</button></div>
-    <div id="detailReview">${reviewHtml(s.review, s)}</div>`;
+    <div id="detailReview">${reviewHtml(s.review, s)}</div>
+    <div id="detailStopTune">${shotStopTuningHtml(s)}</div>`;
   detail.scrollTop = changedShot ? 0 : scrollTop;
   requestAnimationFrame(() => drawChart($("#detailChart"), s.points, { maxT: Math.max(40, Math.ceil(Math.max(s.timeS || 0, c?.timeS || 0) / 10) * 10), maxW: Math.max(50, (s.yieldG || 36) + 10), ghost: c?.points }));
   bindStars($("#detailStars"), s.enjoyment, async (n) => {
@@ -3574,6 +3590,183 @@ function renderShotDetail() {
   bindReviewButton(s, { buttonSel: "#reviewDetail", boxSel: "#detailReview", isCurrent: () => S.selShot === s.id });
   const pin = $("#pinDetail");
   if (pin) pin.onclick = async () => { if (await setReference(bean, bean.bestShotId === s.id ? null : s.id)) renderShotList(); };
+  wireShotStopTuning(s);
+}
+
+/* ================= stop-at-weight tuning ================= */
+const fmtLookahead = (v) => (E.isValidWeightFlowMultiplier(v) ? `${Number(v).toFixed(2)} s` : "–");
+function stopTuningHost() {
+  return {
+    getDecaidSettings: () => S.api.machine.decaidSettings?.get().catch(() => null) ?? Promise.resolve(null),
+    setDecaidSettings: (patch) => S.api.machine.decaidSettings.set(patch),
+    getConfig: () => S.api.stopTuning?.get() ?? Promise.resolve(E.DEFAULT_STOP_TUNING),
+    setConfig: (updater) => S.api.stopTuning.set(updater),
+    isShotRunning: () => shotRunning(),
+  };
+}
+async function ensureStopTuningState() {
+  if (!S.api?.stopTuning || !S.api?.machine?.appSettings) return;
+  const [cfg, ds] = await Promise.all([
+    S.api.stopTuning.get().catch(() => S.stopTuning ?? E.DEFAULT_STOP_TUNING),
+    S.api.machine.decaidSettings.get().catch(() => null),
+  ]);
+  S.stopTuning = E.normalizeStopTuningConfig(cfg);
+  if (E.isValidWeightFlowMultiplier(ds?.weightFlowMultiplier)) S.decaidWeightFlowMultiplier = ds.weightFlowMultiplier;
+}
+async function applyStopTuningValue(profileTitle, multiplier, onUpdated) {
+  try {
+    const res = await E.applyProfileStopTuning(stopTuningHost(), { profileTitle, multiplier: Number(multiplier) });
+    if (res.status === "blocked") { toast(res.message); return false; }
+    if (res.status === "applied") {
+      S.stopTuning = res.config;
+      S.decaidWeightFlowMultiplier = res.value;
+      S.stopTuneLastWritten = res.value;
+      if (res.change) {
+        S.stopTuneLastChange = res.change;
+        toast(`Stop look-ahead set to ${fmtLookahead(res.value)} (was ${fmtLookahead(res.change.from)})`, {
+          action: { label: "Undo", run: () => undoStopTuning(res.change, { restoreProfile: true }) },
+        });
+      } else {
+        toast(`Saved ${fmtLookahead(res.value)} for ${profileTitle}`);
+      }
+      onUpdated?.();
+      return true;
+    }
+    return false;
+  } catch (e) {
+    toast(`Couldn't update stop look-ahead: ${failText(e)}`);
+    return false;
+  }
+}
+async function undoStopTuning(change = S.stopTuneLastChange, opts = {}) {
+  if (!change) return false;
+  try {
+    const res = await E.undoStopTuningChange(stopTuningHost(), change, opts);
+    if (res.status === "blocked") { toast(res.message); return false; }
+    S.decaidWeightFlowMultiplier = res.value ?? change.from;
+    S.stopTuneLastWritten = res.value ?? change.from;
+    if (res.config) S.stopTuning = res.config;
+    if (S.stopTuneLastChange === change) S.stopTuneLastChange = null;
+    toast(`Restored stop look-ahead to ${fmtLookahead(change.from)}`);
+    if (!$("#view-settings").hidden) void renderSettings();
+    if (!$("#view-shots").hidden && S.selShot) renderShotDetail();
+    return true;
+  } catch (e) {
+    toast(`Couldn't undo stop look-ahead: ${failText(e)}`);
+    return false;
+  }
+}
+async function maybeAutoApplyStopTuning(profileTitle) {
+  if (!profileTitle || !S.api?.stopTuning || !S.api?.machine?.appSettings || shotRunning()) return;
+  try {
+    const res = await Promise.race([
+      E.autoApplyProfileStopTuning(stopTuningHost(), { profileTitle, lastWritten: S.stopTuneLastWritten }),
+      new Promise((resolve) => setTimeout(() => resolve({ status: "skipped", reason: "timeout" }), 2500)),
+    ]);
+    if (res.status === "applied" && res.wroteDecaid && res.change) {
+      S.stopTuning = res.config;
+      S.decaidWeightFlowMultiplier = res.value;
+      S.stopTuneLastWritten = res.value;
+      S.stopTuneLastChange = res.change;
+      toast(`Stop look-ahead for ${profileTitle}: ${fmtLookahead(res.value)} (was ${fmtLookahead(res.change.from)})`, {
+        action: { label: "Undo", run: () => undoStopTuning(res.change, { restoreProfile: false }) },
+      });
+    }
+  } catch {}
+}
+function stopTuningUndoHtml(change = S.stopTuneLastChange) {
+  if (!change) return "";
+  const label = change.profileTitle ? ` for ${esc(change.profileTitle)}` : "";
+  return `<div class="stop-tune-undo" id="stopTuneUndoBanner">
+    <span class="small">Changed look-ahead to <strong class="num">${fmtLookahead(change.to)}</strong> from <span class="num">${fmtLookahead(change.from)}</span>${label}.</span>
+    <button type="button" class="btn small" data-stop-undo="1" ${shotRunning() ? "disabled" : ""}>Undo</button>
+  </div>`;
+}
+function stopTuningRowHtml(item) {
+  const pill = item.status === "insufficient-data"
+    ? `<span class="pill plain">${item.shotCount}/${item.minShots} shots</span>`
+    : item.status === "on-target"
+      ? `<span class="pill good">On target · ${fmtLookahead(item.suggestedMultiplier)}</span>`
+      : `<span class="pill accent">Suggested ${fmtLookahead(item.suggestedMultiplier)}</span>`;
+  const savedNote = item.savedMultiplier != null ? `<span class="muted small">Saved for this profile: <span class="num">${fmtLookahead(item.savedMultiplier)}</span></span>` : "";
+  const actions = [];
+  if (item.status === "ready" && item.suggestedMultiplier != null) {
+    actions.push(`<button type="button" class="btn small primary" data-stop-apply="${esc(item.profileTitle)}" data-stop-val="${item.suggestedMultiplier}" ${shotRunning() ? "disabled" : ""}>Apply ${fmtLookahead(item.suggestedMultiplier)}</button>`);
+  } else if (item.status === "on-target" && item.suggestedMultiplier != null && (item.savedMultiplier == null || Math.abs(item.savedMultiplier - item.suggestedMultiplier) >= 0.005)) {
+    actions.push(`<button type="button" class="btn small" data-stop-apply="${esc(item.profileTitle)}" data-stop-val="${item.suggestedMultiplier}" ${shotRunning() ? "disabled" : ""}>Save ${fmtLookahead(item.suggestedMultiplier)}</button>`);
+  }
+  if (item.savedMultiplier != null) {
+    actions.push(`<button type="button" class="btn small ghost" data-stop-clear="${esc(item.profileTitle)}">Forget</button>`);
+  }
+  return `<div class="stop-tune-item" data-stop-profile="${esc(item.profileTitle)}">
+    <div class="stop-tune-head"><span class="stop-tune-name">${esc(item.profileTitle)}</span>${pill}</div>
+    <p class="muted small">${esc(item.message)}</p>
+    ${savedNote}
+    ${actions.length ? `<div class="stop-tune-actions">${actions.join("")}</div>` : ""}
+  </div>`;
+}
+function stopTuningCardHtml({ decaidSettings, config, shots }) {
+  const current = E.isValidWeightFlowMultiplier(decaidSettings?.weightFlowMultiplier) ? decaidSettings.weightFlowMultiplier : null;
+  const rows = E.summarizeStopTuning({
+    shots,
+    config,
+    currentMultiplier: current,
+    activeProfileTitle: S.next?.profileTitle ?? null,
+  });
+  return `<div class="panel stack" data-stop-tuning-card><h2>Stop-at-weight tuning</h2>
+    <div class="stack" id="stopTuningCard">
+      <p class="muted small">Measures post-stop drip versus flow from shots that stopped at a target weight and suggests Decaid's look-ahead per profile.</p>
+      <div class="set-row first"><span>Current look-ahead<span class="hint">Decaid weightFlowMultiplier · safe range ${E.STOP_LOOKAHEAD_MIN.toFixed(2)}–${E.STOP_LOOKAHEAD_MAX.toFixed(2)} s</span></span><span class="num" id="stopTuneCurrent">${fmtLookahead(current)}</span></div>
+      <div class="set-row"><span>Auto-apply on profile load<span class="hint">Off by default. Writes a profile's saved look-ahead to Decaid when loaded. Never writes while a shot is running</span></span>${sw("sStopAuto", config.autoApply === true)}</div>
+      ${stopTuningUndoHtml()}
+      <div class="stop-tune-list" id="stopTuneList">${rows.length ? rows.map(stopTuningRowHtml).join("") : '<p class="muted small">No profiles with recorded shots yet.</p>'}</div>
+    </div>
+  </div>`;
+}
+function wireStopTuningActions(root, onRefresh) {
+  if (!root) return;
+  $$("[data-stop-apply]", root).forEach((b) => (b.onclick = () => applyStopTuningValue(b.dataset.stopApply, Number(b.dataset.stopVal), onRefresh)));
+  $$("[data-stop-undo]", root).forEach((b) => (b.onclick = () => undoStopTuning(S.stopTuneLastChange, { restoreProfile: S.stopTuneLastChange?.mode === "manual" })));
+  $$("[data-stop-clear]", root).forEach((b) => (b.onclick = async () => {
+    const title = b.dataset.stopClear;
+    if (await attempt("forget the saved look-ahead", async () => {
+      S.stopTuning = await S.api.stopTuning.set((fresh) => E.mergeStopTuningRecord(fresh, { removeProfile: title }));
+    })) {
+      toast(`Cleared saved look-ahead for ${title}`);
+      onRefresh?.();
+    }
+  }));
+}
+function shotStopTuningHtml(shot) {
+  if (!shot || shot.stopReason !== "targetWeight" || !shot.profileTitle) return "";
+  const config = E.normalizeStopTuningConfig(S.stopTuning);
+  const current = E.isValidWeightFlowMultiplier(S.decaidWeightFlowMultiplier) ? S.decaidWeightFlowMultiplier : null;
+  const item = E.suggestProfileStopTuning({
+    profileTitle: shot.profileTitle,
+    shots: S.shots,
+    currentMultiplier: current,
+    savedMultiplier: config.profiles[shot.profileTitle]?.multiplier ?? null,
+  });
+  const showUndo = S.stopTuneLastChange && S.stopTuneLastChange.profileTitle === shot.profileTitle;
+  return `<div class="stop-tune-box">
+    <div class="stop-tune-head"><span class="label">Stop-at-weight look-ahead</span>${item.status === "ready" ? `<span class="pill accent">Suggested ${fmtLookahead(item.suggestedMultiplier)}</span>` : item.status === "on-target" ? `<span class="pill good">On target · ${fmtLookahead(item.suggestedMultiplier)}</span>` : `<span class="pill plain">${item.shotCount}/${item.minShots} shots</span>`}</div>
+    <p class="small muted">${esc(item.message)}</p>
+    ${item.status === "ready" && item.suggestedMultiplier != null ? `<div class="stop-tune-actions"><button type="button" class="btn small primary" data-stop-apply="${esc(item.profileTitle)}" data-stop-val="${item.suggestedMultiplier}" ${shotRunning() ? "disabled" : ""}>Apply ${fmtLookahead(item.suggestedMultiplier)}</button></div>` : ""}
+    ${showUndo ? stopTuningUndoHtml(S.stopTuneLastChange) : ""}
+  </div>`;
+}
+function wireShotStopTuning(shot) {
+  const box = $("#detailStopTune");
+  if (!box || !shot || shot.stopReason !== "targetWeight") return;
+  wireStopTuningActions(box, () => { if (S.selShot === shot.id) renderShotDetail(); });
+  if (S.stopTuning == null || S.decaidWeightFlowMultiplier == null) {
+    ensureStopTuningState().then(() => {
+      if (S.selShot === shot.id && $("#detailStopTune")) {
+        $("#detailStopTune").innerHTML = shotStopTuningHtml(shot);
+        wireStopTuningActions($("#detailStopTune"), () => { if (S.selShot === shot.id) renderShotDetail(); });
+      }
+    }).catch(() => {});
+  }
 }
 
 /* ================= skin updates & Decaid power/scale settings ================= */
@@ -3916,7 +4109,7 @@ async function renderSettings() {
   const el = $("#settings");
   el.innerHTML = `<p class="muted">Loading…</p>`;
   const m = S.api.machine;
-  const [wf, ms, ds, pres, scheds, disp, plugins, maint] = await Promise.all([
+  const [wf, ms, ds, pres, scheds, disp, plugins, maint, stopTuneCfg, tuneShots] = await Promise.all([
     m.workflowSettings.get().catch(() => null),
     m.settings.get().catch(() => null),
     m.decaidSettings.get().catch(() => null),
@@ -3925,10 +4118,16 @@ async function renderSettings() {
     m.display.get().catch(() => null),
     m.plugins().catch(() => []),
     S.api.maintenance.get().catch(() => null),
+    S.api.stopTuning?.get().catch(() => E.DEFAULT_STOP_TUNING) ?? Promise.resolve(E.DEFAULT_STOP_TUNING),
+    (S.shots.length >= 10 ? Promise.resolve(S.shots) : S.api.shots(20).catch(() => S.shots)),
     S.api.refreshConfig?.().catch(() => null),
     initSkinVersion().catch(() => null),
   ]);
   S.maint = maint;
+  S.stopTuning = E.normalizeStopTuningConfig(stopTuneCfg);
+  if (E.isValidWeightFlowMultiplier(ds?.weightFlowMultiplier)) {
+    S.decaidWeightFlowMultiplier = ds.weightFlowMultiplier;
+  }
   const p = S.prefs, theme = local.get("theme", "auto");
   applyAppSettings(await S.api.settings.get().catch(() => S.appSettings));
   const ai = { enabled: S.appSettings?.aiEnabled !== false }, grind = grindSettings();
@@ -3965,6 +4164,8 @@ async function renderSettings() {
   </div>
 
   ${decaidPowerCardHtml(ds)}
+
+  ${stopTuningCardHtml({ decaidSettings: ds, config: S.stopTuning, shots: tuneShots || [] })}
 
   <div class="panel stack"><h2>Sleep and wake</h2>
     ${pres ? `<div class="set-row first"><span>Sleep when idle</span>${sw("sPresence", pres.userPresenceEnabled)}</div>
@@ -4092,6 +4293,14 @@ async function renderSettings() {
   const flip = (el) => () => { el.checked = !el.checked; };
   const usb = $("#sUsb"); if (usb) usb.onchange = async (e) => { if (await attempt("save USB charging", () => m.settings.set({ usb: e.target.checked ? "enable" : "disable" }), flip(e.target))) toast("Saved"); };
   const pr = $("#sPresence"); if (pr) pr.onchange = async (e) => { if (await attempt("save sleep when idle", () => m.presence.set({ userPresenceEnabled: e.target.checked }), flip(e.target))) toast("Saved"); };
+  const stopAuto = $("#sStopAuto");
+  if (stopAuto) stopAuto.onchange = async (e) => {
+    const next = e.target.checked;
+    if (await attempt("save stop-tuning auto-apply", async () => {
+      S.stopTuning = await S.api.stopTuning.set((fresh) => E.mergeStopTuningRecord(fresh, { autoApply: next }));
+    }, flip(e.target))) toast(next ? "Auto-apply on profile load is on" : "Auto-apply on profile load is off");
+  };
+  wireStopTuningActions($("#stopTuningCard"), () => { if (!$("#view-settings").hidden) void renderSettings(); });
   $("#sHoldWake").onchange = (e) => { S.holdWake = e.target.checked; local.set("holdWake", S.holdWake); if (!$("#saver").hidden) tickSaver(); };
   $("#sChime").onchange = (e) => { S.chime = e.target.checked; local.set("chime", S.chime); if (S.chime) playChime(); };
   $("#sSaver").onchange = (e) => { S.saver = e.target.checked; local.set("saver", S.saver); updateSaver(); };

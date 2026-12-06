@@ -91,6 +91,7 @@ function makeDemoApi() {
     nightModeEnabled: false,
     nightModeSleepTime: 1320,
     nightModeMorningTime: 420,
+    weightFlowMultiplier: 1.0,
     keepAwake: true,
     lowBatteryBrightnessLimit: true,
     chargingState: {
@@ -102,6 +103,7 @@ function makeDemoApi() {
       isEmergency: false,
     },
   };
+  let stopTuning = { ...CE.DEFAULT_STOP_TUNING, profiles: {} };
   let presence = { userPresenceEnabled: true, sleepTimeoutMinutes: 30 };
   const schedules = [{ id: "w1", time: "06:45", daysOfWeek: [1, 2, 3, 4, 5], enabled: true }, { id: "w2", time: "08:30", daysOfWeek: [6, 7], enabled: true }];
   let display = { brightness: 80, platformSupported: { brightness: true } };
@@ -133,19 +135,44 @@ function makeDemoApi() {
   };
   const onShelf = all.filter((b) => b.shelf);
   // [bag, hours ago, grind (puck resistance), rating]: each simulated through its profile.
-  const history = [[0, 2, 1.0, 8], [0, 26, 0.9, 7], [1, 5, 1.0, 9], [1, 29, 1.08, 10], [4, 50, 0.97, 8], [4, 52, 1.04, 6], [2, 74, 0.94, 7], [5, 98, 1.0, 8], [3, 120, 1.06, 9], [5, 140, 1.15, 4]];
+  // Give the first coffee's profile four weight-stopped shots (with realistic post-stop drip)
+  // so Stop-at-weight tuning shows concrete evidence in the demo, while other profiles stay below
+  // the minimum shot count to demonstrate the insufficient-data message.
+  const history = [[0, 2, 1.0, 8], [0, 26, 0.9, 7], [0, 48, 0.82, 8], [0, 70, 1.12, 7], [1, 5, 1.0, 9], [1, 29, 1.08, 10], [4, 50, 0.97, 8], [4, 52, 1.04, 6], [2, 74, 0.94, 7], [5, 98, 1.0, 8], [3, 120, 1.06, 9], [5, 140, 1.15, 4]];
   history.forEach(([bi, hoursAgo, resistance, rating], i) => {
     const b = onShelf[bi % onShelf.length], r = b.recipe;
     const recordedProfile = CE.withTemperature(clone(profileTitled(r.profileTitle)), r.tempC);
-    const points = CE.simulateShot(recordedProfile, r.yieldG, { resistance }).map((x) => ({ ...x, temp: x.temp ?? r.tempC,
+    const rawPoints = CE.simulateShot(recordedProfile, r.yieldG, { resistance }).map((x) => ({ ...x, temp: x.temp ?? r.tempC,
       groupTemp: x.temp ?? r.tempC, targetGroupTemp: x.temp ?? r.tempC, targetTemp: x.temp ?? r.tempC,
+      substate: x.w < 0.5 ? "preinfusion" : "pouring",
       scaleSampleS: x.t, scaleAgeS: 0 }));
+    // Estimate gravimetric flow near the end of pouring and append a short post-stop drip tail
+    // so stop-at-weight tuning can measure post-stop drip vs. flow in demo mode.
+    const lastPour = rawPoints.at(-1);
+    const earlier = rawPoints.findLast((pt) => lastPour.t - pt.t >= 1.0) ?? rawPoints[Math.max(0, rawPoints.length - 3)];
+    const stopFlow = Math.max(0.8, (lastPour.w - earlier.w) / Math.max(0.5, lastPour.t - earlier.t));
+    const stopWeight = Math.max(2, r.yieldG - stopFlow * 1.0);
+    const weightScale = lastPour.w > 0 ? stopWeight / lastPour.w : 1;
+    const points = rawPoints.map((pt, idx) => {
+      const prev = rawPoints[Math.max(0, idx - 1)];
+      const dt = Math.max(0.1, pt.t - prev.t);
+      const w = +(pt.w * weightScale).toFixed(2);
+      const pw = +(prev.w * weightScale).toFixed(2);
+      return { ...pt, w, weightFlow: idx === 0 ? 0 : +Math.max(0, (w - pw) / dt).toFixed(2) };
+    });
+    const dripG = +(0.3 + stopFlow * 1.38).toFixed(2);
+    const landedG = +(stopWeight + dripG).toFixed(1);
+    for (let k = 1; k <= 4; k++) {
+      const frac = k === 4 ? 1 : 1 - Math.pow(0.45, k);
+      const t = +(lastPour.t + k * 0.4).toFixed(2);
+      points.push({ ...lastPour, t, p: 0.1, f: 0, tp: 0, tf: 0, substate: "ending", w: +(stopWeight + dripG * frac).toFixed(2), weightFlow: +(dripG * 0.25 / k).toFixed(2), scaleSampleS: t, scaleAgeS: 0 });
+    }
     const secs = Math.round(points.at(-1).t);
     const generated = {
       id: `s${i}`, timestamp: new Date(Date.now() - hoursAgo * 36e5).toISOString(), beanId: b.id, batch: b.batch,
       coffee: b.info.name.value, roaster: b.info.roaster.value, profileTitle: r.profileTitle, doseG: r.doseG,
-      yieldG: r.yieldG - 0.4 + (i % 3) * 0.3, targetYieldG: r.yieldG, targetTimeS: r.targetTimeS ?? null, timeS: secs, enjoyment: rating, notes: "", taste: {},
-      profile: recordedProfile, stopReason: null, review: savedReviewOf(`s${i}`), points,
+      yieldG: landedG, targetYieldG: r.yieldG, targetTimeS: r.targetTimeS ?? null, timeS: secs, enjoyment: rating, notes: "", taste: {},
+      profile: recordedProfile, stopReason: "targetWeight", review: savedReviewOf(`s${i}`), points,
     };
     shots.push(savedReviews[`s${i}`]?.shot ? clone(savedReviews[`s${i}`].shot) : generated);
   });
@@ -221,11 +248,24 @@ function makeDemoApi() {
         sim.scale = sim.scaleOffset + x.w;
         sim.substate = x.w < 0.5 ? "preinfusion" : "pouring";
         sim.live = { p, f, tp: x.tp ?? 0, tf: x.tf ?? 0, t, frame: x.frame };
+        const prevW = sim.samples.at(-1)?.w ?? 0;
         const w = sim.scale - sim.scaleOffset;
-        sim.samples.push({ t, p, f, w, temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp,
+        const wf = Math.max(0, (w - prevW) / (0.1 * speed));
+        sim.samples.push({ t, p, f, w, weightFlow: +wf.toFixed(2), substate: sim.substate, temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp,
           tp: sim.live.tp, tf: sim.live.tf, frame: x.frame,
           countedVolumeMl: x.countedVolumeMl, scaleSampleS: t, scaleAgeS: 0 });
-        if (target > 0 && w >= target - 1.2) { sim.substate = "pouringDone"; return stop("idle", "targetWeight"); }
+        const mult = Number(decaidSettings.weightFlowMultiplier ?? 1.0);
+        if (target > 0 && w + wf * mult >= target) {
+          const drip = 0.3 + wf * 1.35;
+          for (let k = 1; k <= 4; k++) {
+            const frac = k === 4 ? 1 : 1 - Math.pow(0.45, k);
+            const settled = +(w + drip * frac).toFixed(2);
+            const tt = +(t + k * 0.3).toFixed(2);
+            sim.scale = sim.scaleOffset + settled;
+            sim.samples.push({ t: tt, p: 0.1, f: 0, w: settled, weightFlow: +(drip * 0.25 / k).toFixed(2), substate: "ending", temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp, tp: 0, tf: 0, frame: x.frame, countedVolumeMl: x.countedVolumeMl, scaleSampleS: tt, scaleAgeS: 0 });
+          }
+          sim.substate = "pouringDone"; return stop("idle", "targetWeight");
+        }
         if (puck.done && !manualKind(workflow.profile)) { sim.substate = "pouringDone"; return stop("idle", "machineEnded"); }
         if (t > 120) { sim.substate = "pouringDone"; return stop("idle", "machineEnded"); }
       } else if (state === "steam") {
@@ -445,6 +485,14 @@ function makeDemoApi() {
     resetRecipes: async () => {}, // prefs.set above already recomputes every coffee
     favourites: { get: async () => favourites.slice(), set: async (slot, fav) => { const empty = favourites.findIndex((x) => x == null); favourites[slot ?? (empty < 0 ? favourites.length : empty)] = fav; return favourites.slice(); } },
     presets: { get: async () => clone(presets), set: async (p) => { presets = clone(p); return presets; } },
+    stopTuning: {
+      get: async () => clone(stopTuning),
+      set: async (patch) => {
+        const next = typeof patch === "function" ? patch(clone(stopTuning)) : CE.mergeStopTuningRecord(stopTuning, patch);
+        stopTuning = CE.normalizeStopTuningConfig(next);
+        return clone(stopTuning);
+      },
+    },
     maintenance: {
       get: async () => {
         const since = Date.parse(maintenance.lastBackflush || 0);
@@ -479,6 +527,10 @@ function makeDemoApi() {
       decaidSettings: {
         get: async () => clone(decaidSettings),
         set: async (p) => {
+          if (p && "weightFlowMultiplier" in p) {
+            const valid = CE.validateWeightFlowMultiplier(p.weightFlowMultiplier);
+            if (!valid.ok) throw new Error(valid.reason);
+          }
           decaidSettings = { ...decaidSettings, ...p };
           if (decaidSettings.chargingState) {
             decaidSettings.chargingState = {

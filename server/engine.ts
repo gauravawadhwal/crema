@@ -24,4 +24,10 @@ export {
   parseSemver, compareVersions, isNewerVersion, shouldCheckUpdateOnWake, classifySkinUpdate, WAKE_UPDATE_COOLDOWN_MS,
   SCALE_POWER_MODES, CHARGING_MODES, NIGHT_MINUTE_MIN, NIGHT_MINUTE_MAX, DECAID_SETTING_KEYS,
   minutesToTime, timeToMinutes, validateDecaidSetting, formatChargingState,
+  STOP_LOOKAHEAD_DEFAULT, STOP_LOOKAHEAD_MIN, STOP_LOOKAHEAD_MAX, STOP_LOOKAHEAD_STEP,
+  STOP_TUNING_MIN_SHOTS, STOP_TUNING_MAX_SHOTS, DEFAULT_STOP_TUNING,
+  profileStopKey, isValidWeightFlowMultiplier, validateWeightFlowMultiplier, clampWeightFlowMultiplier,
+  normalizeStopTuningConfig, mergeStopTuningRecord, measureStopShot, fitStopModel,
+  suggestProfileStopTuning, summarizeStopTuning, planManualStopApply, planProfileStopApply, planStopUndo,
+  applyProfileStopTuning, autoApplyProfileStopTuning, undoStopTuningChange,
 } from "./control/index.js";
