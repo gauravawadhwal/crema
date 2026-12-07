@@ -4669,13 +4669,13 @@ var CremaEngine = (() => {
     const now = host.now?.() ?? (/* @__PURE__ */ new Date()).toISOString();
     let wroteDecaid = false;
     let change = null;
-    if (plan.action === "write" && profileStopKey(input.loadedProfileTitle) === key) {
+    if (plan.action === "write" && plan.previousValue != null && profileStopKey(input.loadedProfileTitle) === key) {
       if (host.isShotRunning()) {
         return { status: "blocked", reason: "shot-running", message: "Wait until the shot finishes before changing stop look-ahead." };
       }
       await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
       wroteDecaid = true;
-      const from = plan.previousValue ?? STOP_LOOKAHEAD_DEFAULT;
+      const from = plan.previousValue;
       change = {
         profileKey: key,
         profileTitle: key,
@@ -4692,7 +4692,7 @@ var CremaEngine = (() => {
         ...wroteDecaid ? { captureBaseline: currentMultiplier } : {}
       })
     );
-    return { status: "applied", wroteDecaid, value: valid.value, change, config };
+    return { status: "applied", wroteDecaid, alreadySet: plan.action === "skip" && profileStopKey(input.loadedProfileTitle) === key, value: valid.value, change, config };
   }
   async function autoApplyProfileStopTuning(host, input) {
     if (host.isShotRunning()) {
@@ -4713,16 +4713,17 @@ var CremaEngine = (() => {
     });
     if (plan.action === "skip") return { status: "skipped", reason: plan.reason, value: plan.value };
     if (plan.action === "block") return { status: "blocked", reason: plan.reason, message: plan.message };
+    const from = plan.previousValue;
+    if (from == null) return { status: "skipped", reason: "decaid-unreadable" };
     if (host.isShotRunning()) {
       return { status: "blocked", reason: "shot-running", message: "Skipped stop look-ahead update while a shot is running." };
     }
     let nextConfig = config;
-    if (config.baselineMultiplier == null && plan.previousValue != null) {
-      nextConfig = await host.setConfig((fresh) => mergeStopTuningRecord(fresh, { captureBaseline: plan.previousValue }));
+    if (config.baselineMultiplier == null) {
+      nextConfig = await host.setConfig((fresh) => mergeStopTuningRecord(fresh, { captureBaseline: from }));
     }
     await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
     const now = host.now?.() ?? (/* @__PURE__ */ new Date()).toISOString();
-    const from = plan.previousValue ?? STOP_LOOKAHEAD_DEFAULT;
     const change = { profileKey: key, profileTitle: key, from, to: plan.value, at: now, mode: "auto" };
     return { status: "applied", wroteDecaid: true, value: plan.value, change, config: nextConfig };
   }

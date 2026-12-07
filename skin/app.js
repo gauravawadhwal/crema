@@ -3625,6 +3625,8 @@ async function applyStopTuningValue(profileTitle, multiplier, onUpdated) {
         toast(`Stop look-ahead set to ${fmtLookahead(res.value)} (was ${fmtLookahead(res.change.from)})`, {
           action: { label: "Undo", run: () => undoStopTuning(res.change, { restoreProfile: true }) },
         });
+      } else if (res.alreadySet) {
+        toast(`Saved ${fmtLookahead(res.value)} for ${profileTitle} (already set on Decaid)`);
       } else {
         toast(`Saved ${fmtLookahead(res.value)} for ${profileTitle}. Decaid gets it when this profile is loaded with auto-apply on, or tap Apply once it is loaded.`);
       }

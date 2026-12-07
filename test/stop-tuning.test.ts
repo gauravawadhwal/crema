@@ -491,6 +491,27 @@ describe("apply, auto-apply, deduplication, and undo flows with a mocked Decaid"
     expect(decaid.multiplier).toBe(1.7);
   });
 
+  it("never invents a previous value when Decaid's current multiplier is unreadable", async () => {
+    const decaid = makeMockDecaid({ weightFlowMultiplier: 1.3, config: { autoApply: true, baselineMultiplier: null, profiles: { A: { multiplier: 1.6, updatedAt: "t" } } } });
+    decaid.host.getDecaidSettings = async () => null;
+    const manual = await applyProfileStopTuning(decaid.host, { profileTitle: "A", loadedProfileTitle: "A", multiplier: 1.5 });
+    expect(manual).toMatchObject({ status: "applied", wroteDecaid: false, change: null });
+    expect(decaid.config.profiles["A"]?.multiplier).toBe(1.5);
+    const auto = await autoApplyProfileStopTuning(decaid.host, { profileTitle: "A" });
+    expect(auto).toEqual({ status: "skipped", reason: "decaid-unreadable" });
+    expect(decaid.writes).toHaveLength(0);
+    expect(decaid.multiplier).toBe(1.3);
+    expect(decaid.config.baselineMultiplier).toBeNull();
+  });
+
+  it("flags a loaded-profile apply that Decaid already has as already set", async () => {
+    const decaid = makeMockDecaid({ weightFlowMultiplier: 1.4 });
+    const res = await applyProfileStopTuning(decaid.host, { profileTitle: "A", loadedProfileTitle: "A", multiplier: 1.4 });
+    expect(res).toMatchObject({ status: "applied", wroteDecaid: false, alreadySet: true });
+    const other = await applyProfileStopTuning(decaid.host, { profileTitle: "B", loadedProfileTitle: "A", multiplier: 1.4 });
+    expect(other).toMatchObject({ wroteDecaid: false, alreadySet: false });
+  });
+
   it("auto-apply captures the baseline before its first write, and writes nothing without one", async () => {
     const decaid = makeMockDecaid({ weightFlowMultiplier: 0.9, config: { autoApply: true, baselineMultiplier: null, profiles: { A: { multiplier: 1.4, updatedAt: "t" } } } });
     const none = await autoApplyProfileStopTuning(decaid.host, { profileTitle: "B" });
