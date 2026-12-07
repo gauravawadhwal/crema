@@ -70,7 +70,7 @@ Theme names are Italian or coffee-world words. Don't use a real company's name, 
 - **Recipe values**: Dose, Yield and Temp are equal tiles opening a tabbed value sheet. The sheet keeps a draft across tabs, with a snapping draggable ruler, keyboard arrows/Home/End, recent values from shot history, and Set at the bottom right. Cancel, Escape, the scrim and a downward handle swipe discard the draft. Manual and bagless yield can be Off; the sheet retains the scale-stop caution. Set edits the next recipe only; Load or Espresso sends it to the machine. Long profile names are limited to two lines.
 - **Steppers**: Grind stays inline and accepts text. The selected grinder supplies the numeric start, step and which direction is finer. With no grinder selected, the original start and step apply (10 and 0.25 by default). Grind, value-sheet and Settings buttons repeat after a 400 ms hold and accelerate. A tap steps once. Settings holds save the final value through the existing merge handlers after release.
 - **Machine controls**: each operation gets a big button plus preset chips. Stop is always present and turns red while something runs.
-- **Charts** (`drawChart`): pressure and flow share 0–12; weight on the right axis; temperature in a 70–100 °C band. Targets are dashed and the reference shot is faint. Before a shot, the dashed lines are the loaded profile's plan (`E.profileCurve`): timed from the last shot with that profile when there is one, otherwise each step at its time limit, which the hint says. The hint is a muted line in the chart panel's header, never drawn over the plot. Brew's legend leaves out Pressure, Flow, Weight and Temp (the readouts above name them) and keeps what dashed and faint lines mean. The reference shot is optional and removable from the legend. Recipe labels read "AI pick" or "Rules pick"; review cards show a quiet human-readable model attribution in their footer, while raw provider IDs and fallback chain order stay in Settings. Draw on canvas at device pixel ratio and read colours from tokens at draw time.
+- **Charts** (`drawChart`): pressure and flow share 0–12; weight on the right axis; temperature in a 70–100 °C band. Targets are dashed and the reference shot is faint. Before a shot, the dashed lines are the loaded profile's plan (`E.profileCurve`): timed from the last shot with that profile when there is one, otherwise each step at its time limit, which the hint says. The hint is a muted line in the chart panel's header, never drawn over the plot. Brew's legend leaves out Pressure, Flow, Weight and Temp (the readouts above name them) and keeps what dashed and faint lines mean. The reference shot is optional and removable from the legend. Completed shot charts (Shots detail and After-Shot) support tap or horizontal drag to place a crosshair and floating readout of interpolated pressure, flow, weight, water and puck temperatures and their targets, persisting on lift until tapping outside (`touch-action: pan-y` keeps vertical scrolling; zero extra work runs during live pours). Recipe labels read "AI pick" or "Rules pick"; review cards show a quiet human-readable model attribution in their footer, while raw provider IDs and fallback chain order stay in Settings. Draw on canvas at device pixel ratio and read colours from tokens at draw time.
 - **Feedback**. Tap any number of tasting notes in the after-shot panel or in Shots. Tap a selected pill again to remove it. Extra notes are optional. Taste and body are five-option tap scales (sour → bitter, thin → heavy), followed by a five-star rating in half steps that you tap or drag across (stored as Decaid's 0–10). Taste and body start unset. Review shot saves a headline and phase-by-phase comparison with the plan. Relevant history and recorded tasting follow the mechanical observations. The card ends with one next-shot test or repeat.
 - **Sleep screen**: black, with the clock, the date in words and the wake instruction. By default a tap wakes; the per-device "Hold to wake" setting needs a press held for about one second, with a ring that fills while held (a static brighter state under reduced motion), and releasing early sends nothing. Enter or Space on the focused screen always wakes. The optional per-device "Chime" is a quiet two-note Web Audio sound for a shot ending and the machine reaching temperature; it plays only for a change the open page watched happen, and fails silently when the browser blocks audio. Both are off by default and saved in `localStorage`, not in Decaid.
 - **Pills**: rest status (resting / in its window / past its best), timing (in window / fast / slow), provenance tags.
@@ -91,7 +91,11 @@ battery with a separate Tare button when connected; when disconnected it shows
 the live scale state (`No scale`, `Searching…`, `Connecting…`, or `Paused while
 asleep`) and switches the action to Reconnect. Quiet exponential-backoff
 reconnects run only while the machine is awake, linked and idle, stopping after
-a cap with a clear banner. Chart weight readings are passive.
+a cap with a clear banner. When the scale is connected, the machine is idle, and
+weight is between `0.3 g` and `1.5×` the next-shot dose, the tile switches in
+place to a compact dosing indicator showing on-scale versus target grams, an
+add/remove/ready cue, and a thin progress bar with no layout height change and
+no machine control. Chart weight readings are passive.
 Stop is pinned to the bottom of the tablet control column and stays in the same
 rectangle before, during and after a shot. The machine-start-only setting labels
 Espresso “Start at group head”.
@@ -147,7 +151,11 @@ progress, the current step and a compact chart in the first 390×844 viewport.
 The finished-shot header shows the recorded yield and time, ratio, stop reason and
 matching time window. Its chart uses the recorded profile as a dashed plan, at least
 190 px tall on the full tablet and smaller on compact screens. Feedback scrolls
-inside the remaining space. Shot-history rows show the same result pills.
+inside the remaining space. Shot-history rows show the same result pills. Shot
+history details also provide **Brew this again**, which restores that shot's
+installed profile, bag (or newest open bag of that coffee), dose, yield,
+temperature, and grind snapped to the active grinder's step into the next-shot
+draft with a confirmation toast without starting or loading the machine.
 
 A numeric review suggestion offers one step on the matching next-shot recipe, with
 a button such as “Set grind to 9.75”. Applying marks the field and its previous value;

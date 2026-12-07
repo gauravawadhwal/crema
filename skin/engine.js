@@ -61,9 +61,11 @@ var CremaEngine = (() => {
     bagRemaining: () => bagRemaining,
     baseline: () => baseline,
     beanTraits: () => beanTraits,
+    chartTimeFromX: () => chartTimeFromX,
     clampWeightFlowMultiplier: () => clampWeightFlowMultiplier,
     classifySkinUpdate: () => classifySkinUpdate,
     compareVersions: () => compareVersions,
+    doseProgress: () => doseProgress,
     findProfile: () => findProfile,
     fitStopModel: () => fitStopModel,
     formatActiveProvider: () => formatActiveProvider,
@@ -91,6 +93,7 @@ var CremaEngine = (() => {
     parseSemver: () => parseSemver,
     plainError: () => plainError,
     planAt: () => planAt,
+    planBrewAgain: () => planBrewAgain,
     planManualStopApply: () => planManualStopApply,
     planProfileStopApply: () => planProfileStopApply,
     planStopUndo: () => planStopUndo,
@@ -117,12 +120,14 @@ var CremaEngine = (() => {
     scaleReconnectDecision: () => scaleReconnectDecision,
     scaleSnapshotUpdate: () => scaleSnapshotUpdate,
     scaleView: () => scaleView,
+    scrubSample: () => scrubSample,
     shotAcrossOnLoss: () => shotAcrossOnLoss,
     shotFacts: () => shotFacts,
     shotRunning: () => shotRunning,
     shotSim: () => shotSim,
     shouldCheckUpdateOnWake: () => shouldCheckUpdateOnWake,
     simulateShot: () => simulateShot,
+    snapGrind: () => snapGrind,
     snapshotDecision: () => snapshotDecision,
     socketFrame: () => socketFrame,
     socketLost: () => socketLost,
@@ -5037,6 +5042,264 @@ var CremaEngine = (() => {
       return `No scale connected \u2014 won't stop at ${target.toFixed(1)} g. Stop manually when ready. Changes you make now load when this shot ends.`;
     }
     return "Stops when the profile finishes or when you tap Stop. Changes you make now load when this shot ends.";
+  }
+
+  // server/control/scrub.ts
+  function num3(v) {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function lerpChannel(a, b, frac) {
+    const va = num3(a), vb = num3(b);
+    if (va != null && vb != null) return va + (vb - va) * frac;
+    if (va != null && frac <= 0.5) return va;
+    if (vb != null && frac >= 0.5) return vb;
+    return va ?? vb;
+  }
+  function bracket(points, timeS) {
+    const last = points.length - 1;
+    if (timeS <= points[0].t || last === 0) return { a: points[0], b: points[0], frac: 0 };
+    if (timeS >= points[last].t) return { a: points[last], b: points[last], frac: 0 };
+    let lo = 0, hi = last;
+    while (hi - lo > 1) {
+      const mid = lo + hi >> 1;
+      if (points[mid].t <= timeS) lo = mid;
+      else hi = mid;
+    }
+    const a = points[lo], b = points[hi];
+    const span = b.t - a.t;
+    const frac = span > 0 ? Math.max(0, Math.min(1, (timeS - a.t) / span)) : 0;
+    return { a, b, frac };
+  }
+  function chartTimeFromX(clientX, rectLeft, rectWidth, maxT, padLeft = 30, padRight = 34) {
+    if (![clientX, rectLeft, rectWidth, maxT].every(Number.isFinite) || maxT <= 0) return null;
+    const innerWidth = rectWidth - padLeft - padRight;
+    if (innerWidth <= 0) return null;
+    const frac = Math.max(0, Math.min(1, (clientX - rectLeft - padLeft) / innerWidth));
+    return frac * maxT;
+  }
+  function scrubSample(points, timeS, planPoints) {
+    if (!points?.length || !Number.isFinite(timeS)) return null;
+    const firstT = points[0].t, lastT = points[points.length - 1].t;
+    if (!Number.isFinite(firstT) || !Number.isFinite(lastT)) return null;
+    const t = Math.max(firstT, Math.min(lastT, timeS));
+    const { a, b, frac } = bracket(points, t);
+    let tp = lerpChannel(a.tp, b.tp, frac);
+    let tf = lerpChannel(a.tf, b.tf, frac);
+    let targetTemp = lerpChannel(a.targetTemp, b.targetTemp, frac);
+    if (planPoints?.length && (tp == null || tf == null || targetTemp == null)) {
+      const plan = bracket(planPoints, t);
+      if (tp == null) tp = lerpChannel(plan.a.tp, plan.b.tp, plan.frac);
+      if (tf == null) tf = lerpChannel(plan.a.tf, plan.b.tf, plan.frac);
+      if (targetTemp == null) targetTemp = lerpChannel(plan.a.temp, plan.b.temp, plan.frac);
+    }
+    return {
+      t,
+      p: lerpChannel(a.p, b.p, frac),
+      tp,
+      f: lerpChannel(a.f, b.f, frac),
+      tf,
+      w: lerpChannel(a.w, b.w, frac),
+      temp: lerpChannel(a.temp, b.temp, frac),
+      targetTemp,
+      groupTemp: lerpChannel(a.groupTemp, b.groupTemp, frac),
+      targetGroupTemp: lerpChannel(a.targetGroupTemp, b.targetGroupTemp, frac)
+    };
+  }
+
+  // server/control/brew-again.ts
+  function decimalPlaces2(n) {
+    const [digits, exp = "0"] = String(n).split("e");
+    return Math.max(0, (digits.split(".")[1]?.length ?? 0) - Number(exp));
+  }
+  function clamp(n, lo, hi) {
+    return Math.max(lo, Math.min(hi, n));
+  }
+  function finite2(v) {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function normText(s) {
+    return String(s ?? "").trim().toLowerCase();
+  }
+  function snapGrind(setting2, grinder) {
+    const raw = String(setting2 ?? "").trim();
+    if (!raw) return { value: null, adjusted: false };
+    const parsed = Number(raw);
+    const step = Number(grinder?.step);
+    if (!Number.isFinite(parsed) || !Number.isFinite(step) || step <= 0) {
+      return { value: raw, adjusted: false };
+    }
+    const decimals = Math.min(6, decimalPlaces2(step));
+    const snapped = Math.round(parsed / step) * step;
+    const formatted = String(+snapped.toFixed(decimals));
+    const adjusted = Math.abs(snapped - parsed) > 1e-6;
+    return { value: formatted, adjusted };
+  }
+  function matchProfile(shot, library) {
+    const title = shot.profileTitle?.trim() || "";
+    const titleLower = title.toLowerCase();
+    const shape = shot.profileShape || null;
+    if (shape) {
+      const exactBoth = title ? library.find((p) => p.profileShape === shape && p.title === title) : null;
+      if (exactBoth) return exactBoth;
+      const byShape = library.find((p) => p.profileShape === shape);
+      if (byShape) return byShape;
+    }
+    if (title) {
+      const exactTitle = library.find((p) => p.title === title);
+      if (exactTitle) return exactTitle;
+      const ciTitle = library.find((p) => p.title.toLowerCase() === titleLower);
+      if (ciTitle) return ciTitle;
+    }
+    return null;
+  }
+  function matchBag(shot, shelf) {
+    const hasRecordedCoffee = !!(shot.batch || shot.beanId || normText(shot.coffee));
+    if (!hasRecordedCoffee) return { bagMode: "noBag", bag: null, note: null };
+    if (shot.batch) {
+      const exact = shelf.find((b) => b.batch === shot.batch);
+      if (exact) return { bagMode: "exact", bag: exact, note: null };
+    }
+    let candidates = [];
+    if (shot.beanId) {
+      candidates = shelf.filter((b) => b.id === shot.beanId);
+    }
+    if (!candidates.length && normText(shot.coffee)) {
+      const wantName = normText(shot.coffee);
+      const wantRoaster = normText(shot.roaster);
+      candidates = shelf.filter((b) => {
+        if (normText(b.info?.name?.value) !== wantName) return false;
+        if (wantRoaster && normText(b.info?.roaster?.value) && normText(b.info?.roaster?.value) !== wantRoaster) return false;
+        return true;
+      });
+    }
+    if (candidates.length) {
+      const newest = candidates.reduce(
+        (best, cur) => (cur.bagNo ?? 0) >= (best.bagNo ?? 0) ? cur : best
+      );
+      const label = newest.info?.name?.value || shot.coffee || "this coffee";
+      const bagSuffix = (newest.bags ?? 0) > 1 && newest.bagNo ? ` (Bag ${newest.bagNo})` : "";
+      return {
+        bagMode: "fallbackBag",
+        bag: newest,
+        note: shot.batch ? `Original bag finished; using ${label}${bagSuffix}` : null
+      };
+    }
+    const missingName = shot.coffee?.trim();
+    return {
+      bagMode: "noBag",
+      bag: null,
+      note: missingName ? `${missingName} is no longer on the shelf; loaded without a bag` : "Original bag is no longer on the shelf; loaded without a bag"
+    };
+  }
+  function planBrewAgain(input) {
+    const { shot, library, shelf, grinder, defaultDoseG = 18, hasGhc = false } = input;
+    const profile = matchProfile(shot, library);
+    if (!profile) {
+      const title = shot.profileTitle?.trim();
+      return {
+        ok: false,
+        reason: "profile_missing",
+        message: title ? `The profile "${title}" isn't installed on the machine` : "That shot's profile isn't installed on the machine"
+      };
+    }
+    const manual = profile.manual ?? shot.manual ?? null;
+    if (manual && !hasGhc) {
+      return {
+        ok: false,
+        reason: "needs_ghc",
+        message: "Manual brewing needs a connected group-head controller"
+      };
+    }
+    const { bagMode, bag, note: bagNote } = matchBag(shot, shelf);
+    const notes = [];
+    if (bagNote) notes.push(bagNote);
+    const rawDose = finite2(shot.doseG) ?? finite2(bag?.recipe?.doseG) ?? finite2(defaultDoseG) ?? 18;
+    const doseG = +clamp(Math.round(rawDose * 10) / 10, 5, 30).toFixed(1);
+    const sameAsBagRecipe = !!bag?.recipe && bag.recipe.profileTitle === profile.title;
+    const direct = !sameAsBagRecipe;
+    const allowManualYield = !!(manual || direct || bagMode === "noBag");
+    const minYield = allowManualYield ? 0 : 10;
+    const targetYield = finite2(shot.targetYieldG);
+    const actualYield = finite2(shot.yieldG);
+    const fallbackYield = finite2(profile.targetWeight) ?? finite2(bag?.recipe?.yieldG) ?? 36;
+    let yieldG;
+    if (targetYield != null && targetYield >= minYield) {
+      yieldG = +clamp(Math.round(targetYield * 10) / 10, minYield, 1e3).toFixed(1);
+    } else if (actualYield != null && actualYield > 0) {
+      yieldG = clamp(Math.round(actualYield), minYield, 1e3);
+    } else {
+      yieldG = +clamp(Math.round(fallbackYield * 10) / 10, minYield, 1e3).toFixed(1);
+    }
+    const rawTemp = finite2(shot.tempC) ?? finite2(profile.tempC) ?? finite2(bag?.recipe?.tempC);
+    if (rawTemp == null) {
+      return {
+        ok: false,
+        reason: "invalid_profile",
+        message: "That shot has no usable temperature. Check the profile in Decaid"
+      };
+    }
+    const tempC = +clamp(Math.round(rawTemp * 10) / 10, 60, 100).toFixed(1);
+    const { value: grind, adjusted: grindAdjusted } = snapGrind(shot.grinderSetting, grinder);
+    if (shot.grinderModel && grinder.name && normText(shot.grinderModel) !== normText(grinder.name)) {
+      notes.push(`Shot used ${shot.grinderModel}; active grinder is ${grinder.name}`);
+    } else if (grindAdjusted && grind != null) {
+      notes.push(`Grind rounded to ${grind} for ${grinder.name || "active grinder"} step (${grinder.step})`);
+    }
+    const targetTimeS = manual ? null : shot.targetTimeS ?? (sameAsBagRecipe ? bag?.recipe?.targetTimeS ?? null : null);
+    return {
+      ok: true,
+      bagMode,
+      bagKey: bag?.key ?? null,
+      coffeeName: bag?.info?.name?.value ?? null,
+      grindAdjusted,
+      notes,
+      next: {
+        beanId: bag?.id ?? null,
+        profileTitle: profile.title,
+        profileId: profile.id,
+        profileShape: profile.profileShape ?? shot.profileShape ?? null,
+        direct,
+        manual,
+        fromHistory: true,
+        doseG,
+        yieldG,
+        tempC,
+        targetTimeS,
+        grind
+      }
+    };
+  }
+
+  // server/control/dose.ts
+  function fmtCompact(n) {
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
+  }
+  function doseProgress(input) {
+    const { connected, active, weightG, targetG, toleranceG = 0.1 } = input;
+    if (!connected || active) return null;
+    if (weightG == null || targetG == null) return null;
+    const w = Number(weightG), t = Number(targetG);
+    if (!Number.isFinite(w) || !Number.isFinite(t) || t <= 0) return null;
+    if (w < 0.3 || w > t * 1.5) return null;
+    const delta = t - w;
+    const absRaw = Math.abs(delta);
+    const absDeltaG = Math.round(absRaw * 10) / 10;
+    const status = absRaw <= toleranceG + 1e-9 ? "ready" : delta > 0 ? "add" : "remove";
+    const label = status === "ready" ? "Dose ready" : status === "add" ? `Add ${absDeltaG.toFixed(1)} g` : `Remove ${absDeltaG.toFixed(1)} g`;
+    return {
+      status,
+      weightG: Math.round(w * 10) / 10,
+      targetG: t,
+      deltaG: Math.round(delta * 10) / 10,
+      absDeltaG,
+      fraction: Math.max(0, Math.min(1, w / t)),
+      reading: `${w.toFixed(1)} / ${fmtCompact(t)} g`,
+      label
+    };
   }
   return __toCommonJS(engine_exports);
 })();

@@ -112,6 +112,9 @@ progress and the stop reason.
 | `decaid-settings.ts` | Bounds-checked validation (`validateDecaidSetting`), minute-of-day formatting (`minutesToTime`, `timeToMinutes`), and battery readout formatting (`formatChargingState`) for Decaid's `/api/v1/settings` scale and tablet power controls |
 | `stop-tuning.ts` | Per-profile Stop-At-Weight look-ahead (`weightFlowMultiplier`) measurement from weight-stopped shots (`measureStopShot`), flow-aware Theil–Sen / median-ratio fitting (`fitStopModel`), per-profile suggestions with insufficient-data handling (`suggestProfileStopTuning`, `summarizeStopTuning`), bounds validation (`0.00–3.00 s`), shot-running guards, write deduplication, and explicit apply / opt-in auto-apply / undo controllers |
 | `scale.ts` | Scale telemetry (`scaleSnapshotUpdate`, capturing `weightFlow`/`flow` and clearing stale readings on disconnect), device status (`parseDevicesScale`, `scalePhase`), exponential-backoff background reconnect (`scaleBackoffDelay`, `scaleReconnectDecision`, paused while sleeping or pouring and capped), and honest labels/warnings (`scaleView`, `scalePourNote`), including mid-shot dropout |
+| `scrub.ts` | Touch/pointer scrubbing on completed shot charts: maps pointer X to elapsed time and linearly interpolates pressure, flow, weight, water/puck temperatures and targets (`chartTimeFromX`, `scrubSample`) |
+| `brew-again.ts` | Plans restoring a historical shot's installed profile, shelf bag, recipe numbers, and grind snapped to the active grinder's step into the next-shot draft (`planBrewAgain`, `snapGrind`) |
+| `dose.ts` | Inline single-dosing bean indicator: compares connected-scale weight against the next-shot target dose when idle (`0.3 g` to `1.5×` dose) and reports add, remove, or ready (`doseProgress`) |
 
 The rest-window table is in `server/recommend/rules.ts` (`restOf`) and reaches the
 shelf through the same bundle.
