@@ -10105,7 +10105,7 @@ function stopTuningHost() {
   };
 }
 async function ensureStopTuningState() {
-  if (!S.api?.stopTuning || !S.api?.machine?.appSettings) return;
+  if (!S.api?.stopTuning || !S.api?.machine?.decaidSettings) return;
   const [cfg, ds] = await Promise.all([
     S.api.stopTuning.get().catch(() => S.stopTuning ?? E.DEFAULT_STOP_TUNING),
     S.api.machine.decaidSettings.get().catch(() => null),
@@ -10156,7 +10156,7 @@ async function undoStopTuning(change = S.stopTuneLastChange, opts = {}) {
   }
 }
 async function maybeAutoApplyStopTuning(profileTitle) {
-  if (!profileTitle || !S.api?.stopTuning || !S.api?.machine?.appSettings || shotRunning()) return;
+  if (!profileTitle || !S.api?.stopTuning || !S.api?.machine?.decaidSettings || shotRunning()) return;
   try {
     const res = await E.autoApplyProfileStopTuning(stopTuningHost(), { profileTitle, lastWritten: S.stopTuneLastWritten });
     if (res.status === "applied" && res.wroteDecaid && res.change) {
