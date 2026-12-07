@@ -515,6 +515,13 @@ textarea.input { resize: vertical; }
 .days { display: flex; gap: 0; flex-wrap: wrap; }
 .days button { width: var(--hit-now); height: var(--hit-now); border-radius: 8px; border: 1px solid var(--line); background: transparent; font-size: .72rem; cursor: pointer; }
 .days button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.stop-tune-list { display: grid; gap: 10px; }
+.stop-tune-item { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
+.stop-tune-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-width: 0; }
+.stop-tune-name { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.stop-tune-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stop-tune-undo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.stop-tune-box { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2); min-width: 0; }
 
 /* ---------- device frame (demo on a desktop) ---------- */
 .dev-host { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; padding-block: 12px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); background: var(--bg); }
@@ -1198,6 +1205,7 @@ var CremaEngine = (() => {
     DEFAULT_MAINTENANCE: () => DEFAULT_MAINTENANCE,
     DEFAULT_PRESETS: () => DEFAULT_PRESETS,
     DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
+    DEFAULT_STOP_TUNING: () => DEFAULT_STOP_TUNING,
     GRINDER_NAME_LIMIT: () => GRINDER_NAME_LIMIT,
     GRIND_STEPS: () => GRIND_STEPS,
     MIN_GRINDER_STEP: () => MIN_GRINDER_STEP,
@@ -1208,16 +1216,26 @@ var CremaEngine = (() => {
     REVIEW_POINT_LIMIT: () => REVIEW_POINT_LIMIT,
     SCALE_POWER_MODES: () => SCALE_POWER_MODES,
     SHOT_REVIEW_VERSION: () => SHOT_REVIEW_VERSION,
+    STOP_LOOKAHEAD_DEFAULT: () => STOP_LOOKAHEAD_DEFAULT,
+    STOP_LOOKAHEAD_MAX: () => STOP_LOOKAHEAD_MAX,
+    STOP_LOOKAHEAD_MIN: () => STOP_LOOKAHEAD_MIN,
+    STOP_LOOKAHEAD_STEP: () => STOP_LOOKAHEAD_STEP,
+    STOP_TUNING_MAX_SHOTS: () => STOP_TUNING_MAX_SHOTS,
+    STOP_TUNING_MIN_SHOTS: () => STOP_TUNING_MIN_SHOTS,
     WAKE_UPDATE_COOLDOWN_MS: () => WAKE_UPDATE_COOLDOWN_MS,
     adoptPatch: () => adoptPatch,
     afterStartSent: () => afterStartSent,
     analyzeShot: () => analyzeShot,
+    applyProfileStopTuning: () => applyProfileStopTuning,
+    autoApplyProfileStopTuning: () => autoApplyProfileStopTuning,
     bagRemaining: () => bagRemaining,
     baseline: () => baseline,
     beanTraits: () => beanTraits,
+    clampWeightFlowMultiplier: () => clampWeightFlowMultiplier,
     classifySkinUpdate: () => classifySkinUpdate,
     compareVersions: () => compareVersions,
     findProfile: () => findProfile,
+    fitStopModel: () => fitStopModel,
     formatActiveProvider: () => formatActiveProvider,
     formatChainProvider: () => formatChainProvider,
     formatChargingState: () => formatChargingState,
@@ -1230,16 +1248,24 @@ var CremaEngine = (() => {
     inferRoast: () => inferRoast,
     isNewerVersion: () => isNewerVersion,
     isStarting: () => isStarting,
+    isValidWeightFlowMultiplier: () => isValidWeightFlowMultiplier,
     loadDecision: () => loadDecision,
+    measureStopShot: () => measureStopShot,
     mergeRecord: () => mergeRecord,
+    mergeStopTuningRecord: () => mergeStopTuningRecord,
     minutesToTime: () => minutesToTime,
     near: () => near,
+    normalizeStopTuningConfig: () => normalizeStopTuningConfig,
     outlineProfile: () => outlineProfile,
     parseSemver: () => parseSemver,
     plainError: () => plainError,
     planAt: () => planAt,
+    planManualStopApply: () => planManualStopApply,
+    planProfileStopApply: () => planProfileStopApply,
+    planStopUndo: () => planStopUndo,
     productImageMessage: () => productImageMessage,
     profileCurve: () => profileCurve,
+    profileStopKey: () => profileStopKey,
     pruneNewRows: () => pruneNewRows,
     rankProfiles: () => rankProfiles,
     recipeMatches: () => recipeMatches,
@@ -1273,13 +1299,17 @@ var CremaEngine = (() => {
     stepTimes: () => stepTimes,
     stopReason: () => stopReason,
     strip: () => strip,
+    suggestProfileStopTuning: () => suggestProfileStopTuning,
     suggestRecipe: () => suggestRecipe,
     summarizeReviewTrace: () => summarizeReviewTrace,
+    summarizeStopTuning: () => summarizeStopTuning,
     timeToMinutes: () => timeToMinutes,
     toPastShot: () => toPastShot,
     trackNewRows: () => trackNewRows,
+    undoStopTuningChange: () => undoStopTuningChange,
     validGrinder: () => validGrinder,
     validateDecaidSetting: () => validateDecaidSetting,
+    validateWeightFlowMultiplier: () => validateWeightFlowMultiplier,
     waitingForRecipe: () => waitingForRecipe,
     withTemperature: () => withTemperature
   });
@@ -2480,13 +2510,13 @@ var CremaEngine = (() => {
     const readings = points.map(select).filter((x) => x != null);
     const pairs = intervals(points, (p) => [select(p)], first.t, last.t);
     const covered = coverage(pairs);
-    const mean = covered ? pairs.reduce((sum, { a, b, dt }) => sum + dt * (a[0] + b[0]) / 2, 0) / covered : null;
+    const mean2 = covered ? pairs.reduce((sum, { a, b, dt }) => sum + dt * (a[0] + b[0]) / 2, 0) / covered : null;
     const value = readings.length ? {
       entry: roundedReading(select(first)),
       last: roundedReading(select(last)),
       min: rounded(Math.min(...readings)),
       max: rounded(Math.max(...readings)),
-      timeWeightedMean: mean == null ? null : rounded(mean)
+      timeWeightedMean: mean2 == null ? null : rounded(mean2)
     } : null;
     return { ...evidence(value, "recorded", readings.length ? coverageReason(covered, last.t - first.t) : "no_valid_readings"), coveredS: rounded(covered) };
   }
@@ -4518,10 +4548,10 @@ var CremaEngine = (() => {
   }
   function highFlowSentence(phase) {
     const hold = phase.steadyHold;
-    const mean = hold.value;
+    const mean2 = hold.value;
     const peak = phase.pressureCrest.value;
     const droop = phase.pressureDroopAtHeldFlowBar.value;
-    const first = `Inlet flow averaged ${mean.meanResponse.toFixed(1)} mL/s against the ${mean.meanCommand.toFixed(1)} mL/s target over ${hold.coveredS.toFixed(1)} s`;
+    const first = `Inlet flow averaged ${mean2.meanResponse.toFixed(1)} mL/s against the ${mean2.meanCommand.toFixed(1)} mL/s target over ${hold.coveredS.toFixed(1)} s`;
     const pressure2 = peak ? `, with pressure peaking at ${peak.pressureBar.toFixed(1)} bar` : "";
     const late = droop != null && droop >= 0.2 ? ` and easing by ${droop.toFixed(1)} bar late` : "";
     return `${first}${pressure2}${late}.`;
@@ -5380,6 +5410,527 @@ var CremaEngine = (() => {
     }
     return parts.join(" \xB7 ");
   }
+
+  // server/control/stop-tuning.ts
+  var STOP_LOOKAHEAD_DEFAULT = 1;
+  var STOP_LOOKAHEAD_MIN = 0;
+  var STOP_LOOKAHEAD_MAX = 3;
+  var STOP_LOOKAHEAD_STEP = 0.05;
+  var STOP_TUNING_MIN_SHOTS = 3;
+  var STOP_TUNING_MAX_SHOTS = 8;
+  var STOP_TUNING_MIN_FLOW_SPREAD = 0.5;
+  var STOP_TUNING_DEDUPE_EPS = 5e-3;
+  var STOP_TUNING_ON_TARGET_EPS = 0.04;
+  var MIN_FLOW_GS = 0.2;
+  var MAX_FLOW_GS = 12;
+  var MIN_DRIP_G = -0.5;
+  var MAX_DRIP_G = 15;
+  var MAX_ABS_OVERSHOOT_G = 15;
+  var DEFAULT_STOP_TUNING = {
+    autoApply: false,
+    profiles: {},
+    baselineMultiplier: null
+  };
+  var roundTo = (n, step) => Math.round(n / step) * step;
+  var round22 = (n) => Math.round(n * 100) / 100;
+  var round12 = (n) => Math.round(n * 10) / 10;
+  function median2(values) {
+    const sorted = values.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+  function mean(values) {
+    return values.reduce((acc, v) => acc + v, 0) / values.length;
+  }
+  function profileStopKey(profileTitle) {
+    const clean = String(profileTitle ?? "").trim();
+    return clean ? clean : null;
+  }
+  function isValidWeightFlowMultiplier(value) {
+    return typeof value === "number" && Number.isFinite(value) && value >= STOP_LOOKAHEAD_MIN && value <= STOP_LOOKAHEAD_MAX;
+  }
+  function validateWeightFlowMultiplier(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return { ok: false, reason: `Stop look-ahead must be a finite number between ${STOP_LOOKAHEAD_MIN.toFixed(2)} and ${STOP_LOOKAHEAD_MAX.toFixed(2)} s.` };
+    }
+    if (value < STOP_LOOKAHEAD_MIN || value > STOP_LOOKAHEAD_MAX) {
+      return { ok: false, reason: `Stop look-ahead ${value} s is outside the safe range (${STOP_LOOKAHEAD_MIN.toFixed(2)}\u2013${STOP_LOOKAHEAD_MAX.toFixed(2)} s).` };
+    }
+    return { ok: true, value: round22(value) };
+  }
+  function clampWeightFlowMultiplier(value) {
+    if (!Number.isFinite(value)) return STOP_LOOKAHEAD_DEFAULT;
+    const clamped = Math.max(STOP_LOOKAHEAD_MIN, Math.min(STOP_LOOKAHEAD_MAX, value));
+    return round22(Math.max(STOP_LOOKAHEAD_MIN, Math.min(STOP_LOOKAHEAD_MAX, roundTo(clamped, STOP_LOOKAHEAD_STEP))));
+  }
+  function normalizeStopTuningConfig(raw) {
+    const obj = raw && typeof raw === "object" ? raw : {};
+    const autoApply = obj.autoApply === true;
+    const profiles = {};
+    const rawProfiles = obj.profiles && typeof obj.profiles === "object" ? obj.profiles : {};
+    for (const [k, v] of Object.entries(rawProfiles)) {
+      const key = profileStopKey(k);
+      if (!key || !v || typeof v !== "object") continue;
+      const entry = v;
+      const valid = validateWeightFlowMultiplier(entry.multiplier);
+      if (!valid.ok) continue;
+      const prevValid = entry.previousMultiplier != null ? validateWeightFlowMultiplier(entry.previousMultiplier) : null;
+      profiles[key] = {
+        multiplier: valid.value,
+        updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
+        ...prevValid?.ok ? { previousMultiplier: prevValid.value } : {}
+      };
+    }
+    const baseline2 = obj.baselineMultiplier != null ? validateWeightFlowMultiplier(obj.baselineMultiplier) : null;
+    return { autoApply, profiles, baselineMultiplier: baseline2?.ok ? baseline2.value : null };
+  }
+  function mergeStopTuningRecord(fresh, patch) {
+    const base = normalizeStopTuningConfig(fresh);
+    const profiles = { ...base.profiles };
+    if (patch.setProfile) {
+      const key = profileStopKey(patch.setProfile.profileTitle);
+      const valid = validateWeightFlowMultiplier(patch.setProfile.multiplier);
+      if (key && valid.ok) {
+        const prev = patch.setProfile.previousMultiplier != null ? validateWeightFlowMultiplier(patch.setProfile.previousMultiplier) : null;
+        profiles[key] = {
+          multiplier: valid.value,
+          updatedAt: patch.setProfile.now ?? (/* @__PURE__ */ new Date()).toISOString(),
+          ...prev?.ok ? { previousMultiplier: prev.value } : {}
+        };
+      }
+    }
+    if (patch.removeProfile) {
+      const key = profileStopKey(patch.removeProfile);
+      if (key) delete profiles[key];
+    }
+    const merged = normalizeStopTuningConfig(mergeRecord(base, {
+      ...patch.autoApply !== void 0 ? { autoApply: patch.autoApply } : {},
+      profiles
+    }));
+    const capture = patch.captureBaseline != null ? validateWeightFlowMultiplier(patch.captureBaseline) : null;
+    return { ...merged, baselineMultiplier: base.baselineMultiplier ?? (capture?.ok ? capture.value : null) };
+  }
+  var ACTIVE_SUBSTATES = /* @__PURE__ */ new Set(["pouring", "preinfusion"]);
+  var ENDED_SUBSTATES = /* @__PURE__ */ new Set(["ending", "pouringdone", "stopping", "idle"]);
+  function isFiniteNum(v) {
+    return typeof v === "number" && Number.isFinite(v);
+  }
+  function findStopSignal(points) {
+    if (points.length < 2) return null;
+    let lastActiveIdx = -1;
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      const sub = typeof pt.substate === "string" ? pt.substate.trim().toLowerCase() : "";
+      if (ACTIVE_SUBSTATES.has(sub)) {
+        if (isFiniteNum(pt.w)) lastActiveIdx = i;
+      } else if (lastActiveIdx >= 0 && sub && ENDED_SUBSTATES.has(sub)) {
+        return { stopIdx: lastActiveIdx, hasTail: i < points.length };
+      }
+    }
+    let hadActivePump = false;
+    let lastPumpActiveIdx = -1;
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      const p = isFiniteNum(pt.p) ? pt.p : null;
+      const f = isFiniteNum(pt.f) ? pt.f : null;
+      const active = p != null && p >= 0.8 || f != null && f >= 0.35;
+      if (active && isFiniteNum(pt.w)) {
+        hadActivePump = true;
+        lastPumpActiveIdx = i;
+      }
+    }
+    if (hadActivePump && lastPumpActiveIdx >= 0 && lastPumpActiveIdx < points.length - 1) {
+      const stopT = points[lastPumpActiveIdx].t;
+      const tailEndT = points[points.length - 1].t;
+      if (isFiniteNum(stopT) && isFiniteNum(tailEndT) && tailEndT - stopT >= 0.25) {
+        return { stopIdx: lastPumpActiveIdx, hasTail: true };
+      }
+    }
+    for (let i = points.length - 1; i >= 0; i--) {
+      if (isFiniteNum(points[i].w) && isFiniteNum(points[i].t)) {
+        return { stopIdx: i, hasTail: false };
+      }
+    }
+    return null;
+  }
+  function estimateFlowAtStop(points, stopIdx) {
+    const stopPt = points[stopIdx];
+    if (!stopPt || !isFiniteNum(stopPt.t) || !isFiniteNum(stopPt.w)) return null;
+    const stopT = stopPt.t;
+    const wfSamples = [];
+    for (let i = stopIdx; i >= 0; i--) {
+      const pt = points[i];
+      if (!isFiniteNum(pt.t)) continue;
+      if (stopT - pt.t > 1.5) break;
+      if (isFiniteNum(pt.weightFlow) && pt.weightFlow > 0) wfSamples.push(pt.weightFlow);
+    }
+    if (wfSamples.length >= 2) {
+      const m = median2(wfSamples);
+      if (m >= MIN_FLOW_GS && m <= MAX_FLOW_GS) return m;
+    }
+    let bestStart = null;
+    for (let i = stopIdx - 1; i >= 0; i--) {
+      const pt = points[i];
+      if (!isFiniteNum(pt.t) || !isFiniteNum(pt.w)) continue;
+      const dt2 = stopT - pt.t;
+      if (dt2 >= 0.8 && dt2 <= 2) {
+        bestStart = pt;
+        if (dt2 >= 1.2) break;
+      } else if (dt2 >= 0.4 && !bestStart) {
+        bestStart = pt;
+      } else if (dt2 > 2) {
+        break;
+      }
+    }
+    if (!bestStart || !isFiniteNum(bestStart.w) || !isFiniteNum(bestStart.t)) return null;
+    const dt = stopT - bestStart.t;
+    if (dt < 0.4) return null;
+    const flow2 = (stopPt.w - bestStart.w) / dt;
+    return Number.isFinite(flow2) && flow2 >= MIN_FLOW_GS && flow2 <= MAX_FLOW_GS ? flow2 : null;
+  }
+  function measureStopShot(shot) {
+    if (!shot || shot.stopReason !== "targetWeight") return null;
+    const profileKey = profileStopKey(shot.profileTitle);
+    if (!profileKey) return null;
+    if (!isFiniteNum(shot.targetYieldG) || shot.targetYieldG <= 0) return null;
+    const points = Array.isArray(shot.points) ? shot.points : [];
+    if (points.length < 2) return null;
+    const stop = findStopSignal(points);
+    if (!stop) return null;
+    const stopPt = points[stop.stopIdx];
+    if (!isFiniteNum(stopPt.w) || stopPt.w <= 0) return null;
+    let landedWeightG = null;
+    if (stop.hasTail) {
+      let tailW = null;
+      for (let i = points.length - 1; i > stop.stopIdx; i--) {
+        if (isFiniteNum(points[i].w)) {
+          tailW = points[i].w;
+          break;
+        }
+      }
+      if (tailW == null) return null;
+      landedWeightG = isFiniteNum(shot.yieldG) && shot.yieldG >= tailW && shot.yieldG - tailW <= 3 ? shot.yieldG : tailW;
+    } else if (isFiniteNum(shot.yieldG) && shot.yieldG > stopPt.w + 0.05) {
+      landedWeightG = shot.yieldG;
+    } else {
+      return null;
+    }
+    const flowAtStopGs = estimateFlowAtStop(points, stop.stopIdx);
+    if (flowAtStopGs == null) return null;
+    const weightAtStopG = stopPt.w;
+    const dripG = landedWeightG - weightAtStopG;
+    const overshootG = landedWeightG - shot.targetYieldG;
+    if (!Number.isFinite(dripG) || dripG < MIN_DRIP_G || dripG > MAX_DRIP_G) return null;
+    if (!Number.isFinite(overshootG) || Math.abs(overshootG) > MAX_ABS_OVERSHOOT_G) return null;
+    return {
+      shotId: String(shot.id ?? ""),
+      timestamp: String(shot.timestamp ?? ""),
+      profileKey,
+      profileTitle: profileKey,
+      targetYieldG: round12(shot.targetYieldG),
+      weightAtStopG: round22(weightAtStopG),
+      landedWeightG: round22(landedWeightG),
+      dripG: round22(dripG),
+      overshootG: round22(overshootG),
+      flowAtStopGs: round22(flowAtStopGs),
+      idealMultiplier: clampWeightFlowMultiplier(Math.max(0, dripG) / flowAtStopGs)
+    };
+  }
+  function fitStopModel(measurements) {
+    const recent = measurements.slice(0, STOP_TUNING_MAX_SHOTS);
+    if (recent.length < STOP_TUNING_MIN_SHOTS) return null;
+    const flows = recent.map((m) => m.flowAtStopGs);
+    const drips = recent.map((m) => m.dripG);
+    const overshoots = recent.map((m) => m.overshootG);
+    const typicalFlowGs = median2(flows);
+    const flowMinGs = Math.min(...flows);
+    const flowMaxGs = Math.max(...flows);
+    const flowSpread = flowMaxGs - flowMinGs;
+    let fitKind = "median-ratio";
+    let slope = 0;
+    let intercept = 0;
+    let rawMultiplier = median2(recent.map((m) => Math.max(0, m.dripG) / m.flowAtStopGs));
+    if (flowSpread >= STOP_TUNING_MIN_FLOW_SPREAD) {
+      const pairSlopes = [];
+      for (let i = 0; i < recent.length; i++) {
+        for (let j = i + 1; j < recent.length; j++) {
+          const df = recent[j].flowAtStopGs - recent[i].flowAtStopGs;
+          if (Math.abs(df) >= 0.05) {
+            pairSlopes.push((recent[j].dripG - recent[i].dripG) / df);
+          }
+        }
+      }
+      if (pairSlopes.length > 0) {
+        const candidateSlope = median2(pairSlopes);
+        const candidateIntercept = median2(recent.map((m) => m.dripG - candidateSlope * m.flowAtStopGs));
+        const predictedDrip = candidateIntercept + candidateSlope * typicalFlowGs;
+        if (Number.isFinite(candidateSlope) && Number.isFinite(candidateIntercept) && candidateSlope >= 0 && predictedDrip >= 0) {
+          fitKind = "flow-line";
+          slope = candidateSlope;
+          intercept = candidateIntercept;
+          rawMultiplier = predictedDrip / typicalFlowGs;
+        }
+      }
+    }
+    if (fitKind === "median-ratio") {
+      slope = rawMultiplier;
+      intercept = 0;
+    }
+    const suggestedMultiplier = clampWeightFlowMultiplier(rawMultiplier);
+    const currentMaeG = mean(overshoots.map((e) => Math.abs(e)));
+    const predictedErrors = recent.map((m) => m.dripG - suggestedMultiplier * m.flowAtStopGs);
+    const predictedMaeG = mean(predictedErrors.map((e) => Math.abs(e)));
+    const predictedImprovementG = Math.max(0, currentMaeG - predictedMaeG);
+    return {
+      fitKind,
+      shotCount: recent.length,
+      shotIds: recent.map((m) => m.shotId),
+      slope: round22(slope),
+      intercept: round22(intercept),
+      typicalFlowGs: round22(typicalFlowGs),
+      flowMinGs: round22(flowMinGs),
+      flowMaxGs: round22(flowMaxGs),
+      medianDripG: round22(median2(drips)),
+      medianOvershootG: round22(median2(overshoots)),
+      currentMaeG: round22(currentMaeG),
+      predictedMaeG: round22(predictedMaeG),
+      predictedImprovementG: round22(predictedImprovementG),
+      suggestedMultiplier
+    };
+  }
+  function sortNewestFirst(items) {
+    return items.slice().sort((a, b) => {
+      const ta = Date.parse(a.timestamp ?? "");
+      const tb = Date.parse(b.timestamp ?? "");
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
+  }
+  function suggestProfileStopTuning(input) {
+    const key = profileStopKey(input.profileTitle) ?? "";
+    const currentMultiplier = isValidWeightFlowMultiplier(input.currentMultiplier) ? round22(input.currentMultiplier) : null;
+    const savedMultiplier = isValidWeightFlowMultiplier(input.savedMultiplier) ? round22(input.savedMultiplier) : null;
+    const matching = sortNewestFirst(
+      input.shots.filter((s) => profileStopKey(s.profileTitle) === key)
+    );
+    const measured = [];
+    for (const shot of matching) {
+      const m = measureStopShot(shot);
+      if (m) measured.push(m);
+      if (measured.length >= STOP_TUNING_MAX_SHOTS) break;
+    }
+    const fit = fitStopModel(measured);
+    if (!fit) {
+      const message2 = measured.length === 0 ? `No weight-stopped shots with post-stop settling recorded yet. Need at least ${STOP_TUNING_MIN_SHOTS} shots before suggesting a look-ahead.` : `Only ${measured.length} of ${STOP_TUNING_MIN_SHOTS} weight-stopped shots recorded so far \u2014 too little data to suggest a look-ahead yet.`;
+      return {
+        status: "insufficient-data",
+        profileKey: key,
+        profileTitle: key,
+        shotCount: measured.length,
+        minShots: STOP_TUNING_MIN_SHOTS,
+        suggestedMultiplier: null,
+        savedMultiplier,
+        currentMultiplier,
+        evidence: null,
+        message: message2
+      };
+    }
+    const onTarget = currentMultiplier != null && Math.abs(currentMultiplier - fit.suggestedMultiplier) < STOP_TUNING_ON_TARGET_EPS;
+    const sign = fit.medianOvershootG > 0.05 ? "+" : "";
+    const overshootText = Math.abs(fit.medianOvershootG) < 0.05 ? "within 0.1 g of target" : `${sign}${fit.medianOvershootG.toFixed(1)} g median ${fit.medianOvershootG >= 0 ? "overshoot" : "undershoot"}`;
+    const improvementText = fit.predictedImprovementG >= 0.05 ? `Estimated error ${fit.currentMaeG.toFixed(1)} g \u2192 ${fit.predictedMaeG.toFixed(1)} g (\u2212${fit.predictedImprovementG.toFixed(1)} g).` : `Estimated error ${fit.predictedMaeG.toFixed(1)} g.`;
+    const message = `Last ${fit.shotCount} shots: ${overshootText} at ${fit.typicalFlowGs.toFixed(1)} g/s (${fit.medianDripG.toFixed(1)} g drip). ${improvementText}`;
+    return {
+      status: onTarget ? "on-target" : "ready",
+      profileKey: key,
+      profileTitle: key,
+      shotCount: fit.shotCount,
+      minShots: STOP_TUNING_MIN_SHOTS,
+      suggestedMultiplier: fit.suggestedMultiplier,
+      savedMultiplier,
+      currentMultiplier,
+      evidence: fit,
+      message
+    };
+  }
+  function summarizeStopTuning(input) {
+    const config = normalizeStopTuningConfig(input.config);
+    const activeKey = profileStopKey(input.activeProfileTitle);
+    const keys = /* @__PURE__ */ new Set();
+    if (activeKey) keys.add(activeKey);
+    for (const s of input.shots) {
+      const k = profileStopKey(s.profileTitle);
+      if (k) keys.add(k);
+    }
+    for (const k of Object.keys(config.profiles)) keys.add(k);
+    const rank = (s) => {
+      if (activeKey && s.profileKey === activeKey) return 0;
+      if (s.status === "ready") return 1;
+      if (s.status === "on-target") return 2;
+      return 3;
+    };
+    return [...keys].map(
+      (profileTitle) => suggestProfileStopTuning({
+        profileTitle,
+        shots: input.shots,
+        currentMultiplier: input.currentMultiplier,
+        savedMultiplier: config.profiles[profileTitle]?.multiplier ?? null
+      })
+    ).sort((a, b) => rank(a) - rank(b) || b.shotCount - a.shotCount || a.profileTitle.localeCompare(b.profileTitle));
+  }
+  function planManualStopApply(input) {
+    if (input.shotRunning) {
+      return { action: "block", reason: "shot-running", message: "Wait until the shot finishes before changing stop look-ahead." };
+    }
+    const valid = validateWeightFlowMultiplier(input.value);
+    if (!valid.ok) {
+      return { action: "block", reason: "out-of-bounds", message: valid.reason };
+    }
+    const prev = isValidWeightFlowMultiplier(input.currentMultiplier) ? round22(input.currentMultiplier) : null;
+    if (prev != null && Math.abs(prev - valid.value) < STOP_TUNING_DEDUPE_EPS) {
+      return { action: "skip", reason: "unchanged", value: valid.value, previousValue: prev };
+    }
+    return { action: "write", value: valid.value, previousValue: prev };
+  }
+  function planProfileStopApply(input) {
+    const config = normalizeStopTuningConfig(input.config);
+    if (!config.autoApply) return { action: "skip", reason: "disabled" };
+    if (input.shotRunning) {
+      return { action: "block", reason: "shot-running", message: "Skipped stop look-ahead update while a shot is running." };
+    }
+    const key = profileStopKey(input.profileTitle);
+    if (!key) return { action: "skip", reason: "no-profile-value" };
+    const rawEntry = input.config?.profiles?.[key];
+    if (!rawEntry && config.baselineMultiplier == null) return { action: "skip", reason: "no-profile-value" };
+    const valid = validateWeightFlowMultiplier(rawEntry ? rawEntry.multiplier : config.baselineMultiplier);
+    if (!valid.ok) return { action: "block", reason: "out-of-bounds", message: valid.reason };
+    const current = isValidWeightFlowMultiplier(input.currentMultiplier) ? round22(input.currentMultiplier) : null;
+    const known = current ?? (isValidWeightFlowMultiplier(input.lastWritten) ? round22(input.lastWritten) : null);
+    if (known != null && Math.abs(known - valid.value) < STOP_TUNING_DEDUPE_EPS) {
+      return { action: "skip", reason: "unchanged", value: valid.value, previousValue: current };
+    }
+    return { action: "write", value: valid.value, previousValue: current, profileKey: key, profileTitle: key };
+  }
+  function planStopUndo(input) {
+    if (input.shotRunning) {
+      return { action: "block", reason: "shot-running", message: "Wait until the shot finishes before undoing stop look-ahead." };
+    }
+    const valid = validateWeightFlowMultiplier(input.previousValue);
+    if (!valid.ok) {
+      return { action: "block", reason: "out-of-bounds", message: valid.reason };
+    }
+    const current = isValidWeightFlowMultiplier(input.currentMultiplier) ? round22(input.currentMultiplier) : null;
+    if (current != null && Math.abs(current - valid.value) < STOP_TUNING_DEDUPE_EPS) {
+      return { action: "skip", reason: "unchanged", value: valid.value, previousValue: current };
+    }
+    return { action: "write", value: valid.value, previousValue: current };
+  }
+  async function applyProfileStopTuning(host, input) {
+    const key = profileStopKey(input.profileTitle);
+    if (!key) return { status: "blocked", reason: "out-of-bounds", message: "Choose a profile before applying stop look-ahead." };
+    if (host.isShotRunning()) {
+      return { status: "blocked", reason: "shot-running", message: "Wait until the shot finishes before changing stop look-ahead." };
+    }
+    const valid = validateWeightFlowMultiplier(input.multiplier);
+    if (!valid.ok) return { status: "blocked", reason: "out-of-bounds", message: valid.reason };
+    const currentSettings = await host.getDecaidSettings();
+    const currentMultiplier = isValidWeightFlowMultiplier(currentSettings?.weightFlowMultiplier) ? round22(currentSettings.weightFlowMultiplier) : null;
+    const plan = planManualStopApply({
+      value: valid.value,
+      currentMultiplier,
+      shotRunning: host.isShotRunning()
+    });
+    if (plan.action === "block") return { status: "blocked", reason: plan.reason, message: plan.message };
+    const beforeConfig = normalizeStopTuningConfig(await host.getConfig());
+    const previousProfileMultiplier = beforeConfig.profiles[key]?.multiplier ?? null;
+    const now = host.now?.() ?? (/* @__PURE__ */ new Date()).toISOString();
+    let wroteDecaid = false;
+    let change = null;
+    if (plan.action === "write" && plan.previousValue != null && profileStopKey(input.loadedProfileTitle) === key) {
+      if (host.isShotRunning()) {
+        return { status: "blocked", reason: "shot-running", message: "Wait until the shot finishes before changing stop look-ahead." };
+      }
+      await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
+      wroteDecaid = true;
+      const from = plan.previousValue;
+      change = {
+        profileKey: key,
+        profileTitle: key,
+        from,
+        to: plan.value,
+        at: now,
+        mode: "manual",
+        previousProfileMultiplier
+      };
+    }
+    const config = await host.setConfig(
+      (fresh) => mergeStopTuningRecord(fresh, {
+        setProfile: { profileTitle: key, multiplier: valid.value, previousMultiplier: currentMultiplier, now },
+        ...wroteDecaid ? { captureBaseline: currentMultiplier } : {}
+      })
+    );
+    return { status: "applied", wroteDecaid, alreadySet: plan.action === "skip" && profileStopKey(input.loadedProfileTitle) === key, value: valid.value, change, config };
+  }
+  async function autoApplyProfileStopTuning(host, input) {
+    if (host.isShotRunning()) {
+      return { status: "blocked", reason: "shot-running", message: "Skipped stop look-ahead update while a shot is running." };
+    }
+    const config = normalizeStopTuningConfig(await host.getConfig());
+    if (!config.autoApply) return { status: "skipped", reason: "disabled" };
+    const key = profileStopKey(input.profileTitle);
+    if (!key || !config.profiles[key] && config.baselineMultiplier == null) return { status: "skipped", reason: "no-profile-value" };
+    const currentSettings = await host.getDecaidSettings();
+    const currentMultiplier = isValidWeightFlowMultiplier(currentSettings?.weightFlowMultiplier) ? round22(currentSettings.weightFlowMultiplier) : null;
+    const plan = planProfileStopApply({
+      profileTitle: key,
+      config,
+      currentMultiplier,
+      lastWritten: input.lastWritten,
+      shotRunning: host.isShotRunning()
+    });
+    if (plan.action === "skip") return { status: "skipped", reason: plan.reason, value: plan.value };
+    if (plan.action === "block") return { status: "blocked", reason: plan.reason, message: plan.message };
+    const from = plan.previousValue;
+    if (from == null) return { status: "skipped", reason: "decaid-unreadable" };
+    if (host.isShotRunning()) {
+      return { status: "blocked", reason: "shot-running", message: "Skipped stop look-ahead update while a shot is running." };
+    }
+    let nextConfig = config;
+    if (config.baselineMultiplier == null) {
+      nextConfig = await host.setConfig((fresh) => mergeStopTuningRecord(fresh, { captureBaseline: from }));
+    }
+    await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
+    const now = host.now?.() ?? (/* @__PURE__ */ new Date()).toISOString();
+    const change = { profileKey: key, profileTitle: key, from, to: plan.value, at: now, mode: "auto" };
+    return { status: "applied", wroteDecaid: true, value: plan.value, change, config: nextConfig };
+  }
+  async function undoStopTuningChange(host, change, opts = {}) {
+    if (host.isShotRunning()) {
+      return { status: "blocked", message: "Wait until the shot finishes before undoing stop look-ahead." };
+    }
+    const currentSettings = await host.getDecaidSettings();
+    const currentMultiplier = isValidWeightFlowMultiplier(currentSettings?.weightFlowMultiplier) ? round22(currentSettings.weightFlowMultiplier) : null;
+    const plan = planStopUndo({
+      previousValue: change.from,
+      currentMultiplier,
+      shotRunning: host.isShotRunning()
+    });
+    if (plan.action === "block") return { status: "blocked", message: plan.message };
+    if (plan.action === "write") {
+      if (host.isShotRunning()) {
+        return { status: "blocked", message: "Wait until the shot finishes before undoing stop look-ahead." };
+      }
+      await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
+    }
+    let config;
+    if (opts.restoreProfile && change.profileKey && change.mode === "manual") {
+      const prevSaved = change.previousProfileMultiplier;
+      const now = host.now?.() ?? (/* @__PURE__ */ new Date()).toISOString();
+      config = await host.setConfig(
+        (fresh) => isValidWeightFlowMultiplier(prevSaved) ? mergeStopTuningRecord(fresh, { setProfile: { profileTitle: change.profileKey, multiplier: prevSaved, now } }) : mergeStopTuningRecord(fresh, { removeProfile: change.profileKey })
+      );
+    }
+    return { status: plan.action === "write" ? "undone" : "skipped", value: plan.value, config };
+  }
   return __toCommonJS(engine_exports);
 })();
 </script>
@@ -5476,6 +6027,7 @@ function makeDemoApi() {
     nightModeEnabled: false,
     nightModeSleepTime: 1320,
     nightModeMorningTime: 420,
+    weightFlowMultiplier: 1.0,
     keepAwake: true,
     lowBatteryBrightnessLimit: true,
     chargingState: {
@@ -5487,6 +6039,7 @@ function makeDemoApi() {
       isEmergency: false,
     },
   };
+  let stopTuning = { ...CE.DEFAULT_STOP_TUNING, profiles: {} };
   let presence = { userPresenceEnabled: true, sleepTimeoutMinutes: 30 };
   const schedules = [{ id: "w1", time: "06:45", daysOfWeek: [1, 2, 3, 4, 5], enabled: true }, { id: "w2", time: "08:30", daysOfWeek: [6, 7], enabled: true }];
   let display = { brightness: 80, platformSupported: { brightness: true } };
@@ -5518,19 +6071,44 @@ function makeDemoApi() {
   };
   const onShelf = all.filter((b) => b.shelf);
   // [bag, hours ago, grind (puck resistance), rating]: each simulated through its profile.
-  const history = [[0, 2, 1.0, 8], [0, 26, 0.9, 7], [1, 5, 1.0, 9], [1, 29, 1.08, 10], [4, 50, 0.97, 8], [4, 52, 1.04, 6], [2, 74, 0.94, 7], [5, 98, 1.0, 8], [3, 120, 1.06, 9], [5, 140, 1.15, 4]];
+  // Give the first coffee's profile four weight-stopped shots (with realistic post-stop drip)
+  // so Stop-at-weight tuning shows concrete evidence in the demo, while other profiles stay below
+  // the minimum shot count to demonstrate the insufficient-data message.
+  const history = [[0, 2, 1.0, 8], [0, 26, 0.9, 7], [0, 48, 0.82, 8], [0, 70, 1.12, 7], [1, 5, 1.0, 9], [1, 29, 1.08, 10], [4, 50, 0.97, 8], [4, 52, 1.04, 6], [2, 74, 0.94, 7], [5, 98, 1.0, 8], [3, 120, 1.06, 9], [5, 140, 1.15, 4]];
   history.forEach(([bi, hoursAgo, resistance, rating], i) => {
     const b = onShelf[bi % onShelf.length], r = b.recipe;
     const recordedProfile = CE.withTemperature(clone(profileTitled(r.profileTitle)), r.tempC);
-    const points = CE.simulateShot(recordedProfile, r.yieldG, { resistance }).map((x) => ({ ...x, temp: x.temp ?? r.tempC,
+    const rawPoints = CE.simulateShot(recordedProfile, r.yieldG, { resistance }).map((x) => ({ ...x, temp: x.temp ?? r.tempC,
       groupTemp: x.temp ?? r.tempC, targetGroupTemp: x.temp ?? r.tempC, targetTemp: x.temp ?? r.tempC,
+      substate: x.w < 0.5 ? "preinfusion" : "pouring",
       scaleSampleS: x.t, scaleAgeS: 0 }));
+    // Estimate gravimetric flow near the end of pouring and append a short post-stop drip tail
+    // so stop-at-weight tuning can measure post-stop drip vs. flow in demo mode.
+    const lastPour = rawPoints.at(-1);
+    const earlier = rawPoints.findLast((pt) => lastPour.t - pt.t >= 1.0) ?? rawPoints[Math.max(0, rawPoints.length - 3)];
+    const stopFlow = Math.max(0.8, (lastPour.w - earlier.w) / Math.max(0.5, lastPour.t - earlier.t));
+    const stopWeight = Math.max(2, r.yieldG - stopFlow * 1.0);
+    const weightScale = lastPour.w > 0 ? stopWeight / lastPour.w : 1;
+    const points = rawPoints.map((pt, idx) => {
+      const prev = rawPoints[Math.max(0, idx - 1)];
+      const dt = Math.max(0.1, pt.t - prev.t);
+      const w = +(pt.w * weightScale).toFixed(2);
+      const pw = +(prev.w * weightScale).toFixed(2);
+      return { ...pt, w, weightFlow: idx === 0 ? 0 : +Math.max(0, (w - pw) / dt).toFixed(2) };
+    });
+    const dripG = +(0.3 + stopFlow * 1.38).toFixed(2);
+    const landedG = +(stopWeight + dripG).toFixed(1);
+    for (let k = 1; k <= 4; k++) {
+      const frac = k === 4 ? 1 : 1 - Math.pow(0.45, k);
+      const t = +(lastPour.t + k * 0.4).toFixed(2);
+      points.push({ ...lastPour, t, p: 0.1, f: 0, tp: 0, tf: 0, substate: "ending", w: +(stopWeight + dripG * frac).toFixed(2), weightFlow: +(dripG * 0.25 / k).toFixed(2), scaleSampleS: t, scaleAgeS: 0 });
+    }
     const secs = Math.round(points.at(-1).t);
     const generated = {
       id: `s${i}`, timestamp: new Date(Date.now() - hoursAgo * 36e5).toISOString(), beanId: b.id, batch: b.batch,
       coffee: b.info.name.value, roaster: b.info.roaster.value, profileTitle: r.profileTitle, doseG: r.doseG,
-      yieldG: r.yieldG - 0.4 + (i % 3) * 0.3, targetYieldG: r.yieldG, targetTimeS: r.targetTimeS ?? null, timeS: secs, enjoyment: rating, notes: "", taste: {},
-      profile: recordedProfile, stopReason: null, review: savedReviewOf(`s${i}`), points,
+      yieldG: landedG, targetYieldG: r.yieldG, targetTimeS: r.targetTimeS ?? null, timeS: secs, enjoyment: rating, notes: "", taste: {},
+      profile: recordedProfile, stopReason: "targetWeight", review: savedReviewOf(`s${i}`), points,
     };
     shots.push(savedReviews[`s${i}`]?.shot ? clone(savedReviews[`s${i}`].shot) : generated);
   });
@@ -5606,11 +6184,24 @@ function makeDemoApi() {
         sim.scale = sim.scaleOffset + x.w;
         sim.substate = x.w < 0.5 ? "preinfusion" : "pouring";
         sim.live = { p, f, tp: x.tp ?? 0, tf: x.tf ?? 0, t, frame: x.frame };
+        const prevW = sim.samples.at(-1)?.w ?? 0;
         const w = sim.scale - sim.scaleOffset;
-        sim.samples.push({ t, p, f, w, temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp,
+        const wf = Math.max(0, (w - prevW) / (0.1 * speed));
+        sim.samples.push({ t, p, f, w, weightFlow: +wf.toFixed(2), substate: sim.substate, temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp,
           tp: sim.live.tp, tf: sim.live.tf, frame: x.frame,
           countedVolumeMl: x.countedVolumeMl, scaleSampleS: t, scaleAgeS: 0 });
-        if (target > 0 && w >= target - 1.2) { sim.substate = "pouringDone"; return stop("idle", "targetWeight"); }
+        const mult = Number(decaidSettings.weightFlowMultiplier ?? 1.0);
+        if (target > 0 && w + wf * mult >= target) {
+          const drip = 0.3 + wf * 1.35;
+          for (let k = 1; k <= 4; k++) {
+            const frac = k === 4 ? 1 : 1 - Math.pow(0.45, k);
+            const settled = +(w + drip * frac).toFixed(2);
+            const tt = +(t + k * 0.3).toFixed(2);
+            sim.scale = sim.scaleOffset + settled;
+            sim.samples.push({ t: tt, p: 0.1, f: 0, w: settled, weightFlow: +(drip * 0.25 / k).toFixed(2), substate: "ending", temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp, tp: 0, tf: 0, frame: x.frame, countedVolumeMl: x.countedVolumeMl, scaleSampleS: tt, scaleAgeS: 0 });
+          }
+          sim.substate = "pouringDone"; return stop("idle", "targetWeight");
+        }
         if (puck.done && !manualKind(workflow.profile)) { sim.substate = "pouringDone"; return stop("idle", "machineEnded"); }
         if (t > 120) { sim.substate = "pouringDone"; return stop("idle", "machineEnded"); }
       } else if (state === "steam") {
@@ -5830,6 +6421,14 @@ function makeDemoApi() {
     resetRecipes: async () => {}, // prefs.set above already recomputes every coffee
     favourites: { get: async () => favourites.slice(), set: async (slot, fav) => { const empty = favourites.findIndex((x) => x == null); favourites[slot ?? (empty < 0 ? favourites.length : empty)] = fav; return favourites.slice(); } },
     presets: { get: async () => clone(presets), set: async (p) => { presets = clone(p); return presets; } },
+    stopTuning: {
+      get: async () => clone(stopTuning),
+      set: async (patch) => {
+        const next = typeof patch === "function" ? patch(clone(stopTuning)) : CE.mergeStopTuningRecord(stopTuning, patch);
+        stopTuning = CE.normalizeStopTuningConfig(next);
+        return clone(stopTuning);
+      },
+    },
     maintenance: {
       get: async () => {
         const since = Date.parse(maintenance.lastBackflush || 0);
@@ -5864,6 +6463,10 @@ function makeDemoApi() {
       decaidSettings: {
         get: async () => clone(decaidSettings),
         set: async (p) => {
+          if (p && "weightFlowMultiplier" in p) {
+            const valid = CE.validateWeightFlowMultiplier(p.weightFlowMultiplier);
+            if (!valid.ok) throw new Error(valid.reason);
+          }
           decaidSettings = { ...decaidSettings, ...p };
           if (decaidSettings.chargingState) {
             decaidSettings.chargingState = {
@@ -6015,7 +6618,7 @@ document.addEventListener("click", (ev) => {
   }
 }, true);
 function pendingButton(btn) {
-  return btn.matches('#loadBtn, #confirmFinish, #confirmBag, #confirmLeft, #saveBean, #useProfile, #askAgain, #reviewShot, #reviewDetail, #pinShot, #pinDetail, #clearRef, #favClear, #favSave, #favUpdate, #savePresets, #addWake, #doneBackflush, #doneDescale, [data-act], [data-brew], [data-use], [data-del]') || !!btn.closest('#view-settings');
+  return btn.matches('#loadBtn, #confirmFinish, #confirmBag, #confirmLeft, #saveBean, #useProfile, #askAgain, #reviewShot, #reviewDetail, #pinShot, #pinDetail, #clearRef, #favClear, #favSave, #favUpdate, #savePresets, #addWake, #doneBackflush, #doneDescale, [data-act], [data-brew], [data-use], [data-del], [data-stop-apply], [data-stop-undo], [data-stop-clear]') || !!btn.closest('#view-settings');
 }
 const PENDING = new Map();
 let pendingSeq = 0;
@@ -6397,7 +7000,7 @@ function makeLiveApi(conn) {
   const WORKFLOW_SETTINGS = ["steamSettings", "hotWaterData", "rinseData"];
   const pickSettings = (o) => Object.fromEntries(WORKFLOW_SETTINGS.filter((k) => o?.[k]).map((k) => [k, o[k]]));
 
-  let heartbeatAt = 0, settingsRequests = Promise.resolve(), configRefresh = null;
+  let heartbeatAt = 0, settingsRequests = Promise.resolve(), stopTuningRequests = Promise.resolve(), configRefresh = null;
   const withFreshSettings = (update) => {
     const request = settingsRequests.then(async () => {
       const fresh = await kvGet("settings", {});
@@ -6775,6 +7378,19 @@ function makeLiveApi(conn) {
       },
     },
     presets: { get: () => kvGet("presets", E.DEFAULT_PRESETS), set: async (p) => { await kvSet("presets", p); return p; } },
+    stopTuning: {
+      async get() { return E.normalizeStopTuningConfig(await kvGet("stopTuning", E.DEFAULT_STOP_TUNING)); },
+      set(patch) {
+        const request = stopTuningRequests.then(async () => {
+          const fresh = E.normalizeStopTuningConfig(await kvGet("stopTuning", E.DEFAULT_STOP_TUNING));
+          const updated = E.normalizeStopTuningConfig(typeof patch === "function" ? await patch(fresh) : E.mergeStopTuningRecord(fresh, patch));
+          await kvSet("stopTuning", updated);
+          return updated;
+        });
+        stopTuningRequests = request.catch(() => {});
+        return request;
+      },
+    },
     maintenance: {
       async get() {
         const m = { ...E.DEFAULT_MAINTENANCE, ...(await kvGet("maintenance", {})) };
@@ -6903,6 +7519,7 @@ const S = {
   link: { connected: null, error: null }, // from Decaid's ws/v1/devices; null until it says
   prefs: {}, favourites: [], presets: null, maint: null,
   appSettings: null, // S.api.settings, once read
+  stopTuning: null, stopTuneLastChange: null, stopTuneLastWritten: null, decaidWeightFlowMultiplier: null,
   live: [], ghost: null, lastShotId: null, opStart: 0, opKind: null, starting: null,
   catalog: null, ranking: null, ghc: local.get("ghc", false), saver: local.get("saver", true), holdWake: local.get("holdWake", false), chime: local.get("chime", false),
   shots: [], selShot: null, cmpShot: null, reviewPending: new Set(), afterViewToken: 0,
@@ -7443,6 +8060,7 @@ async function loadNow(silent, queued) {
     S.loaded = S.next === n && S.current === b && JSON.stringify(n) === draft;
     if (S.loaded) { n.profileShape = S.loadedRecipe.profileShape; saveBrewChoice(); }
     renderNextShot();
+    await maybeAutoApplyStopTuning(n.profileTitle);
     if (!silent) toast(`Loaded ${n.profileTitle}: ${n.doseG} g → ${n.yieldG} g at ${n.tempC} °C`);
     return S.loaded;
   } catch (e) { toast(`Couldn't load the recipe: ${failText(e)}`); return false; }
@@ -9453,7 +10071,8 @@ function renderShotDetail() {
     ${s.manual ? "" : tasteScalesHtml(s.taste, { sourBitter: "detailSb", body: "detailBody" })}
     <div class="row">${bean ? `<button class="btn" id="pinDetail">${bean.bestShotId === s.id ? "Remove as reference" : "Make this the reference shot"}</button>` : ""}<span class="muted small">Uploads to Visualizer through Decaid's Visualizer plugin (Settings).</span></div>
     <div class="row"><button class="btn primary" id="reviewDetail">${s.review ? "Review again" : "Review shot"}</button></div>
-    <div id="detailReview">${reviewHtml(s.review, s)}</div>`;
+    <div id="detailReview">${reviewHtml(s.review, s)}</div>
+    <div id="detailStopTune">${shotStopTuningHtml(s)}</div>`;
   detail.scrollTop = changedShot ? 0 : scrollTop;
   requestAnimationFrame(() => drawChart($("#detailChart"), s.points, { maxT: Math.max(40, Math.ceil(Math.max(s.timeS || 0, c?.timeS || 0) / 10) * 10), maxW: Math.max(50, (s.yieldG || 36) + 10), ghost: c?.points }));
   bindStars($("#detailStars"), s.enjoyment, async (n) => {
@@ -9472,6 +10091,181 @@ function renderShotDetail() {
   bindReviewButton(s, { buttonSel: "#reviewDetail", boxSel: "#detailReview", isCurrent: () => S.selShot === s.id });
   const pin = $("#pinDetail");
   if (pin) pin.onclick = async () => { if (await setReference(bean, bean.bestShotId === s.id ? null : s.id)) renderShotList(); };
+  wireShotStopTuning(s);
+}
+
+/* ================= stop-at-weight tuning ================= */
+const fmtLookahead = (v) => (E.isValidWeightFlowMultiplier(v) ? `${Number(v).toFixed(2)} s` : "–");
+function stopTuningHost() {
+  return {
+    getDecaidSettings: () => S.api.machine.decaidSettings?.get().catch(() => null) ?? Promise.resolve(null),
+    setDecaidSettings: (patch) => S.api.machine.decaidSettings.set(patch),
+    getConfig: () => S.api.stopTuning?.get() ?? Promise.resolve(E.DEFAULT_STOP_TUNING),
+    setConfig: (updater) => S.api.stopTuning.set(updater),
+    isShotRunning: () => shotRunning(),
+  };
+}
+async function ensureStopTuningState() {
+  if (!S.api?.stopTuning || !S.api?.machine?.decaidSettings) return;
+  const [cfg, ds] = await Promise.all([
+    S.api.stopTuning.get().catch(() => S.stopTuning ?? E.DEFAULT_STOP_TUNING),
+    S.api.machine.decaidSettings.get().catch(() => null),
+  ]);
+  S.stopTuning = E.normalizeStopTuningConfig(cfg);
+  if (E.isValidWeightFlowMultiplier(ds?.weightFlowMultiplier)) S.decaidWeightFlowMultiplier = ds.weightFlowMultiplier;
+}
+async function applyStopTuningValue(profileTitle, multiplier, onUpdated) {
+  try {
+    const res = await E.applyProfileStopTuning(stopTuningHost(), { profileTitle, multiplier: Number(multiplier), loadedProfileTitle: S.loaded ? S.loadedRecipe?.profileTitle : null });
+    if (res.status === "blocked") { toast(res.message); return false; }
+    if (res.status === "applied") {
+      S.stopTuning = res.config;
+      if (res.wroteDecaid) { S.decaidWeightFlowMultiplier = res.value; S.stopTuneLastWritten = res.value; }
+      if (res.change) {
+        S.stopTuneLastChange = res.change;
+        toast(`Stop look-ahead set to ${fmtLookahead(res.value)} (was ${fmtLookahead(res.change.from)})`, {
+          action: { label: "Undo", run: () => undoStopTuning(res.change, { restoreProfile: true }) },
+        });
+      } else if (res.alreadySet) {
+        toast(`Saved ${fmtLookahead(res.value)} for ${profileTitle} (already set on Decaid)`);
+      } else {
+        toast(`Saved ${fmtLookahead(res.value)} for ${profileTitle}. Decaid gets it when this profile is loaded with auto-apply on, or tap Apply once it is loaded.`);
+      }
+      onUpdated?.();
+      return true;
+    }
+    return false;
+  } catch (e) {
+    toast(`Couldn't update stop look-ahead: ${failText(e)}`);
+    return false;
+  }
+}
+async function undoStopTuning(change = S.stopTuneLastChange, opts = {}) {
+  if (!change) return false;
+  try {
+    const res = await E.undoStopTuningChange(stopTuningHost(), change, opts);
+    if (res.status === "blocked") { toast(res.message); return false; }
+    S.decaidWeightFlowMultiplier = res.value ?? change.from;
+    S.stopTuneLastWritten = res.value ?? change.from;
+    if (res.config) S.stopTuning = res.config;
+    if (S.stopTuneLastChange === change) S.stopTuneLastChange = null;
+    toast(`Restored stop look-ahead to ${fmtLookahead(change.from)}`);
+    if (!$("#view-settings").hidden) void renderSettings();
+    if (!$("#view-shots").hidden && S.selShot) renderShotDetail();
+    return true;
+  } catch (e) {
+    toast(`Couldn't undo stop look-ahead: ${failText(e)}`);
+    return false;
+  }
+}
+async function maybeAutoApplyStopTuning(profileTitle) {
+  if (!profileTitle || !S.api?.stopTuning || !S.api?.machine?.decaidSettings || shotRunning()) return;
+  try {
+    const res = await E.autoApplyProfileStopTuning(stopTuningHost(), { profileTitle, lastWritten: S.stopTuneLastWritten });
+    if (res.status === "applied" && res.wroteDecaid && res.change) {
+      S.stopTuning = res.config;
+      S.decaidWeightFlowMultiplier = res.value;
+      S.stopTuneLastWritten = res.value;
+      S.stopTuneLastChange = res.change;
+      toast(`Stop look-ahead for ${profileTitle}: ${fmtLookahead(res.value)} (was ${fmtLookahead(res.change.from)})`, {
+        action: { label: "Undo", run: () => undoStopTuning(res.change, { restoreProfile: false }) },
+      });
+    }
+  } catch {}
+}
+function stopTuningUndoHtml(change = S.stopTuneLastChange) {
+  if (!change) return "";
+  const label = change.profileTitle ? ` for ${esc(change.profileTitle)}` : "";
+  return `<div class="stop-tune-undo" id="stopTuneUndoBanner">
+    <span class="small">Changed look-ahead to <strong class="num">${fmtLookahead(change.to)}</strong> from <span class="num">${fmtLookahead(change.from)}</span>${label}.</span>
+    <button type="button" class="btn small" data-stop-undo="1" ${shotRunning() ? "disabled" : ""}>Undo</button>
+  </div>`;
+}
+function stopTuningRowHtml(item) {
+  const pill = item.status === "insufficient-data"
+    ? `<span class="pill plain">${item.shotCount}/${item.minShots} shots</span>`
+    : item.status === "on-target"
+      ? `<span class="pill good">On target · ${fmtLookahead(item.suggestedMultiplier)}</span>`
+      : `<span class="pill accent">Suggested ${fmtLookahead(item.suggestedMultiplier)}</span>`;
+  const savedNote = item.savedMultiplier != null ? `<span class="muted small">Saved for this profile: <span class="num">${fmtLookahead(item.savedMultiplier)}</span></span>` : "";
+  const actions = [];
+  if (item.status === "ready" && item.suggestedMultiplier != null) {
+    actions.push(`<button type="button" class="btn small primary" data-stop-apply="${esc(item.profileTitle)}" data-stop-val="${item.suggestedMultiplier}" ${shotRunning() ? "disabled" : ""}>Apply ${fmtLookahead(item.suggestedMultiplier)}</button>`);
+  } else if (item.status === "on-target" && item.suggestedMultiplier != null && (item.savedMultiplier == null || Math.abs(item.savedMultiplier - item.suggestedMultiplier) >= 0.005)) {
+    actions.push(`<button type="button" class="btn small" data-stop-apply="${esc(item.profileTitle)}" data-stop-val="${item.suggestedMultiplier}" ${shotRunning() ? "disabled" : ""}>Save ${fmtLookahead(item.suggestedMultiplier)}</button>`);
+  }
+  if (item.savedMultiplier != null) {
+    actions.push(`<button type="button" class="btn small ghost" data-stop-clear="${esc(item.profileTitle)}">Forget</button>`);
+  }
+  return `<div class="stop-tune-item" data-stop-profile="${esc(item.profileTitle)}">
+    <div class="stop-tune-head"><span class="stop-tune-name">${esc(item.profileTitle)}</span>${pill}</div>
+    <p class="muted small">${esc(item.message)}</p>
+    ${savedNote}
+    ${actions.length ? `<div class="stop-tune-actions">${actions.join("")}</div>` : ""}
+  </div>`;
+}
+function stopTuningCardHtml({ decaidSettings, config, shots }) {
+  const current = E.isValidWeightFlowMultiplier(decaidSettings?.weightFlowMultiplier) ? decaidSettings.weightFlowMultiplier : null;
+  const rows = E.summarizeStopTuning({
+    shots,
+    config,
+    currentMultiplier: current,
+    activeProfileTitle: S.next?.profileTitle ?? null,
+  });
+  return `<div class="panel stack" data-stop-tuning-card><h2>Stop-at-weight tuning</h2>
+    <div class="stack" id="stopTuningCard">
+      <p class="muted small">Measures post-stop drip versus flow from shots that stopped at a target weight and suggests Decaid's look-ahead per profile. Estimated errors reflect the look-ahead that was active when each shot ran.</p>
+      <div class="set-row first"><span>Current look-ahead<span class="hint">Decaid weightFlowMultiplier · safe range ${E.STOP_LOOKAHEAD_MIN.toFixed(2)}–${E.STOP_LOOKAHEAD_MAX.toFixed(2)} s</span></span><span class="num" id="stopTuneCurrent">${fmtLookahead(current)}</span></div>
+      <div class="set-row"><span>Auto-apply on profile load<span class="hint">Off by default. Writes a profile's saved look-ahead to Decaid when loaded. Never writes while a shot is running</span></span>${sw("sStopAuto", config.autoApply === true)}</div>
+      ${stopTuningUndoHtml()}
+      <div class="stop-tune-list" id="stopTuneList">${rows.length ? rows.map(stopTuningRowHtml).join("") : '<p class="muted small">No profiles with recorded shots yet.</p>'}</div>
+    </div>
+  </div>`;
+}
+function wireStopTuningActions(root, onRefresh) {
+  if (!root) return;
+  $$("[data-stop-apply]", root).forEach((b) => (b.onclick = () => applyStopTuningValue(b.dataset.stopApply, Number(b.dataset.stopVal), onRefresh)));
+  $$("[data-stop-undo]", root).forEach((b) => (b.onclick = () => undoStopTuning(S.stopTuneLastChange, { restoreProfile: S.stopTuneLastChange?.mode === "manual" })));
+  $$("[data-stop-clear]", root).forEach((b) => (b.onclick = async () => {
+    const title = b.dataset.stopClear;
+    if (await attempt("forget the saved look-ahead", async () => {
+      S.stopTuning = await S.api.stopTuning.set((fresh) => E.mergeStopTuningRecord(fresh, { removeProfile: title }));
+    })) {
+      toast(`Cleared saved look-ahead for ${title}`);
+      onRefresh?.();
+    }
+  }));
+}
+function shotStopTuningHtml(shot) {
+  if (!shot || shot.stopReason !== "targetWeight" || !shot.profileTitle) return "";
+  const config = E.normalizeStopTuningConfig(S.stopTuning);
+  const current = E.isValidWeightFlowMultiplier(S.decaidWeightFlowMultiplier) ? S.decaidWeightFlowMultiplier : null;
+  const item = E.suggestProfileStopTuning({
+    profileTitle: shot.profileTitle,
+    shots: S.shots,
+    currentMultiplier: current,
+    savedMultiplier: config.profiles[shot.profileTitle]?.multiplier ?? null,
+  });
+  const showUndo = S.stopTuneLastChange && S.stopTuneLastChange.profileTitle === shot.profileTitle;
+  return `<div class="stop-tune-box">
+    <div class="stop-tune-head"><span class="label">Stop-at-weight look-ahead</span>${item.status === "ready" ? `<span class="pill accent">Suggested ${fmtLookahead(item.suggestedMultiplier)}</span>` : item.status === "on-target" ? `<span class="pill good">On target · ${fmtLookahead(item.suggestedMultiplier)}</span>` : `<span class="pill plain">${item.shotCount}/${item.minShots} shots</span>`}</div>
+    <p class="small muted">${esc(item.message)}</p>
+    ${item.status === "ready" && item.suggestedMultiplier != null ? `<div class="stop-tune-actions"><button type="button" class="btn small primary" data-stop-apply="${esc(item.profileTitle)}" data-stop-val="${item.suggestedMultiplier}" ${shotRunning() ? "disabled" : ""}>Apply ${fmtLookahead(item.suggestedMultiplier)}</button></div>` : ""}
+    ${showUndo ? stopTuningUndoHtml(S.stopTuneLastChange) : ""}
+  </div>`;
+}
+function wireShotStopTuning(shot) {
+  const box = $("#detailStopTune");
+  if (!box || !shot || shot.stopReason !== "targetWeight") return;
+  wireStopTuningActions(box, () => { if (S.selShot === shot.id) renderShotDetail(); });
+  if (S.stopTuning == null || S.decaidWeightFlowMultiplier == null) {
+    ensureStopTuningState().then(() => {
+      if (S.selShot === shot.id && $("#detailStopTune")) {
+        $("#detailStopTune").innerHTML = shotStopTuningHtml(shot);
+        wireStopTuningActions($("#detailStopTune"), () => { if (S.selShot === shot.id) renderShotDetail(); });
+      }
+    }).catch(() => {});
+  }
 }
 
 /* ================= skin updates & Decaid power/scale settings ================= */
@@ -9814,7 +10608,7 @@ async function renderSettings() {
   const el = $("#settings");
   el.innerHTML = `<p class="muted">Loading…</p>`;
   const m = S.api.machine;
-  const [wf, ms, ds, pres, scheds, disp, plugins, maint] = await Promise.all([
+  const [wf, ms, ds, pres, scheds, disp, plugins, maint, stopTuneCfg, tuneShots] = await Promise.all([
     m.workflowSettings.get().catch(() => null),
     m.settings.get().catch(() => null),
     m.decaidSettings.get().catch(() => null),
@@ -9823,10 +10617,16 @@ async function renderSettings() {
     m.display.get().catch(() => null),
     m.plugins().catch(() => []),
     S.api.maintenance.get().catch(() => null),
+    S.api.stopTuning?.get().catch(() => E.DEFAULT_STOP_TUNING) ?? Promise.resolve(E.DEFAULT_STOP_TUNING),
+    (S.shots.length >= 10 ? Promise.resolve(S.shots) : S.api.shots(20).catch(() => S.shots)),
     S.api.refreshConfig?.().catch(() => null),
     initSkinVersion().catch(() => null),
   ]);
   S.maint = maint;
+  S.stopTuning = E.normalizeStopTuningConfig(stopTuneCfg);
+  if (E.isValidWeightFlowMultiplier(ds?.weightFlowMultiplier)) {
+    S.decaidWeightFlowMultiplier = ds.weightFlowMultiplier;
+  }
   const p = S.prefs, theme = local.get("theme", "auto");
   applyAppSettings(await S.api.settings.get().catch(() => S.appSettings));
   const ai = { enabled: S.appSettings?.aiEnabled !== false }, grind = grindSettings();
@@ -9863,6 +10663,8 @@ async function renderSettings() {
   </div>
 
   ${decaidPowerCardHtml(ds)}
+
+  ${stopTuningCardHtml({ decaidSettings: ds, config: S.stopTuning, shots: tuneShots || [] })}
 
   <div class="panel stack"><h2>Sleep and wake</h2>
     ${pres ? `<div class="set-row first"><span>Sleep when idle</span>${sw("sPresence", pres.userPresenceEnabled)}</div>
@@ -9990,6 +10792,14 @@ async function renderSettings() {
   const flip = (el) => () => { el.checked = !el.checked; };
   const usb = $("#sUsb"); if (usb) usb.onchange = async (e) => { if (await attempt("save USB charging", () => m.settings.set({ usb: e.target.checked ? "enable" : "disable" }), flip(e.target))) toast("Saved"); };
   const pr = $("#sPresence"); if (pr) pr.onchange = async (e) => { if (await attempt("save sleep when idle", () => m.presence.set({ userPresenceEnabled: e.target.checked }), flip(e.target))) toast("Saved"); };
+  const stopAuto = $("#sStopAuto");
+  if (stopAuto) stopAuto.onchange = async (e) => {
+    const next = e.target.checked;
+    if (await attempt("save stop-tuning auto-apply", async () => {
+      S.stopTuning = await S.api.stopTuning.set((fresh) => E.mergeStopTuningRecord(fresh, { autoApply: next }));
+    }, flip(e.target))) toast(next ? "Auto-apply on profile load is on" : "Auto-apply on profile load is off");
+  };
+  wireStopTuningActions($("#stopTuningCard"), () => { if (!$("#view-settings").hidden) void renderSettings(); });
   $("#sHoldWake").onchange = (e) => { S.holdWake = e.target.checked; local.set("holdWake", S.holdWake); if (!$("#saver").hidden) tickSaver(); };
   $("#sChime").onchange = (e) => { S.chime = e.target.checked; local.set("chime", S.chime); if (S.chime) playChime(); };
   $("#sSaver").onchange = (e) => { S.saver = e.target.checked; local.set("saver", S.saver); updateSaver(); };

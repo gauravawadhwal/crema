@@ -29,6 +29,7 @@ var CremaEngine = (() => {
     DEFAULT_MAINTENANCE: () => DEFAULT_MAINTENANCE,
     DEFAULT_PRESETS: () => DEFAULT_PRESETS,
     DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
+    DEFAULT_STOP_TUNING: () => DEFAULT_STOP_TUNING,
     GRINDER_NAME_LIMIT: () => GRINDER_NAME_LIMIT,
     GRIND_STEPS: () => GRIND_STEPS,
     MIN_GRINDER_STEP: () => MIN_GRINDER_STEP,
@@ -39,16 +40,26 @@ var CremaEngine = (() => {
     REVIEW_POINT_LIMIT: () => REVIEW_POINT_LIMIT,
     SCALE_POWER_MODES: () => SCALE_POWER_MODES,
     SHOT_REVIEW_VERSION: () => SHOT_REVIEW_VERSION,
+    STOP_LOOKAHEAD_DEFAULT: () => STOP_LOOKAHEAD_DEFAULT,
+    STOP_LOOKAHEAD_MAX: () => STOP_LOOKAHEAD_MAX,
+    STOP_LOOKAHEAD_MIN: () => STOP_LOOKAHEAD_MIN,
+    STOP_LOOKAHEAD_STEP: () => STOP_LOOKAHEAD_STEP,
+    STOP_TUNING_MAX_SHOTS: () => STOP_TUNING_MAX_SHOTS,
+    STOP_TUNING_MIN_SHOTS: () => STOP_TUNING_MIN_SHOTS,
     WAKE_UPDATE_COOLDOWN_MS: () => WAKE_UPDATE_COOLDOWN_MS,
     adoptPatch: () => adoptPatch,
     afterStartSent: () => afterStartSent,
     analyzeShot: () => analyzeShot,
+    applyProfileStopTuning: () => applyProfileStopTuning,
+    autoApplyProfileStopTuning: () => autoApplyProfileStopTuning,
     bagRemaining: () => bagRemaining,
     baseline: () => baseline,
     beanTraits: () => beanTraits,
+    clampWeightFlowMultiplier: () => clampWeightFlowMultiplier,
     classifySkinUpdate: () => classifySkinUpdate,
     compareVersions: () => compareVersions,
     findProfile: () => findProfile,
+    fitStopModel: () => fitStopModel,
     formatActiveProvider: () => formatActiveProvider,
     formatChainProvider: () => formatChainProvider,
     formatChargingState: () => formatChargingState,
@@ -61,16 +72,24 @@ var CremaEngine = (() => {
     inferRoast: () => inferRoast,
     isNewerVersion: () => isNewerVersion,
     isStarting: () => isStarting,
+    isValidWeightFlowMultiplier: () => isValidWeightFlowMultiplier,
     loadDecision: () => loadDecision,
+    measureStopShot: () => measureStopShot,
     mergeRecord: () => mergeRecord,
+    mergeStopTuningRecord: () => mergeStopTuningRecord,
     minutesToTime: () => minutesToTime,
     near: () => near,
+    normalizeStopTuningConfig: () => normalizeStopTuningConfig,
     outlineProfile: () => outlineProfile,
     parseSemver: () => parseSemver,
     plainError: () => plainError,
     planAt: () => planAt,
+    planManualStopApply: () => planManualStopApply,
+    planProfileStopApply: () => planProfileStopApply,
+    planStopUndo: () => planStopUndo,
     productImageMessage: () => productImageMessage,
     profileCurve: () => profileCurve,
+    profileStopKey: () => profileStopKey,
     pruneNewRows: () => pruneNewRows,
     rankProfiles: () => rankProfiles,
     recipeMatches: () => recipeMatches,
@@ -104,13 +123,17 @@ var CremaEngine = (() => {
     stepTimes: () => stepTimes,
     stopReason: () => stopReason,
     strip: () => strip,
+    suggestProfileStopTuning: () => suggestProfileStopTuning,
     suggestRecipe: () => suggestRecipe,
     summarizeReviewTrace: () => summarizeReviewTrace,
+    summarizeStopTuning: () => summarizeStopTuning,
     timeToMinutes: () => timeToMinutes,
     toPastShot: () => toPastShot,
     trackNewRows: () => trackNewRows,
+    undoStopTuningChange: () => undoStopTuningChange,
     validGrinder: () => validGrinder,
     validateDecaidSetting: () => validateDecaidSetting,
+    validateWeightFlowMultiplier: () => validateWeightFlowMultiplier,
     waitingForRecipe: () => waitingForRecipe,
     withTemperature: () => withTemperature
   });
@@ -1311,13 +1334,13 @@ var CremaEngine = (() => {
     const readings = points.map(select).filter((x) => x != null);
     const pairs = intervals(points, (p) => [select(p)], first.t, last.t);
     const covered = coverage(pairs);
-    const mean = covered ? pairs.reduce((sum, { a, b, dt }) => sum + dt * (a[0] + b[0]) / 2, 0) / covered : null;
+    const mean2 = covered ? pairs.reduce((sum, { a, b, dt }) => sum + dt * (a[0] + b[0]) / 2, 0) / covered : null;
     const value = readings.length ? {
       entry: roundedReading(select(first)),
       last: roundedReading(select(last)),
       min: rounded(Math.min(...readings)),
       max: rounded(Math.max(...readings)),
-      timeWeightedMean: mean == null ? null : rounded(mean)
+      timeWeightedMean: mean2 == null ? null : rounded(mean2)
     } : null;
     return { ...evidence(value, "recorded", readings.length ? coverageReason(covered, last.t - first.t) : "no_valid_readings"), coveredS: rounded(covered) };
   }
@@ -3349,10 +3372,10 @@ var CremaEngine = (() => {
   }
   function highFlowSentence(phase) {
     const hold = phase.steadyHold;
-    const mean = hold.value;
+    const mean2 = hold.value;
     const peak = phase.pressureCrest.value;
     const droop = phase.pressureDroopAtHeldFlowBar.value;
-    const first = `Inlet flow averaged ${mean.meanResponse.toFixed(1)} mL/s against the ${mean.meanCommand.toFixed(1)} mL/s target over ${hold.coveredS.toFixed(1)} s`;
+    const first = `Inlet flow averaged ${mean2.meanResponse.toFixed(1)} mL/s against the ${mean2.meanCommand.toFixed(1)} mL/s target over ${hold.coveredS.toFixed(1)} s`;
     const pressure2 = peak ? `, with pressure peaking at ${peak.pressureBar.toFixed(1)} bar` : "";
     const late = droop != null && droop >= 0.2 ? ` and easing by ${droop.toFixed(1)} bar late` : "";
     return `${first}${pressure2}${late}.`;
@@ -4210,6 +4233,527 @@ var CremaEngine = (() => {
       parts.push(NIGHT_PHASE_LABEL[s.currentPhase]);
     }
     return parts.join(" \xB7 ");
+  }
+
+  // server/control/stop-tuning.ts
+  var STOP_LOOKAHEAD_DEFAULT = 1;
+  var STOP_LOOKAHEAD_MIN = 0;
+  var STOP_LOOKAHEAD_MAX = 3;
+  var STOP_LOOKAHEAD_STEP = 0.05;
+  var STOP_TUNING_MIN_SHOTS = 3;
+  var STOP_TUNING_MAX_SHOTS = 8;
+  var STOP_TUNING_MIN_FLOW_SPREAD = 0.5;
+  var STOP_TUNING_DEDUPE_EPS = 5e-3;
+  var STOP_TUNING_ON_TARGET_EPS = 0.04;
+  var MIN_FLOW_GS = 0.2;
+  var MAX_FLOW_GS = 12;
+  var MIN_DRIP_G = -0.5;
+  var MAX_DRIP_G = 15;
+  var MAX_ABS_OVERSHOOT_G = 15;
+  var DEFAULT_STOP_TUNING = {
+    autoApply: false,
+    profiles: {},
+    baselineMultiplier: null
+  };
+  var roundTo = (n, step) => Math.round(n / step) * step;
+  var round22 = (n) => Math.round(n * 100) / 100;
+  var round12 = (n) => Math.round(n * 10) / 10;
+  function median2(values) {
+    const sorted = values.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+  function mean(values) {
+    return values.reduce((acc, v) => acc + v, 0) / values.length;
+  }
+  function profileStopKey(profileTitle) {
+    const clean = String(profileTitle ?? "").trim();
+    return clean ? clean : null;
+  }
+  function isValidWeightFlowMultiplier(value) {
+    return typeof value === "number" && Number.isFinite(value) && value >= STOP_LOOKAHEAD_MIN && value <= STOP_LOOKAHEAD_MAX;
+  }
+  function validateWeightFlowMultiplier(value) {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return { ok: false, reason: `Stop look-ahead must be a finite number between ${STOP_LOOKAHEAD_MIN.toFixed(2)} and ${STOP_LOOKAHEAD_MAX.toFixed(2)} s.` };
+    }
+    if (value < STOP_LOOKAHEAD_MIN || value > STOP_LOOKAHEAD_MAX) {
+      return { ok: false, reason: `Stop look-ahead ${value} s is outside the safe range (${STOP_LOOKAHEAD_MIN.toFixed(2)}\u2013${STOP_LOOKAHEAD_MAX.toFixed(2)} s).` };
+    }
+    return { ok: true, value: round22(value) };
+  }
+  function clampWeightFlowMultiplier(value) {
+    if (!Number.isFinite(value)) return STOP_LOOKAHEAD_DEFAULT;
+    const clamped = Math.max(STOP_LOOKAHEAD_MIN, Math.min(STOP_LOOKAHEAD_MAX, value));
+    return round22(Math.max(STOP_LOOKAHEAD_MIN, Math.min(STOP_LOOKAHEAD_MAX, roundTo(clamped, STOP_LOOKAHEAD_STEP))));
+  }
+  function normalizeStopTuningConfig(raw) {
+    const obj = raw && typeof raw === "object" ? raw : {};
+    const autoApply = obj.autoApply === true;
+    const profiles = {};
+    const rawProfiles = obj.profiles && typeof obj.profiles === "object" ? obj.profiles : {};
+    for (const [k, v] of Object.entries(rawProfiles)) {
+      const key = profileStopKey(k);
+      if (!key || !v || typeof v !== "object") continue;
+      const entry = v;
+      const valid = validateWeightFlowMultiplier(entry.multiplier);
+      if (!valid.ok) continue;
+      const prevValid = entry.previousMultiplier != null ? validateWeightFlowMultiplier(entry.previousMultiplier) : null;
+      profiles[key] = {
+        multiplier: valid.value,
+        updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
+        ...prevValid?.ok ? { previousMultiplier: prevValid.value } : {}
+      };
+    }
+    const baseline2 = obj.baselineMultiplier != null ? validateWeightFlowMultiplier(obj.baselineMultiplier) : null;
+    return { autoApply, profiles, baselineMultiplier: baseline2?.ok ? baseline2.value : null };
+  }
+  function mergeStopTuningRecord(fresh, patch) {
+    const base = normalizeStopTuningConfig(fresh);
+    const profiles = { ...base.profiles };
+    if (patch.setProfile) {
+      const key = profileStopKey(patch.setProfile.profileTitle);
+      const valid = validateWeightFlowMultiplier(patch.setProfile.multiplier);
+      if (key && valid.ok) {
+        const prev = patch.setProfile.previousMultiplier != null ? validateWeightFlowMultiplier(patch.setProfile.previousMultiplier) : null;
+        profiles[key] = {
+          multiplier: valid.value,
+          updatedAt: patch.setProfile.now ?? (/* @__PURE__ */ new Date()).toISOString(),
+          ...prev?.ok ? { previousMultiplier: prev.value } : {}
+        };
+      }
+    }
+    if (patch.removeProfile) {
+      const key = profileStopKey(patch.removeProfile);
+      if (key) delete profiles[key];
+    }
+    const merged = normalizeStopTuningConfig(mergeRecord(base, {
+      ...patch.autoApply !== void 0 ? { autoApply: patch.autoApply } : {},
+      profiles
+    }));
+    const capture = patch.captureBaseline != null ? validateWeightFlowMultiplier(patch.captureBaseline) : null;
+    return { ...merged, baselineMultiplier: base.baselineMultiplier ?? (capture?.ok ? capture.value : null) };
+  }
+  var ACTIVE_SUBSTATES = /* @__PURE__ */ new Set(["pouring", "preinfusion"]);
+  var ENDED_SUBSTATES = /* @__PURE__ */ new Set(["ending", "pouringdone", "stopping", "idle"]);
+  function isFiniteNum(v) {
+    return typeof v === "number" && Number.isFinite(v);
+  }
+  function findStopSignal(points) {
+    if (points.length < 2) return null;
+    let lastActiveIdx = -1;
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      const sub = typeof pt.substate === "string" ? pt.substate.trim().toLowerCase() : "";
+      if (ACTIVE_SUBSTATES.has(sub)) {
+        if (isFiniteNum(pt.w)) lastActiveIdx = i;
+      } else if (lastActiveIdx >= 0 && sub && ENDED_SUBSTATES.has(sub)) {
+        return { stopIdx: lastActiveIdx, hasTail: i < points.length };
+      }
+    }
+    let hadActivePump = false;
+    let lastPumpActiveIdx = -1;
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      const p = isFiniteNum(pt.p) ? pt.p : null;
+      const f = isFiniteNum(pt.f) ? pt.f : null;
+      const active = p != null && p >= 0.8 || f != null && f >= 0.35;
+      if (active && isFiniteNum(pt.w)) {
+        hadActivePump = true;
+        lastPumpActiveIdx = i;
+      }
+    }
+    if (hadActivePump && lastPumpActiveIdx >= 0 && lastPumpActiveIdx < points.length - 1) {
+      const stopT = points[lastPumpActiveIdx].t;
+      const tailEndT = points[points.length - 1].t;
+      if (isFiniteNum(stopT) && isFiniteNum(tailEndT) && tailEndT - stopT >= 0.25) {
+        return { stopIdx: lastPumpActiveIdx, hasTail: true };
+      }
+    }
+    for (let i = points.length - 1; i >= 0; i--) {
+      if (isFiniteNum(points[i].w) && isFiniteNum(points[i].t)) {
+        return { stopIdx: i, hasTail: false };
+      }
+    }
+    return null;
+  }
+  function estimateFlowAtStop(points, stopIdx) {
+    const stopPt = points[stopIdx];
+    if (!stopPt || !isFiniteNum(stopPt.t) || !isFiniteNum(stopPt.w)) return null;
+    const stopT = stopPt.t;
+    const wfSamples = [];
+    for (let i = stopIdx; i >= 0; i--) {
+      const pt = points[i];
+      if (!isFiniteNum(pt.t)) continue;
+      if (stopT - pt.t > 1.5) break;
+      if (isFiniteNum(pt.weightFlow) && pt.weightFlow > 0) wfSamples.push(pt.weightFlow);
+    }
+    if (wfSamples.length >= 2) {
+      const m = median2(wfSamples);
+      if (m >= MIN_FLOW_GS && m <= MAX_FLOW_GS) return m;
+    }
+    let bestStart = null;
+    for (let i = stopIdx - 1; i >= 0; i--) {
+      const pt = points[i];
+      if (!isFiniteNum(pt.t) || !isFiniteNum(pt.w)) continue;
+      const dt2 = stopT - pt.t;
+      if (dt2 >= 0.8 && dt2 <= 2) {
+        bestStart = pt;
+        if (dt2 >= 1.2) break;
+      } else if (dt2 >= 0.4 && !bestStart) {
+        bestStart = pt;
+      } else if (dt2 > 2) {
+        break;
+      }
+    }
+    if (!bestStart || !isFiniteNum(bestStart.w) || !isFiniteNum(bestStart.t)) return null;
+    const dt = stopT - bestStart.t;
+    if (dt < 0.4) return null;
+    const flow2 = (stopPt.w - bestStart.w) / dt;
+    return Number.isFinite(flow2) && flow2 >= MIN_FLOW_GS && flow2 <= MAX_FLOW_GS ? flow2 : null;
+  }
+  function measureStopShot(shot) {
+    if (!shot || shot.stopReason !== "targetWeight") return null;
+    const profileKey = profileStopKey(shot.profileTitle);
+    if (!profileKey) return null;
+    if (!isFiniteNum(shot.targetYieldG) || shot.targetYieldG <= 0) return null;
+    const points = Array.isArray(shot.points) ? shot.points : [];
+    if (points.length < 2) return null;
+    const stop = findStopSignal(points);
+    if (!stop) return null;
+    const stopPt = points[stop.stopIdx];
+    if (!isFiniteNum(stopPt.w) || stopPt.w <= 0) return null;
+    let landedWeightG = null;
+    if (stop.hasTail) {
+      let tailW = null;
+      for (let i = points.length - 1; i > stop.stopIdx; i--) {
+        if (isFiniteNum(points[i].w)) {
+          tailW = points[i].w;
+          break;
+        }
+      }
+      if (tailW == null) return null;
+      landedWeightG = isFiniteNum(shot.yieldG) && shot.yieldG >= tailW && shot.yieldG - tailW <= 3 ? shot.yieldG : tailW;
+    } else if (isFiniteNum(shot.yieldG) && shot.yieldG > stopPt.w + 0.05) {
+      landedWeightG = shot.yieldG;
+    } else {
+      return null;
+    }
+    const flowAtStopGs = estimateFlowAtStop(points, stop.stopIdx);
+    if (flowAtStopGs == null) return null;
+    const weightAtStopG = stopPt.w;
+    const dripG = landedWeightG - weightAtStopG;
+    const overshootG = landedWeightG - shot.targetYieldG;
+    if (!Number.isFinite(dripG) || dripG < MIN_DRIP_G || dripG > MAX_DRIP_G) return null;
+    if (!Number.isFinite(overshootG) || Math.abs(overshootG) > MAX_ABS_OVERSHOOT_G) return null;
+    return {
+      shotId: String(shot.id ?? ""),
+      timestamp: String(shot.timestamp ?? ""),
+      profileKey,
+      profileTitle: profileKey,
+      targetYieldG: round12(shot.targetYieldG),
+      weightAtStopG: round22(weightAtStopG),
+      landedWeightG: round22(landedWeightG),
+      dripG: round22(dripG),
+      overshootG: round22(overshootG),
+      flowAtStopGs: round22(flowAtStopGs),
+      idealMultiplier: clampWeightFlowMultiplier(Math.max(0, dripG) / flowAtStopGs)
+    };
+  }
+  function fitStopModel(measurements) {
+    const recent = measurements.slice(0, STOP_TUNING_MAX_SHOTS);
+    if (recent.length < STOP_TUNING_MIN_SHOTS) return null;
+    const flows = recent.map((m) => m.flowAtStopGs);
+    const drips = recent.map((m) => m.dripG);
+    const overshoots = recent.map((m) => m.overshootG);
+    const typicalFlowGs = median2(flows);
+    const flowMinGs = Math.min(...flows);
+    const flowMaxGs = Math.max(...flows);
+    const flowSpread = flowMaxGs - flowMinGs;
+    let fitKind = "median-ratio";
+    let slope = 0;
+    let intercept = 0;
+    let rawMultiplier = median2(recent.map((m) => Math.max(0, m.dripG) / m.flowAtStopGs));
+    if (flowSpread >= STOP_TUNING_MIN_FLOW_SPREAD) {
+      const pairSlopes = [];
+      for (let i = 0; i < recent.length; i++) {
+        for (let j = i + 1; j < recent.length; j++) {
+          const df = recent[j].flowAtStopGs - recent[i].flowAtStopGs;
+          if (Math.abs(df) >= 0.05) {
+            pairSlopes.push((recent[j].dripG - recent[i].dripG) / df);
+          }
+        }
+      }
+      if (pairSlopes.length > 0) {
+        const candidateSlope = median2(pairSlopes);
+        const candidateIntercept = median2(recent.map((m) => m.dripG - candidateSlope * m.flowAtStopGs));
+        const predictedDrip = candidateIntercept + candidateSlope * typicalFlowGs;
+        if (Number.isFinite(candidateSlope) && Number.isFinite(candidateIntercept) && candidateSlope >= 0 && predictedDrip >= 0) {
+          fitKind = "flow-line";
+          slope = candidateSlope;
+          intercept = candidateIntercept;
+          rawMultiplier = predictedDrip / typicalFlowGs;
+        }
+      }
+    }
+    if (fitKind === "median-ratio") {
+      slope = rawMultiplier;
+      intercept = 0;
+    }
+    const suggestedMultiplier = clampWeightFlowMultiplier(rawMultiplier);
+    const currentMaeG = mean(overshoots.map((e) => Math.abs(e)));
+    const predictedErrors = recent.map((m) => m.dripG - suggestedMultiplier * m.flowAtStopGs);
+    const predictedMaeG = mean(predictedErrors.map((e) => Math.abs(e)));
+    const predictedImprovementG = Math.max(0, currentMaeG - predictedMaeG);
+    return {
+      fitKind,
+      shotCount: recent.length,
+      shotIds: recent.map((m) => m.shotId),
+      slope: round22(slope),
+      intercept: round22(intercept),
+      typicalFlowGs: round22(typicalFlowGs),
+      flowMinGs: round22(flowMinGs),
+      flowMaxGs: round22(flowMaxGs),
+      medianDripG: round22(median2(drips)),
+      medianOvershootG: round22(median2(overshoots)),
+      currentMaeG: round22(currentMaeG),
+      predictedMaeG: round22(predictedMaeG),
+      predictedImprovementG: round22(predictedImprovementG),
+      suggestedMultiplier
+    };
+  }
+  function sortNewestFirst(items) {
+    return items.slice().sort((a, b) => {
+      const ta = Date.parse(a.timestamp ?? "");
+      const tb = Date.parse(b.timestamp ?? "");
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
+  }
+  function suggestProfileStopTuning(input) {
+    const key = profileStopKey(input.profileTitle) ?? "";
+    const currentMultiplier = isValidWeightFlowMultiplier(input.currentMultiplier) ? round22(input.currentMultiplier) : null;
+    const savedMultiplier = isValidWeightFlowMultiplier(input.savedMultiplier) ? round22(input.savedMultiplier) : null;
+    const matching = sortNewestFirst(
+      input.shots.filter((s) => profileStopKey(s.profileTitle) === key)
+    );
+    const measured = [];
+    for (const shot of matching) {
+      const m = measureStopShot(shot);
+      if (m) measured.push(m);
+      if (measured.length >= STOP_TUNING_MAX_SHOTS) break;
+    }
+    const fit = fitStopModel(measured);
+    if (!fit) {
+      const message2 = measured.length === 0 ? `No weight-stopped shots with post-stop settling recorded yet. Need at least ${STOP_TUNING_MIN_SHOTS} shots before suggesting a look-ahead.` : `Only ${measured.length} of ${STOP_TUNING_MIN_SHOTS} weight-stopped shots recorded so far \u2014 too little data to suggest a look-ahead yet.`;
+      return {
+        status: "insufficient-data",
+        profileKey: key,
+        profileTitle: key,
+        shotCount: measured.length,
+        minShots: STOP_TUNING_MIN_SHOTS,
+        suggestedMultiplier: null,
+        savedMultiplier,
+        currentMultiplier,
+        evidence: null,
+        message: message2
+      };
+    }
+    const onTarget = currentMultiplier != null && Math.abs(currentMultiplier - fit.suggestedMultiplier) < STOP_TUNING_ON_TARGET_EPS;
+    const sign = fit.medianOvershootG > 0.05 ? "+" : "";
+    const overshootText = Math.abs(fit.medianOvershootG) < 0.05 ? "within 0.1 g of target" : `${sign}${fit.medianOvershootG.toFixed(1)} g median ${fit.medianOvershootG >= 0 ? "overshoot" : "undershoot"}`;
+    const improvementText = fit.predictedImprovementG >= 0.05 ? `Estimated error ${fit.currentMaeG.toFixed(1)} g \u2192 ${fit.predictedMaeG.toFixed(1)} g (\u2212${fit.predictedImprovementG.toFixed(1)} g).` : `Estimated error ${fit.predictedMaeG.toFixed(1)} g.`;
+    const message = `Last ${fit.shotCount} shots: ${overshootText} at ${fit.typicalFlowGs.toFixed(1)} g/s (${fit.medianDripG.toFixed(1)} g drip). ${improvementText}`;
+    return {
+      status: onTarget ? "on-target" : "ready",
+      profileKey: key,
+      profileTitle: key,
+      shotCount: fit.shotCount,
+      minShots: STOP_TUNING_MIN_SHOTS,
+      suggestedMultiplier: fit.suggestedMultiplier,
+      savedMultiplier,
+      currentMultiplier,
+      evidence: fit,
+      message
+    };
+  }
+  function summarizeStopTuning(input) {
+    const config = normalizeStopTuningConfig(input.config);
+    const activeKey = profileStopKey(input.activeProfileTitle);
+    const keys = /* @__PURE__ */ new Set();
+    if (activeKey) keys.add(activeKey);
+    for (const s of input.shots) {
+      const k = profileStopKey(s.profileTitle);
+      if (k) keys.add(k);
+    }
+    for (const k of Object.keys(config.profiles)) keys.add(k);
+    const rank = (s) => {
+      if (activeKey && s.profileKey === activeKey) return 0;
+      if (s.status === "ready") return 1;
+      if (s.status === "on-target") return 2;
+      return 3;
+    };
+    return [...keys].map(
+      (profileTitle) => suggestProfileStopTuning({
+        profileTitle,
+        shots: input.shots,
+        currentMultiplier: input.currentMultiplier,
+        savedMultiplier: config.profiles[profileTitle]?.multiplier ?? null
+      })
+    ).sort((a, b) => rank(a) - rank(b) || b.shotCount - a.shotCount || a.profileTitle.localeCompare(b.profileTitle));
+  }
+  function planManualStopApply(input) {
+    if (input.shotRunning) {
+      return { action: "block", reason: "shot-running", message: "Wait until the shot finishes before changing stop look-ahead." };
+    }
+    const valid = validateWeightFlowMultiplier(input.value);
+    if (!valid.ok) {
+      return { action: "block", reason: "out-of-bounds", message: valid.reason };
+    }
+    const prev = isValidWeightFlowMultiplier(input.currentMultiplier) ? round22(input.currentMultiplier) : null;
+    if (prev != null && Math.abs(prev - valid.value) < STOP_TUNING_DEDUPE_EPS) {
+      return { action: "skip", reason: "unchanged", value: valid.value, previousValue: prev };
+    }
+    return { action: "write", value: valid.value, previousValue: prev };
+  }
+  function planProfileStopApply(input) {
+    const config = normalizeStopTuningConfig(input.config);
+    if (!config.autoApply) return { action: "skip", reason: "disabled" };
+    if (input.shotRunning) {
+      return { action: "block", reason: "shot-running", message: "Skipped stop look-ahead update while a shot is running." };
+    }
+    const key = profileStopKey(input.profileTitle);
+    if (!key) return { action: "skip", reason: "no-profile-value" };
+    const rawEntry = input.config?.profiles?.[key];
+    if (!rawEntry && config.baselineMultiplier == null) return { action: "skip", reason: "no-profile-value" };
+    const valid = validateWeightFlowMultiplier(rawEntry ? rawEntry.multiplier : config.baselineMultiplier);
+    if (!valid.ok) return { action: "block", reason: "out-of-bounds", message: valid.reason };
+    const current = isValidWeightFlowMultiplier(input.currentMultiplier) ? round22(input.currentMultiplier) : null;
+    const known = current ?? (isValidWeightFlowMultiplier(input.lastWritten) ? round22(input.lastWritten) : null);
+    if (known != null && Math.abs(known - valid.value) < STOP_TUNING_DEDUPE_EPS) {
+      return { action: "skip", reason: "unchanged", value: valid.value, previousValue: current };
+    }
+    return { action: "write", value: valid.value, previousValue: current, profileKey: key, profileTitle: key };
+  }
+  function planStopUndo(input) {
+    if (input.shotRunning) {
+      return { action: "block", reason: "shot-running", message: "Wait until the shot finishes before undoing stop look-ahead." };
+    }
+    const valid = validateWeightFlowMultiplier(input.previousValue);
+    if (!valid.ok) {
+      return { action: "block", reason: "out-of-bounds", message: valid.reason };
+    }
+    const current = isValidWeightFlowMultiplier(input.currentMultiplier) ? round22(input.currentMultiplier) : null;
+    if (current != null && Math.abs(current - valid.value) < STOP_TUNING_DEDUPE_EPS) {
+      return { action: "skip", reason: "unchanged", value: valid.value, previousValue: current };
+    }
+    return { action: "write", value: valid.value, previousValue: current };
+  }
+  async function applyProfileStopTuning(host, input) {
+    const key = profileStopKey(input.profileTitle);
+    if (!key) return { status: "blocked", reason: "out-of-bounds", message: "Choose a profile before applying stop look-ahead." };
+    if (host.isShotRunning()) {
+      return { status: "blocked", reason: "shot-running", message: "Wait until the shot finishes before changing stop look-ahead." };
+    }
+    const valid = validateWeightFlowMultiplier(input.multiplier);
+    if (!valid.ok) return { status: "blocked", reason: "out-of-bounds", message: valid.reason };
+    const currentSettings = await host.getDecaidSettings();
+    const currentMultiplier = isValidWeightFlowMultiplier(currentSettings?.weightFlowMultiplier) ? round22(currentSettings.weightFlowMultiplier) : null;
+    const plan = planManualStopApply({
+      value: valid.value,
+      currentMultiplier,
+      shotRunning: host.isShotRunning()
+    });
+    if (plan.action === "block") return { status: "blocked", reason: plan.reason, message: plan.message };
+    const beforeConfig = normalizeStopTuningConfig(await host.getConfig());
+    const previousProfileMultiplier = beforeConfig.profiles[key]?.multiplier ?? null;
+    const now = host.now?.() ?? (/* @__PURE__ */ new Date()).toISOString();
+    let wroteDecaid = false;
+    let change = null;
+    if (plan.action === "write" && plan.previousValue != null && profileStopKey(input.loadedProfileTitle) === key) {
+      if (host.isShotRunning()) {
+        return { status: "blocked", reason: "shot-running", message: "Wait until the shot finishes before changing stop look-ahead." };
+      }
+      await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
+      wroteDecaid = true;
+      const from = plan.previousValue;
+      change = {
+        profileKey: key,
+        profileTitle: key,
+        from,
+        to: plan.value,
+        at: now,
+        mode: "manual",
+        previousProfileMultiplier
+      };
+    }
+    const config = await host.setConfig(
+      (fresh) => mergeStopTuningRecord(fresh, {
+        setProfile: { profileTitle: key, multiplier: valid.value, previousMultiplier: currentMultiplier, now },
+        ...wroteDecaid ? { captureBaseline: currentMultiplier } : {}
+      })
+    );
+    return { status: "applied", wroteDecaid, alreadySet: plan.action === "skip" && profileStopKey(input.loadedProfileTitle) === key, value: valid.value, change, config };
+  }
+  async function autoApplyProfileStopTuning(host, input) {
+    if (host.isShotRunning()) {
+      return { status: "blocked", reason: "shot-running", message: "Skipped stop look-ahead update while a shot is running." };
+    }
+    const config = normalizeStopTuningConfig(await host.getConfig());
+    if (!config.autoApply) return { status: "skipped", reason: "disabled" };
+    const key = profileStopKey(input.profileTitle);
+    if (!key || !config.profiles[key] && config.baselineMultiplier == null) return { status: "skipped", reason: "no-profile-value" };
+    const currentSettings = await host.getDecaidSettings();
+    const currentMultiplier = isValidWeightFlowMultiplier(currentSettings?.weightFlowMultiplier) ? round22(currentSettings.weightFlowMultiplier) : null;
+    const plan = planProfileStopApply({
+      profileTitle: key,
+      config,
+      currentMultiplier,
+      lastWritten: input.lastWritten,
+      shotRunning: host.isShotRunning()
+    });
+    if (plan.action === "skip") return { status: "skipped", reason: plan.reason, value: plan.value };
+    if (plan.action === "block") return { status: "blocked", reason: plan.reason, message: plan.message };
+    const from = plan.previousValue;
+    if (from == null) return { status: "skipped", reason: "decaid-unreadable" };
+    if (host.isShotRunning()) {
+      return { status: "blocked", reason: "shot-running", message: "Skipped stop look-ahead update while a shot is running." };
+    }
+    let nextConfig = config;
+    if (config.baselineMultiplier == null) {
+      nextConfig = await host.setConfig((fresh) => mergeStopTuningRecord(fresh, { captureBaseline: from }));
+    }
+    await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
+    const now = host.now?.() ?? (/* @__PURE__ */ new Date()).toISOString();
+    const change = { profileKey: key, profileTitle: key, from, to: plan.value, at: now, mode: "auto" };
+    return { status: "applied", wroteDecaid: true, value: plan.value, change, config: nextConfig };
+  }
+  async function undoStopTuningChange(host, change, opts = {}) {
+    if (host.isShotRunning()) {
+      return { status: "blocked", message: "Wait until the shot finishes before undoing stop look-ahead." };
+    }
+    const currentSettings = await host.getDecaidSettings();
+    const currentMultiplier = isValidWeightFlowMultiplier(currentSettings?.weightFlowMultiplier) ? round22(currentSettings.weightFlowMultiplier) : null;
+    const plan = planStopUndo({
+      previousValue: change.from,
+      currentMultiplier,
+      shotRunning: host.isShotRunning()
+    });
+    if (plan.action === "block") return { status: "blocked", message: plan.message };
+    if (plan.action === "write") {
+      if (host.isShotRunning()) {
+        return { status: "blocked", message: "Wait until the shot finishes before undoing stop look-ahead." };
+      }
+      await host.setDecaidSettings({ weightFlowMultiplier: plan.value });
+    }
+    let config;
+    if (opts.restoreProfile && change.profileKey && change.mode === "manual") {
+      const prevSaved = change.previousProfileMultiplier;
+      const now = host.now?.() ?? (/* @__PURE__ */ new Date()).toISOString();
+      config = await host.setConfig(
+        (fresh) => isValidWeightFlowMultiplier(prevSaved) ? mergeStopTuningRecord(fresh, { setProfile: { profileTitle: change.profileKey, multiplier: prevSaved, now } }) : mergeStopTuningRecord(fresh, { removeProfile: change.profileKey })
+      );
+    }
+    return { status: plan.action === "write" ? "undone" : "skipped", value: plan.value, config };
   }
   return __toCommonJS(engine_exports);
 })();

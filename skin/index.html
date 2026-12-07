@@ -526,6 +526,13 @@ textarea.input { resize: vertical; }
 .days { display: flex; gap: 0; flex-wrap: wrap; }
 .days button { width: var(--hit-now); height: var(--hit-now); border-radius: 8px; border: 1px solid var(--line); background: transparent; font-size: .72rem; cursor: pointer; }
 .days button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.stop-tune-list { display: grid; gap: 10px; }
+.stop-tune-item { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
+.stop-tune-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; min-width: 0; }
+.stop-tune-name { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.stop-tune-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stop-tune-undo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.stop-tune-box { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2); min-width: 0; }
 
 /* ---------- device frame (demo on a desktop) ---------- */
 .dev-host { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; padding-block: 12px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); background: var(--bg); }

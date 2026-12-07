@@ -173,15 +173,29 @@ function run(state: string) {
       const before = sim.samples.at(-1)?.cup ?? 0;
       const s = puck!.tick(0.1);
       p = s.p; f = s.f;
-      sim.scaleWeight += s.w - before;
+      const dw = s.w - before;
+      const wf = Math.max(0, dw / 0.1);
+      sim.scaleWeight += dw;
+      const cupW = sim.scaleWeight - sim.scaleOffset;
       sim.substate = s.w < 0.5 ? "preinfusion" : "pouring";
       sim.live = { pressure: p, flow: f, targetPressure: s.tp ?? 0, targetFlow: s.tf ?? 0, elapsed: t, profileFrame: s.frame };
-      sim.samples.push({ t, p, f, w: sim.scaleWeight - sim.scaleOffset, cup: s.w, temp: sim.group, targetTemp: s.temp, tp: s.tp ?? 0, tf: s.tf ?? 0, frame: s.frame,
+      sim.samples.push({ t, p, f, w: cupW, wf, substate: sim.substate, cup: s.w, temp: sim.group, targetTemp: s.temp, tp: s.tp ?? 0, tf: s.tf ?? 0, frame: s.frame,
         volume: s.countedVolumeMl });
-      // stop at weight, with the usual lag
-      if ((target > 0 && sim.scaleWeight - sim.scaleOffset >= target - 1.2) || (puck!.done && workflow.profile?.beverage_type !== "manual") || t >= 120) {
+      // Stop at weight using Decaid's `weightFlowMultiplier`, followed by realistic post-stop drip settling.
+      const mult = Number(reaSettings.weightFlowMultiplier ?? 1.0);
+      const reachedWeight = target > 0 && cupW + wf * mult >= target;
+      if (reachedWeight || (puck!.done && workflow.profile?.beverage_type !== "manual") || t >= 120) {
+        if (reachedWeight) {
+          const drip = 0.25 + wf * 1.15;
+          for (let k = 1; k <= 4; k++) {
+            const frac = k === 4 ? 1 : 1 - Math.pow(0.45, k);
+            const settled = cupW + drip * frac;
+            sim.scaleWeight = sim.scaleOffset + settled;
+            sim.samples.push({ t: +(t + k * 0.2).toFixed(2), p: 0.1, f: 0, w: settled, wf: +(drip * 0.25 / k).toFixed(2), substate: "ending", cup: settled, temp: sim.group, targetTemp: s.temp, tp: 0, tf: 0, frame: s.frame, volume: s.countedVolumeMl });
+          }
+        }
         sim.substate = "pouringDone";
-        return stop("idle", target > 0 && sim.scaleWeight - sim.scaleOffset >= target - 1.2 ? "targetWeight" : "machineEnded");
+        return stop("idle", reachedWeight ? "targetWeight" : "machineEnded");
       }
     } else if (state === "steam") {
       p = 1.8 + Math.random() * 0.2; f = Number(settings.steamFlow);
@@ -206,12 +220,12 @@ function recordShot(stopReason: string | null = null) {
     id: `shot-${new Date().toISOString().replace(/[:.]/g, "-")}`,
     timestamp: new Date().toISOString(),
     stopReason,
-    measurements: sim.samples.filter((_, i) => i % 2 === 0).map((s) => ({
-      machine: { timestamp: new Date(start + s.t * 1000).toISOString(), state: { state: "espresso", substate: "pouring" },
+    measurements: sim.samples.filter((_, i) => i % 2 === 0 || i === sim.samples.length - 1).map((s) => ({
+      machine: { timestamp: new Date(start + s.t * 1000).toISOString(), state: { state: "espresso", substate: s.substate ?? "pouring" },
         flow: +s.f.toFixed(2), pressure: +s.p.toFixed(2), targetFlow: s.tf, targetPressure: s.tp, profileFrame: s.frame,
         mixTemperature: +(s.temp - 0.3).toFixed(1), groupTemperature: +s.temp.toFixed(1),
         targetMixTemperature: s.targetTemp, targetGroupTemperature: s.targetTemp },
-      scale: { timestamp: new Date(start + s.t * 1000).toISOString(), weight: +s.w.toFixed(1) },
+      scale: { timestamp: new Date(start + s.t * 1000).toISOString(), weight: +s.w.toFixed(1), ...(s.wf != null ? { weightFlow: +s.wf.toFixed(2) } : {}) },
       volume: s.volume,
     })),
     workflow: { name: workflow.name, profile: structuredClone(workflow.profile), context: { ...ctx } },
@@ -382,6 +396,12 @@ const server = createServer(async (req, res) => {
         for (const k of ["nightModeSleepTime", "nightModeMorningTime"]) {
           if (k in b && (typeof b[k] !== "number" || !Number.isInteger(b[k]) || b[k] < NIGHT_MINUTE_MIN || b[k] > NIGHT_MINUTE_MAX)) {
             return send(res, 400, { error: `${k} must be an integer between ${NIGHT_MINUTE_MIN} and ${NIGHT_MINUTE_MAX}` });
+          }
+        }
+        if ("weightFlowMultiplier" in b) {
+          const v = b.weightFlowMultiplier;
+          if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 3) {
+            return send(res, 400, { error: "weightFlowMultiplier must be a finite number between 0 and 3" });
           }
         }
         reaSettings = { ...reaSettings, ...b };
