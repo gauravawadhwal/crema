@@ -32,6 +32,8 @@ var CremaEngine = (() => {
     DEFAULT_STOP_TUNING: () => DEFAULT_STOP_TUNING,
     GRINDER_NAME_LIMIT: () => GRINDER_NAME_LIMIT,
     GRIND_STEPS: () => GRIND_STEPS,
+    INITIAL_SCALE_DEVICE: () => INITIAL_SCALE_DEVICE,
+    INITIAL_SCALE_READING: () => INITIAL_SCALE_READING,
     MIN_GRINDER_STEP: () => MIN_GRINDER_STEP,
     NIGHT_MINUTE_MAX: () => NIGHT_MINUTE_MAX,
     NIGHT_MINUTE_MIN: () => NIGHT_MINUTE_MIN,
@@ -39,6 +41,10 @@ var CremaEngine = (() => {
     REVIEW_EVIDENCE_VERSION: () => REVIEW_EVIDENCE_VERSION,
     REVIEW_POINT_LIMIT: () => REVIEW_POINT_LIMIT,
     SCALE_POWER_MODES: () => SCALE_POWER_MODES,
+    SCALE_RECONNECT_INITIAL_MS: () => SCALE_RECONNECT_INITIAL_MS,
+    SCALE_RECONNECT_MAX_ATTEMPTS: () => SCALE_RECONNECT_MAX_ATTEMPTS,
+    SCALE_RECONNECT_MAX_DELAY_MS: () => SCALE_RECONNECT_MAX_DELAY_MS,
+    SCALE_SCAN_GRACE_MS: () => SCALE_SCAN_GRACE_MS,
     SHOT_REVIEW_VERSION: () => SHOT_REVIEW_VERSION,
     STOP_LOOKAHEAD_DEFAULT: () => STOP_LOOKAHEAD_DEFAULT,
     STOP_LOOKAHEAD_MAX: () => STOP_LOOKAHEAD_MAX,
@@ -81,6 +87,7 @@ var CremaEngine = (() => {
     near: () => near,
     normalizeStopTuningConfig: () => normalizeStopTuningConfig,
     outlineProfile: () => outlineProfile,
+    parseDevicesScale: () => parseDevicesScale,
     parseSemver: () => parseSemver,
     plainError: () => plainError,
     planAt: () => planAt,
@@ -104,6 +111,12 @@ var CremaEngine = (() => {
     rulesReviewResult: () => rulesReviewResult,
     sameGrind: () => sameGrind,
     saveBeanPatch: () => saveBeanPatch,
+    scaleBackoffDelay: () => scaleBackoffDelay,
+    scalePhase: () => scalePhase,
+    scalePourNote: () => scalePourNote,
+    scaleReconnectDecision: () => scaleReconnectDecision,
+    scaleSnapshotUpdate: () => scaleSnapshotUpdate,
+    scaleView: () => scaleView,
     shotAcrossOnLoss: () => shotAcrossOnLoss,
     shotFacts: () => shotFacts,
     shotRunning: () => shotRunning,
@@ -3681,15 +3694,39 @@ var CremaEngine = (() => {
     return { index, start, lastT };
   }
   function steadyWeightFlow(points, weightFlow) {
-    const pts = points.filter((p) => Number.isFinite(p.t) && typeof p.w === "number" && Number.isFinite(p.w));
-    const last = pts.at(-1);
-    if (!last || last.w < ETA_MIN_WEIGHT_G) return null;
-    const win = pts.filter((p) => p.t >= last.t - ETA_WINDOW_S && p.t <= last.t);
+    let lastIdx = -1;
+    for (let i = points.length - 1; i >= 0; i--) {
+      const p = points[i];
+      if (Number.isFinite(p.t) && typeof p.w === "number" && Number.isFinite(p.w)) {
+        lastIdx = i;
+        break;
+      }
+    }
+    if (lastIdx < 0) return null;
+    const last = points[lastIdx];
+    if (last.w < ETA_MIN_WEIGHT_G) return null;
+    const cutoff = last.t - ETA_WINDOW_S;
+    const win = [];
+    for (let i = lastIdx; i >= 0; i--) {
+      const p = points[i];
+      if (!Number.isFinite(p.t)) continue;
+      if (p.t < cutoff) break;
+      if (p.t <= last.t && typeof p.w === "number" && Number.isFinite(p.w)) win.push(p);
+    }
+    win.reverse();
     const first = win[0];
     const span = last.t - first.t;
     if (win.length < 3 || span < ETA_WINDOW_S * 0.75) return null;
     const midT = first.t + span / 2;
-    const mid = win.reduce((a2, b2) => Math.abs(b2.t - midT) < Math.abs(a2.t - midT) ? b2 : a2);
+    let mid = win[0];
+    let bestDist = Math.abs(mid.t - midT);
+    for (let i = 1; i < win.length; i++) {
+      const d = Math.abs(win[i].t - midT);
+      if (d < bestDist) {
+        bestDist = d;
+        mid = win[i];
+      }
+    }
     if (mid.t <= first.t || mid.t >= last.t) return null;
     const a = (mid.w - first.w) / (mid.t - first.t);
     const b = (last.w - mid.w) / (last.t - mid.t);
@@ -4754,6 +4791,252 @@ var CremaEngine = (() => {
       );
     }
     return { status: plan.action === "write" ? "undone" : "skipped", value: plan.value, config };
+  }
+
+  // server/control/scale.ts
+  var SCALE_RECONNECT_INITIAL_MS = 5e3;
+  var SCALE_RECONNECT_MAX_DELAY_MS = 12e4;
+  var SCALE_RECONNECT_MAX_ATTEMPTS = 6;
+  var SCALE_SCAN_GRACE_MS = 12e3;
+  var BUSY_STATES = /* @__PURE__ */ new Set(["espresso", "steam", "hotWater", "flush", "steamRinse", "cleaning", "descaling"]);
+  var INITIAL_SCALE_READING = {
+    connected: false,
+    weight: null,
+    weightFlow: null,
+    batteryLevel: null
+  };
+  var INITIAL_SCALE_DEVICE = {
+    id: null,
+    name: null,
+    deviceState: null,
+    scanning: false,
+    phase: null,
+    error: null
+  };
+  function optNum(v) {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function scaleSnapshotUpdate(prev, frame) {
+    const base = prev ? { ...prev } : { ...INITIAL_SCALE_READING };
+    if (!frame || typeof frame !== "object") return base;
+    if (typeof frame.status === "string") {
+      if (frame.status === "connected") return { ...base, connected: true };
+      return { ...INITIAL_SCALE_READING };
+    }
+    if (frame.connected === false) {
+      return { ...INITIAL_SCALE_READING };
+    }
+    const hasWeight = "weight" in frame;
+    const hasFlow = "weightFlow" in frame || "flow" in frame;
+    const hasBattery = "batteryLevel" in frame || "battery" in frame;
+    const weight2 = hasWeight ? optNum(frame.weight) : base.weight;
+    const weightFlow = hasFlow ? optNum(frame.weightFlow ?? frame.flow) : null;
+    const batteryRaw = hasBattery ? optNum(frame.batteryLevel ?? frame.battery) : null;
+    const batteryLevel = batteryRaw != null ? batteryRaw : base.batteryLevel;
+    return { connected: true, weight: weight2, weightFlow, batteryLevel };
+  }
+  function pickScaleDevice(list) {
+    const scales = list.filter((d) => !!d && typeof d === "object" && d.type === "scale");
+    if (!scales.length) return null;
+    return scales.find((d) => d.state === "connected") ?? scales.find((d) => d.state === "connecting") ?? scales.find((d) => d.connectionRole === "primary") ?? scales[0];
+  }
+  function parseDevicesScale(payload, prev = INITIAL_SCALE_DEVICE) {
+    if (!payload || typeof payload !== "object") return prev;
+    const isArr = Array.isArray(payload);
+    const obj = isArr ? null : payload;
+    const list = isArr ? payload : Array.isArray(obj?.devices) ? obj.devices : null;
+    let { id, name, deviceState, scanning, phase, error } = prev;
+    if (list) {
+      const scale = pickScaleDevice(list);
+      if (scale) {
+        id = typeof scale.id === "string" && scale.id ? scale.id : null;
+        name = typeof scale.name === "string" && scale.name ? scale.name : null;
+        deviceState = typeof scale.state === "string" && scale.state ? scale.state : null;
+      } else {
+        id = null;
+        name = null;
+        deviceState = null;
+      }
+    }
+    if (obj && typeof obj.scanning === "boolean") scanning = obj.scanning;
+    if (obj && obj.connectionStatus && typeof obj.connectionStatus === "object") {
+      const cs = obj.connectionStatus;
+      if ("phase" in cs) phase = typeof cs.phase === "string" ? cs.phase : null;
+      if ("error" in cs) {
+        const e = cs.error;
+        if (e && typeof e === "object" && typeof e.kind === "string" && /^scale/i.test(e.kind)) {
+          error = {
+            kind: e.kind,
+            message: typeof e.message === "string" ? e.message : e.kind,
+            suggestion: typeof e.suggestion === "string" ? e.suggestion : null,
+            timestamp: typeof e.timestamp === "string" ? e.timestamp : null
+          };
+        } else {
+          error = null;
+        }
+      }
+    }
+    return { id, name, deviceState, scanning, phase, error };
+  }
+  function scalePhase(i) {
+    if (i.reading.connected || !i.snapshotSeen && i.device.deviceState === "connected") return "connected";
+    if (i.device.deviceState === "connecting" || i.device.phase === "connectingScale") return "connecting";
+    if (i.device.scanning || i.device.phase === "scanning" || i.scanRequested) return "searching";
+    return "disconnected";
+  }
+  function scaleBackoffDelay(attempts) {
+    const n = Math.max(0, Math.floor(attempts));
+    return Math.min(SCALE_RECONNECT_MAX_DELAY_MS, SCALE_RECONNECT_INITIAL_MS * 2 ** n);
+  }
+  function scaleReconnectDecision(i) {
+    if (i.phase === "connected") return { action: "reset", reason: "connected" };
+    if (i.machineConnected !== true) return { action: "pause", reason: "machineOffline" };
+    if (i.shotRunning) return { action: "pause", reason: "shotRunning" };
+    if (i.machineState === "sleeping") return { action: "pause", reason: "sleeping" };
+    if (i.machineState && BUSY_STATES.has(i.machineState)) return { action: "pause", reason: "machineBusy" };
+    if (!i.visible) return { action: "pause", reason: "hidden" };
+    if (i.phase === "searching" || i.phase === "connecting") return { action: "wait", reason: i.phase };
+    if (i.exhausted) return { action: "stopped", reason: "capReached" };
+    if (i.attempts >= SCALE_RECONNECT_MAX_ATTEMPTS) return { action: "exhaust", reason: "capReached" };
+    const delayMs = scaleBackoffDelay(i.attempts);
+    if (i.nextAt == null) return { action: "schedule", delayMs, nextAt: i.now + delayMs };
+    if (i.now < i.nextAt) return { action: "schedule", delayMs: i.nextAt - i.now, nextAt: i.nextAt };
+    return { action: "scan", nextAttempts: i.attempts + 1 };
+  }
+  var fmtWeight = (w) => w == null || !Number.isFinite(w) ? "\u2013" : w.toFixed(1);
+  function scaleView(i) {
+    const { phase, weight: weight2, batteryLevel, name, machineReachable, machineState, shotRunning: shotRunning2, droppedMidShot, exhausted, attempts } = i;
+    const sleeping = machineState === "sleeping";
+    const canReconnect = phase === "disconnected" && !shotRunning2 && machineReachable;
+    if (phase === "connected") {
+      return {
+        phase,
+        dot: "ok",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "",
+        chipLabel: `${fmtWeight(weight2)} g`,
+        phoneSummary: null,
+        tileMain: `${fmtWeight(weight2)} g`,
+        tileSub: batteryLevel != null ? `Scale \xB7 ${Math.round(batteryLevel)}%` : name || "Scale",
+        tileBtnLabel: "Tare",
+        tileBtnAria: "Tare scale",
+        tileBtnDisabled: false,
+        banner: null,
+        pourScaleWarn: null
+      };
+    }
+    if (phase === "connecting") {
+      return {
+        phase,
+        dot: "live",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "",
+        chipLabel: "Connecting scale\u2026",
+        phoneSummary: "Connecting scale",
+        tileMain: "Connecting\u2026",
+        tileSub: name || "Preferred scale",
+        tileBtnLabel: "Reconnect",
+        tileBtnAria: "Connecting to scale",
+        tileBtnDisabled: true,
+        banner: null,
+        pourScaleWarn: null
+      };
+    }
+    if (phase === "searching") {
+      return {
+        phase,
+        dot: "live",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "",
+        chipLabel: "Searching for scale\u2026",
+        phoneSummary: "Searching scale",
+        tileMain: "Searching\u2026",
+        tileSub: name ? `Looking for ${name}` : "Looking for scale",
+        tileBtnLabel: "Reconnect",
+        tileBtnAria: "Searching for scale",
+        tileBtnDisabled: true,
+        banner: null,
+        pourScaleWarn: null
+      };
+    }
+    if (shotRunning2 && droppedMidShot) {
+      return {
+        phase,
+        dot: "bad",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "bad",
+        chipLabel: "Scale dropped",
+        phoneSummary: "Scale dropped",
+        tileMain: "No scale",
+        tileSub: "Stopped reporting",
+        tileBtnLabel: "Reconnect",
+        tileBtnAria: "Reconnect unavailable during a shot",
+        tileBtnDisabled: true,
+        banner: null,
+        pourScaleWarn: "Your scale stopped reporting during the shot. Stop manually when ready \u2014 final cup weight won't be recorded."
+      };
+    }
+    if (shotRunning2) {
+      return {
+        phase,
+        dot: "",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "",
+        chipLabel: "No scale",
+        phoneSummary: "No scale",
+        tileMain: "No scale",
+        tileSub: "Disconnected",
+        tileBtnLabel: "Reconnect",
+        tileBtnAria: "Reconnect unavailable during a shot",
+        tileBtnDisabled: true,
+        banner: null,
+        pourScaleWarn: null
+      };
+    }
+    const showCapBanner = exhausted && machineReachable && !sleeping;
+    const tileSub = !machineReachable ? "Machine offline" : sleeping ? "Paused while asleep" : exhausted ? "Not found" : attempts > 0 ? "Retrying quietly" : "Disconnected";
+    return {
+      phase,
+      dot: showCapBanner ? "warn" : "",
+      canReconnect,
+      chipInteractive: canReconnect,
+      chipTone: showCapBanner ? "warn" : "",
+      chipLabel: showCapBanner ? canReconnect ? "Scale not found \xB7 Reconnect" : "Scale not found" : canReconnect ? "No scale \xB7 Reconnect" : "No scale",
+      phoneSummary: showCapBanner ? "Scale not found" : "No scale",
+      tileMain: "No scale",
+      tileSub,
+      tileBtnLabel: "Reconnect",
+      tileBtnAria: canReconnect ? "Reconnect scale" : "Reconnect unavailable",
+      tileBtnDisabled: !canReconnect,
+      banner: showCapBanner ? {
+        tone: "warn",
+        title: "Couldn't find your scale.",
+        body: "Automatic reconnect stopped after several tries. Turn the scale on and tap Reconnect.",
+        action: "Reconnect"
+      } : null,
+      pourScaleWarn: null
+    };
+  }
+  function scalePourNote(i) {
+    if (i.linkDown) return "No link, still pouring. Stop stays available.";
+    if (i.droppedMidShot && !i.scaleConnected) {
+      return "Your scale stopped reporting during the shot. Stop manually when ready \u2014 final cup weight won't be recorded.";
+    }
+    const target = i.targetYieldG != null && Number.isFinite(i.targetYieldG) && i.targetYieldG > 0 ? i.targetYieldG : null;
+    if (target != null && i.scaleConnected) {
+      return `At ${target.toFixed(1)} g on the scale. Changes you make now load when this shot ends.`;
+    }
+    if (target != null && !i.scaleConnected) {
+      return `No scale connected \u2014 won't stop at ${target.toFixed(1)} g. Stop manually when ready. Changes you make now load when this shot ends.`;
+    }
+    return "Stops when the profile finishes or when you tap Stop. Changes you make now load when this shot ends.";
   }
   return __toCommonJS(engine_exports);
 })();

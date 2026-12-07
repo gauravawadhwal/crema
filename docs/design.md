@@ -66,7 +66,7 @@ Theme names are Italian or coffee-world words. Don't use a real company's name, 
 ## Components
 
 - **Favourites**: a bottom carousel of consistent-width recipe cards, with swipe/drag, snapping and previous/next arrows. No automatic advance or wraparound. Show a partial next card when more recipes are available. Cards show name, profile and dose/yield (plus temperature when space allows); the prepared recipe gets an accent border. Save current recipe is the last card. Edit switches the cards to management, separate from loading. There is no fixed slot count; older empty slots are retained in storage but omitted from the carousel. Keyboard arrows/Home/End navigate without loading; reduced-motion settings disable animated navigation. Swipe/drag must never become a recipe tap.
-- **Status chips** (top bar): machine state with a dot (green ready, amber heating, pulsing accent when busy, red problem), group and steam temperatures, water tank gauge, scale (tap to tare), maintenance due, and an `Update ready - Reload` pill when Decaid has installed a newer Crema release (hidden mid-shot).
+- **Status chips** (top bar): machine state with a dot (green ready, amber heating, pulsing accent when busy, red problem), group and steam temperatures, water tank gauge, scale (weight and battery with green dot when connected, pulsing indicator while searching/connecting, interactive Reconnect chip when disconnected, or `Scale dropped` if lost mid-shot), maintenance due, and an `Update ready - Reload` pill when Decaid has installed a newer Crema release (hidden mid-shot).
 - **Recipe values**: Dose, Yield and Temp are equal tiles opening a tabbed value sheet. The sheet keeps a draft across tabs, with a snapping draggable ruler, keyboard arrows/Home/End, recent values from shot history, and Set at the bottom right. Cancel, Escape, the scrim and a downward handle swipe discard the draft. Manual and bagless yield can be Off; the sheet retains the scale-stop caution. Set edits the next recipe only; Load or Espresso sends it to the machine. Long profile names are limited to two lines.
 - **Steppers**: Grind stays inline and accepts text. The selected grinder supplies the numeric start, step and which direction is finer. With no grinder selected, the original start and step apply (10 and 0.25 by default). Grind, value-sheet and Settings buttons repeat after a 400 ms hold and accelerate. A tap steps once. Settings holds save the final value through the existing merge handlers after release.
 - **Machine controls**: each operation gets a big button plus preset chips. Stop is always present and turns red while something runs.
@@ -87,7 +87,11 @@ Theme names are Italian or coffee-world words. Don't use a real company's name, 
 Steam, Hot water and Flush use split buttons: the main area starts the selected
 preset and the disclosure opens its selection sheet. Selecting a preset never
 starts an operation; editing stays in Settings. The scale tile shows weight and
-battery with a separate Tare button. Status and chart weight readings are passive.
+battery with a separate Tare button when connected; when disconnected it shows
+the live scale state (`No scale`, `Searching…`, `Connecting…`, or `Paused while
+asleep`) and switches the action to Reconnect. Quiet exponential-backoff
+reconnects run only while the machine is awake, linked and idle, stopping after
+a cap with a clear banner. Chart weight readings are passive.
 Stop is pinned to the bottom of the tablet control column and stays in the same
 rectangle before, during and after a shot. The machine-start-only setting labels
 Espresso “Start at group head”.
@@ -111,7 +115,9 @@ Tablet pour Stop is 300×96 and contains its entire resting hit area. All tablet
 sizes use the compact layout's bottom-right anchor, with Favourites spanning the
 two left columns while at rest. Socket loss keeps the pour layout and Stop visible.
 Secondary readouts and explanatory copy drop at compact sizes so time, weight and
-Stop remain visible without scrolling. The dedicated phone arrangement is WS 8.
+Stop remain visible without scrolling. If the scale stops reporting mid-shot,
+live weight clears to `–`, yield progress hides, and an inline warning advises
+stopping manually because final cup weight won't be recorded. The dedicated phone arrangement is WS 8.
 
 ## Action feedback
 

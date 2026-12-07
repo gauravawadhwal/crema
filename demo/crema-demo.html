@@ -742,6 +742,15 @@ button.pending { opacity: .65; cursor: progress; }
 .preset-choice[aria-pressed="true"] { border-color: var(--accent); }
 .scale-reading { min-width: 0; min-height: calc(var(--hit-tight) + var(--s-24)); display: flex; flex-direction: column; justify-content: center; padding: var(--s-8); overflow: hidden; }
 .scale-reading > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#controls .scale-tile { grid-template-columns: minmax(0, 1fr) auto; }
+#controls .scale-tile .preset-open { padding-inline: var(--s-8); white-space: nowrap; font-size: var(--t-xs); }
+.scale-primary { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--t-m); font-weight: 600; }
+.scale-primary.num { font-weight: 400; }
+.scale-primary .scale-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scale-sub { font-size: var(--t-xs); }
+button.chip.chip-action { min-height: var(--hit-now); min-width: var(--hit-now); color: var(--fg); }
+button.chip.chip-action:hover { border-color: var(--muted); }
+.pour-scale-warn { grid-column: 1 / -1; padding: var(--s-8) var(--s-12); border-radius: var(--r); border: 1px solid var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--surface)); color: var(--fg); line-height: 1.35; }
 #controls .stop-btn { min-height: calc(var(--hit) + var(--s-24) + var(--s-8)); }
 .steps-rail { display: flex; gap: var(--s-4); min-width: 0; }
 .steps-rail .step { flex-basis: 0; min-width: 0; padding: var(--s-8); border-top: var(--s-4) solid var(--line); background: var(--surface-2); }
@@ -1036,6 +1045,7 @@ body.pouring #controls { position: relative; z-index: 5; }
               <div class="yield-bar"><div id="pourYieldBar"></div></div>
               <div class="row between small muted"><span class="num" id="pourYieldText"></span><span class="num" id="pourEta"></span></div>
             </div>
+            <div class="pour-scale-warn small" id="pourScaleWarn" hidden role="status"></div>
           </div>
           <div class="readouts pour-sub" id="pourSub"></div>
         </div>
@@ -1208,6 +1218,8 @@ var CremaEngine = (() => {
     DEFAULT_STOP_TUNING: () => DEFAULT_STOP_TUNING,
     GRINDER_NAME_LIMIT: () => GRINDER_NAME_LIMIT,
     GRIND_STEPS: () => GRIND_STEPS,
+    INITIAL_SCALE_DEVICE: () => INITIAL_SCALE_DEVICE,
+    INITIAL_SCALE_READING: () => INITIAL_SCALE_READING,
     MIN_GRINDER_STEP: () => MIN_GRINDER_STEP,
     NIGHT_MINUTE_MAX: () => NIGHT_MINUTE_MAX,
     NIGHT_MINUTE_MIN: () => NIGHT_MINUTE_MIN,
@@ -1215,6 +1227,10 @@ var CremaEngine = (() => {
     REVIEW_EVIDENCE_VERSION: () => REVIEW_EVIDENCE_VERSION,
     REVIEW_POINT_LIMIT: () => REVIEW_POINT_LIMIT,
     SCALE_POWER_MODES: () => SCALE_POWER_MODES,
+    SCALE_RECONNECT_INITIAL_MS: () => SCALE_RECONNECT_INITIAL_MS,
+    SCALE_RECONNECT_MAX_ATTEMPTS: () => SCALE_RECONNECT_MAX_ATTEMPTS,
+    SCALE_RECONNECT_MAX_DELAY_MS: () => SCALE_RECONNECT_MAX_DELAY_MS,
+    SCALE_SCAN_GRACE_MS: () => SCALE_SCAN_GRACE_MS,
     SHOT_REVIEW_VERSION: () => SHOT_REVIEW_VERSION,
     STOP_LOOKAHEAD_DEFAULT: () => STOP_LOOKAHEAD_DEFAULT,
     STOP_LOOKAHEAD_MAX: () => STOP_LOOKAHEAD_MAX,
@@ -1257,6 +1273,7 @@ var CremaEngine = (() => {
     near: () => near,
     normalizeStopTuningConfig: () => normalizeStopTuningConfig,
     outlineProfile: () => outlineProfile,
+    parseDevicesScale: () => parseDevicesScale,
     parseSemver: () => parseSemver,
     plainError: () => plainError,
     planAt: () => planAt,
@@ -1280,6 +1297,12 @@ var CremaEngine = (() => {
     rulesReviewResult: () => rulesReviewResult,
     sameGrind: () => sameGrind,
     saveBeanPatch: () => saveBeanPatch,
+    scaleBackoffDelay: () => scaleBackoffDelay,
+    scalePhase: () => scalePhase,
+    scalePourNote: () => scalePourNote,
+    scaleReconnectDecision: () => scaleReconnectDecision,
+    scaleSnapshotUpdate: () => scaleSnapshotUpdate,
+    scaleView: () => scaleView,
     shotAcrossOnLoss: () => shotAcrossOnLoss,
     shotFacts: () => shotFacts,
     shotRunning: () => shotRunning,
@@ -4857,15 +4880,39 @@ var CremaEngine = (() => {
     return { index, start, lastT };
   }
   function steadyWeightFlow(points, weightFlow) {
-    const pts = points.filter((p) => Number.isFinite(p.t) && typeof p.w === "number" && Number.isFinite(p.w));
-    const last = pts.at(-1);
-    if (!last || last.w < ETA_MIN_WEIGHT_G) return null;
-    const win = pts.filter((p) => p.t >= last.t - ETA_WINDOW_S && p.t <= last.t);
+    let lastIdx = -1;
+    for (let i = points.length - 1; i >= 0; i--) {
+      const p = points[i];
+      if (Number.isFinite(p.t) && typeof p.w === "number" && Number.isFinite(p.w)) {
+        lastIdx = i;
+        break;
+      }
+    }
+    if (lastIdx < 0) return null;
+    const last = points[lastIdx];
+    if (last.w < ETA_MIN_WEIGHT_G) return null;
+    const cutoff = last.t - ETA_WINDOW_S;
+    const win = [];
+    for (let i = lastIdx; i >= 0; i--) {
+      const p = points[i];
+      if (!Number.isFinite(p.t)) continue;
+      if (p.t < cutoff) break;
+      if (p.t <= last.t && typeof p.w === "number" && Number.isFinite(p.w)) win.push(p);
+    }
+    win.reverse();
     const first = win[0];
     const span = last.t - first.t;
     if (win.length < 3 || span < ETA_WINDOW_S * 0.75) return null;
     const midT = first.t + span / 2;
-    const mid = win.reduce((a2, b2) => Math.abs(b2.t - midT) < Math.abs(a2.t - midT) ? b2 : a2);
+    let mid = win[0];
+    let bestDist = Math.abs(mid.t - midT);
+    for (let i = 1; i < win.length; i++) {
+      const d = Math.abs(win[i].t - midT);
+      if (d < bestDist) {
+        bestDist = d;
+        mid = win[i];
+      }
+    }
     if (mid.t <= first.t || mid.t >= last.t) return null;
     const a = (mid.w - first.w) / (mid.t - first.t);
     const b = (last.w - mid.w) / (last.t - mid.t);
@@ -5931,6 +5978,252 @@ var CremaEngine = (() => {
     }
     return { status: plan.action === "write" ? "undone" : "skipped", value: plan.value, config };
   }
+
+  // server/control/scale.ts
+  var SCALE_RECONNECT_INITIAL_MS = 5e3;
+  var SCALE_RECONNECT_MAX_DELAY_MS = 12e4;
+  var SCALE_RECONNECT_MAX_ATTEMPTS = 6;
+  var SCALE_SCAN_GRACE_MS = 12e3;
+  var BUSY_STATES = /* @__PURE__ */ new Set(["espresso", "steam", "hotWater", "flush", "steamRinse", "cleaning", "descaling"]);
+  var INITIAL_SCALE_READING = {
+    connected: false,
+    weight: null,
+    weightFlow: null,
+    batteryLevel: null
+  };
+  var INITIAL_SCALE_DEVICE = {
+    id: null,
+    name: null,
+    deviceState: null,
+    scanning: false,
+    phase: null,
+    error: null
+  };
+  function optNum(v) {
+    if (v == null || v === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  function scaleSnapshotUpdate(prev, frame) {
+    const base = prev ? { ...prev } : { ...INITIAL_SCALE_READING };
+    if (!frame || typeof frame !== "object") return base;
+    if (typeof frame.status === "string") {
+      if (frame.status === "connected") return { ...base, connected: true };
+      return { ...INITIAL_SCALE_READING };
+    }
+    if (frame.connected === false) {
+      return { ...INITIAL_SCALE_READING };
+    }
+    const hasWeight = "weight" in frame;
+    const hasFlow = "weightFlow" in frame || "flow" in frame;
+    const hasBattery = "batteryLevel" in frame || "battery" in frame;
+    const weight2 = hasWeight ? optNum(frame.weight) : base.weight;
+    const weightFlow = hasFlow ? optNum(frame.weightFlow ?? frame.flow) : null;
+    const batteryRaw = hasBattery ? optNum(frame.batteryLevel ?? frame.battery) : null;
+    const batteryLevel = batteryRaw != null ? batteryRaw : base.batteryLevel;
+    return { connected: true, weight: weight2, weightFlow, batteryLevel };
+  }
+  function pickScaleDevice(list) {
+    const scales = list.filter((d) => !!d && typeof d === "object" && d.type === "scale");
+    if (!scales.length) return null;
+    return scales.find((d) => d.state === "connected") ?? scales.find((d) => d.state === "connecting") ?? scales.find((d) => d.connectionRole === "primary") ?? scales[0];
+  }
+  function parseDevicesScale(payload, prev = INITIAL_SCALE_DEVICE) {
+    if (!payload || typeof payload !== "object") return prev;
+    const isArr = Array.isArray(payload);
+    const obj = isArr ? null : payload;
+    const list = isArr ? payload : Array.isArray(obj?.devices) ? obj.devices : null;
+    let { id, name, deviceState, scanning, phase, error } = prev;
+    if (list) {
+      const scale = pickScaleDevice(list);
+      if (scale) {
+        id = typeof scale.id === "string" && scale.id ? scale.id : null;
+        name = typeof scale.name === "string" && scale.name ? scale.name : null;
+        deviceState = typeof scale.state === "string" && scale.state ? scale.state : null;
+      } else {
+        id = null;
+        name = null;
+        deviceState = null;
+      }
+    }
+    if (obj && typeof obj.scanning === "boolean") scanning = obj.scanning;
+    if (obj && obj.connectionStatus && typeof obj.connectionStatus === "object") {
+      const cs = obj.connectionStatus;
+      if ("phase" in cs) phase = typeof cs.phase === "string" ? cs.phase : null;
+      if ("error" in cs) {
+        const e = cs.error;
+        if (e && typeof e === "object" && typeof e.kind === "string" && /^scale/i.test(e.kind)) {
+          error = {
+            kind: e.kind,
+            message: typeof e.message === "string" ? e.message : e.kind,
+            suggestion: typeof e.suggestion === "string" ? e.suggestion : null,
+            timestamp: typeof e.timestamp === "string" ? e.timestamp : null
+          };
+        } else {
+          error = null;
+        }
+      }
+    }
+    return { id, name, deviceState, scanning, phase, error };
+  }
+  function scalePhase(i) {
+    if (i.reading.connected || !i.snapshotSeen && i.device.deviceState === "connected") return "connected";
+    if (i.device.deviceState === "connecting" || i.device.phase === "connectingScale") return "connecting";
+    if (i.device.scanning || i.device.phase === "scanning" || i.scanRequested) return "searching";
+    return "disconnected";
+  }
+  function scaleBackoffDelay(attempts) {
+    const n = Math.max(0, Math.floor(attempts));
+    return Math.min(SCALE_RECONNECT_MAX_DELAY_MS, SCALE_RECONNECT_INITIAL_MS * 2 ** n);
+  }
+  function scaleReconnectDecision(i) {
+    if (i.phase === "connected") return { action: "reset", reason: "connected" };
+    if (i.machineConnected !== true) return { action: "pause", reason: "machineOffline" };
+    if (i.shotRunning) return { action: "pause", reason: "shotRunning" };
+    if (i.machineState === "sleeping") return { action: "pause", reason: "sleeping" };
+    if (i.machineState && BUSY_STATES.has(i.machineState)) return { action: "pause", reason: "machineBusy" };
+    if (!i.visible) return { action: "pause", reason: "hidden" };
+    if (i.phase === "searching" || i.phase === "connecting") return { action: "wait", reason: i.phase };
+    if (i.exhausted) return { action: "stopped", reason: "capReached" };
+    if (i.attempts >= SCALE_RECONNECT_MAX_ATTEMPTS) return { action: "exhaust", reason: "capReached" };
+    const delayMs = scaleBackoffDelay(i.attempts);
+    if (i.nextAt == null) return { action: "schedule", delayMs, nextAt: i.now + delayMs };
+    if (i.now < i.nextAt) return { action: "schedule", delayMs: i.nextAt - i.now, nextAt: i.nextAt };
+    return { action: "scan", nextAttempts: i.attempts + 1 };
+  }
+  var fmtWeight = (w) => w == null || !Number.isFinite(w) ? "\u2013" : w.toFixed(1);
+  function scaleView(i) {
+    const { phase, weight: weight2, batteryLevel, name, machineReachable, machineState, shotRunning: shotRunning2, droppedMidShot, exhausted, attempts } = i;
+    const sleeping = machineState === "sleeping";
+    const canReconnect = phase === "disconnected" && !shotRunning2 && machineReachable;
+    if (phase === "connected") {
+      return {
+        phase,
+        dot: "ok",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "",
+        chipLabel: `${fmtWeight(weight2)} g`,
+        phoneSummary: null,
+        tileMain: `${fmtWeight(weight2)} g`,
+        tileSub: batteryLevel != null ? `Scale \xB7 ${Math.round(batteryLevel)}%` : name || "Scale",
+        tileBtnLabel: "Tare",
+        tileBtnAria: "Tare scale",
+        tileBtnDisabled: false,
+        banner: null,
+        pourScaleWarn: null
+      };
+    }
+    if (phase === "connecting") {
+      return {
+        phase,
+        dot: "live",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "",
+        chipLabel: "Connecting scale\u2026",
+        phoneSummary: "Connecting scale",
+        tileMain: "Connecting\u2026",
+        tileSub: name || "Preferred scale",
+        tileBtnLabel: "Reconnect",
+        tileBtnAria: "Connecting to scale",
+        tileBtnDisabled: true,
+        banner: null,
+        pourScaleWarn: null
+      };
+    }
+    if (phase === "searching") {
+      return {
+        phase,
+        dot: "live",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "",
+        chipLabel: "Searching for scale\u2026",
+        phoneSummary: "Searching scale",
+        tileMain: "Searching\u2026",
+        tileSub: name ? `Looking for ${name}` : "Looking for scale",
+        tileBtnLabel: "Reconnect",
+        tileBtnAria: "Searching for scale",
+        tileBtnDisabled: true,
+        banner: null,
+        pourScaleWarn: null
+      };
+    }
+    if (shotRunning2 && droppedMidShot) {
+      return {
+        phase,
+        dot: "bad",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "bad",
+        chipLabel: "Scale dropped",
+        phoneSummary: "Scale dropped",
+        tileMain: "No scale",
+        tileSub: "Stopped reporting",
+        tileBtnLabel: "Reconnect",
+        tileBtnAria: "Reconnect unavailable during a shot",
+        tileBtnDisabled: true,
+        banner: null,
+        pourScaleWarn: "Your scale stopped reporting during the shot. Stop manually when ready \u2014 final cup weight won't be recorded."
+      };
+    }
+    if (shotRunning2) {
+      return {
+        phase,
+        dot: "",
+        canReconnect: false,
+        chipInteractive: false,
+        chipTone: "",
+        chipLabel: "No scale",
+        phoneSummary: "No scale",
+        tileMain: "No scale",
+        tileSub: "Disconnected",
+        tileBtnLabel: "Reconnect",
+        tileBtnAria: "Reconnect unavailable during a shot",
+        tileBtnDisabled: true,
+        banner: null,
+        pourScaleWarn: null
+      };
+    }
+    const showCapBanner = exhausted && machineReachable && !sleeping;
+    const tileSub = !machineReachable ? "Machine offline" : sleeping ? "Paused while asleep" : exhausted ? "Not found" : attempts > 0 ? "Retrying quietly" : "Disconnected";
+    return {
+      phase,
+      dot: showCapBanner ? "warn" : "",
+      canReconnect,
+      chipInteractive: canReconnect,
+      chipTone: showCapBanner ? "warn" : "",
+      chipLabel: showCapBanner ? canReconnect ? "Scale not found \xB7 Reconnect" : "Scale not found" : canReconnect ? "No scale \xB7 Reconnect" : "No scale",
+      phoneSummary: showCapBanner ? "Scale not found" : "No scale",
+      tileMain: "No scale",
+      tileSub,
+      tileBtnLabel: "Reconnect",
+      tileBtnAria: canReconnect ? "Reconnect scale" : "Reconnect unavailable",
+      tileBtnDisabled: !canReconnect,
+      banner: showCapBanner ? {
+        tone: "warn",
+        title: "Couldn't find your scale.",
+        body: "Automatic reconnect stopped after several tries. Turn the scale on and tap Reconnect.",
+        action: "Reconnect"
+      } : null,
+      pourScaleWarn: null
+    };
+  }
+  function scalePourNote(i) {
+    if (i.linkDown) return "No link, still pouring. Stop stays available.";
+    if (i.droppedMidShot && !i.scaleConnected) {
+      return "Your scale stopped reporting during the shot. Stop manually when ready \u2014 final cup weight won't be recorded.";
+    }
+    const target = i.targetYieldG != null && Number.isFinite(i.targetYieldG) && i.targetYieldG > 0 ? i.targetYieldG : null;
+    if (target != null && i.scaleConnected) {
+      return `At ${target.toFixed(1)} g on the scale. Changes you make now load when this shot ends.`;
+    }
+    if (target != null && !i.scaleConnected) {
+      return `No scale connected \u2014 won't stop at ${target.toFixed(1)} g. Stop manually when ready. Changes you make now load when this shot ends.`;
+    }
+    return "Stops when the profile finishes or when you tap Stop. Changes you make now load when this shot ends.";
+  }
   return __toCommonJS(engine_exports);
 })();
 </script>
@@ -6001,8 +6294,17 @@ function makeDemoApi() {
   // ---------- simulated machine ----------
   const sim = {
     state: "idle", substate: "idle", group: 92.6, steamTemp: 150, water: 46, refill: 7,
-    scale: 0, scaleOffset: 0, battery: 84, live: { p: 0, f: 0, tp: 0, tf: 0, t: 0 }, timer: null, samples: [], heatLeft: 0,
+    scale: 0, scaleOffset: 0, scaleFlow: 0, scaleConnected: true, scaleConnecting: false, scanning: false, battery: 84,
+    live: { p: 0, f: 0, tp: 0, tf: 0, t: 0 }, timer: null, samples: [], heatLeft: 0,
   };
+  const demoDevices = () => ({
+    devices: [
+      { name: "DE1", id: "demo", state: "connected", type: "machine", available: true },
+      { name: "Decent Scale", id: "demo-scale", state: sim.scaleConnected ? "connected" : sim.scaleConnecting ? "connecting" : "disconnected", type: "scale", available: sim.scaleConnected, connectionRole: "primary" },
+    ],
+    scanning: sim.scanning,
+    connectionStatus: { phase: sim.scaleConnecting ? "connectingScale" : sim.scanning ? "scanning" : "ready", error: null },
+  });
   // The installed profiles: Crema's simplified step outline for each guide entry's
   // style (not the profile files Decaid bundles), plus Decaid's manual profiles.
   const demoProfiles = [
@@ -6152,11 +6454,12 @@ function makeDemoApi() {
       const b = all.find((x) => x.batch === workflow.context.beanBatchId);
       const last = sim.samples.at(-1);
       const id = nextShotId();
-      const shot = { id, timestamp: new Date().toISOString(), beanId: b?.id ?? null, batch: b?.batch ?? null, coffee: b?.info.name.value ?? null, roaster: b?.info.roaster.value ?? null, manual: manualKind(workflow.profile), profileTitle: workflow.profile.title, doseG: workflow.context.targetDoseWeight, yieldG: Math.round(last.w * 10) / 10, targetYieldG: workflow.context.targetYield ?? workflow.profile.target_weight ?? null, targetTimeS: null, timeS: Math.round(last.t), grinderSetting: workflow.context.grinderSetting ?? null, enjoyment: null, notes: "", taste: {}, profile: clone(workflow.profile), stopReason, review: savedReviewOf(id), points: sim.samples.slice() };
+      const shot = { id, timestamp: new Date().toISOString(), beanId: b?.id ?? null, batch: b?.batch ?? null, coffee: b?.info.name.value ?? null, roaster: b?.info.roaster.value ?? null, manual: manualKind(workflow.profile), profileTitle: workflow.profile.title, doseG: workflow.context.targetDoseWeight, yieldG: last.w != null ? Math.round(last.w * 10) / 10 : null, targetYieldG: workflow.context.targetYield ?? workflow.profile.target_weight ?? null, targetTimeS: null, timeS: Math.round(last.t), grinderSetting: workflow.context.grinderSetting ?? null, enjoyment: null, notes: "", taste: {}, profile: clone(workflow.profile), stopReason, review: savedReviewOf(id), points: sim.samples.slice() };
       shots.push(shot);
       if (b) b.used += workflow.context.targetDoseWeight;
     }
     sim.state = next; sim.substate = "idle";
+    sim.scaleFlow = 0;
     sim.live = { p: 0, f: 0, tp: 0, tf: 0, t: 0 };
     snapshot(was === "espresso" && sim.samples.length > 20 ? shots.at(-1).id : null);
   }
@@ -6178,20 +6481,25 @@ function makeDemoApi() {
       t += 0.1 * speed;
       let p = 0, f = 0;
       if (state === "espresso") {
+        const prevW = sim.scale - sim.scaleOffset;
         let x;
         for (let i = 0; i < speed; i++) x = puck.tick(0.1);
         p = x.p; f = x.f;
-        sim.scale = sim.scaleOffset + x.w;
+        if (sim.scaleConnected) {
+          sim.scale = sim.scaleOffset + x.w;
+          sim.scaleFlow = Math.max(0, Math.round(((x.w - prevW) / (0.1 * speed)) * 100) / 100);
+        } else {
+          sim.scaleFlow = 0;
+        }
         sim.substate = x.w < 0.5 ? "preinfusion" : "pouring";
         sim.live = { p, f, tp: x.tp ?? 0, tf: x.tf ?? 0, t, frame: x.frame };
-        const prevW = sim.samples.at(-1)?.w ?? 0;
-        const w = sim.scale - sim.scaleOffset;
-        const wf = Math.max(0, (w - prevW) / (0.1 * speed));
-        sim.samples.push({ t, p, f, w, weightFlow: +wf.toFixed(2), substate: sim.substate, temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp,
+        const w = sim.scaleConnected ? sim.scale - sim.scaleOffset : null;
+        const wf = sim.scaleConnected ? sim.scaleFlow : 0;
+        sim.samples.push({ t, p, f, w, weightFlow: sim.scaleConnected ? sim.scaleFlow : null, temp: sim.group - 0.3, groupTemp: sim.group, targetGroupTemp: x.temp, targetTemp: x.temp,
           tp: sim.live.tp, tf: sim.live.tf, frame: x.frame,
-          countedVolumeMl: x.countedVolumeMl, scaleSampleS: t, scaleAgeS: 0 });
+          countedVolumeMl: x.countedVolumeMl, scaleSampleS: w != null ? t : null, scaleAgeS: w != null ? 0 : null });
         const mult = Number(decaidSettings.weightFlowMultiplier ?? 1.0);
-        if (target > 0 && w + wf * mult >= target) {
+        if (sim.scaleConnected && target > 0 && w + wf * mult >= target) {
           const drip = 0.3 + wf * 1.35;
           for (let k = 1; k <= 4; k++) {
             const frac = k === 4 ? 1 : 1 - Math.pow(0.45, k);
@@ -6209,7 +6517,7 @@ function makeDemoApi() {
         sim.live = { p, f, tp: 0, tf: 0, t };
       } else {
         f = state === "hotWater" ? settings.hotWaterFlow : settings.flushFlow; p = 0.3;
-        if (state === "hotWater") sim.scale += f * 0.1 * speed;
+        if (state === "hotWater" && sim.scaleConnected) { sim.scale += f * 0.1 * speed; sim.scaleFlow = f; }
         sim.live = { p, f, tp: 0, tf: 0, t };
       }
       sim.water = Math.max(0, sim.water - (f * 0.1 * speed) / 40);
@@ -6235,9 +6543,9 @@ function makeDemoApi() {
     else if (sim.state === "idle") { sim.group = 92.5 + Math.random() * 0.3; sim.steamTemp = Math.min(150, sim.steamTemp + 0.6); }
     if (!sim.timer) snapshot();
     emit("water", { currentLevel: Math.round(sim.water), refillLevel: sim.refill });
-    emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, batteryLevel: sim.battery });
+    if (sim.scaleConnected) emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery });
   }, 1000);
-  setInterval(() => { if (sim.timer) emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, batteryLevel: sim.battery }); }, 200);
+  setInterval(() => { if (sim.timer && sim.scaleConnected) emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery }); }, 200);
 
   // One entry per bag; a coffee's bags share its id (and its recipe and reference shot).
   const byId = (id) => all.find((b) => b.id === id);
@@ -6449,7 +6757,19 @@ function makeDemoApi() {
         else run(s);
       },
       skipStep() { return this.setState("skipStep"); },
-      async tare() { sim.scaleOffset = sim.scale; },
+      async tare() { if (!sim.scaleConnected) throw new Error("no scale connected"); sim.scaleOffset = sim.scale; },
+      async reconnectScale() {
+        if (sim.scaleConnected || sim.scanning || sim.scaleConnecting) return demoDevices();
+        sim.scanning = true; emit("devices", demoDevices());
+        await wait(250);
+        sim.scanning = false; sim.scaleConnecting = true; emit("devices", demoDevices());
+        await wait(150);
+        sim.scaleConnecting = false; sim.scaleConnected = true;
+        emit("scale", { status: "connected" });
+        emit("scale", { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery });
+        emit("devices", demoDevices());
+        return demoDevices();
+      },
       async recipe() {
         if (!workflow.applied) return null; // the demo's starting workflow is a placeholder, not a load
         const c = workflow.context;
@@ -6493,7 +6813,8 @@ function makeDemoApi() {
     },
     subscribe(handlers) {
       listeners.push(handlers); snapshot();
-      handlers.devices?.({ devices: [{ name: "DE1", id: "demo", state: "connected", type: "machine" }], scanning: false, connectionStatus: { phase: "ready", error: null } });
+      handlers.devices?.(demoDevices());
+      handlers.scale?.(sim.scaleConnected ? { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery } : { status: "disconnected" });
       return { close() { const i = listeners.indexOf(handlers); if (i >= 0) listeners.splice(i, 1); }, reopenMachine() {} };
     },
   };
@@ -6511,7 +6832,7 @@ function makeDemoApi() {
      info, ai { available, on, healthy }, settings { get, set },
      shelf, identify, saveBean, setBeanState, pinBest, recommend, rank, catalog,
      apply, shots, annotate, feedback, review, prefs, favourites, presets, maintenance,
-     machine { setState, tare, recipe, workflowSettings, settings, waterThreshold, presence,
+     machine { setState, tare, reconnectScale, recipe, workflowSettings, settings, waterThreshold, presence,
                schedules, display, plugins, info, heartbeat }, subscribe */
 "use strict";
 
@@ -7010,6 +7331,7 @@ function makeLiveApi(conn) {
     settingsRequests = request.catch(() => {});
     return request;
   };
+  let devicesSlot = null;
   const api = {
     demo: false,
     info: {
@@ -7414,6 +7736,16 @@ function makeLiveApi(conn) {
       // Read at source only; not yet run against a real machine (UI plan, decision 4).
       skipStep: () => j(D("/machine/state/skipStep"), { method: "PUT" }),
       tare: () => j(D("/scale/tare"), { method: "PUT" }),
+      reconnectScale() {
+        const ws = devicesSlot?.ws;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ command: "scan", connect: true, connectPreferredScaleEarly: true }));
+            return Promise.resolve({ via: "ws" });
+          } catch {}
+        }
+        return j(D("/devices/scan?connect=true&connectPreferredScaleEarly=true"));
+      },
       workflowSettings: { get: async () => pickSettings(await j(D("/workflow"))), set: (p) => put(D("/workflow"), pickSettings(p)) },
       // What the machine holds now, in the next-shot panel's terms. Decaid has no
       // stream or revision for the workflow, so the app re-reads it (reconcileWorkflow).
@@ -7480,6 +7812,7 @@ function makeLiveApi(conn) {
         slot.close = () => { clearTimeout(slot.timer); detach(slot.ws); slot.ws = null; };
         slots.push(slot);
         connect();
+        return slot;
       };
       // A shot that was running when the socket dropped may end before it comes back, so the
       // first snapshot that isn't espresso after a reconnect is the end of that shot.
@@ -7489,16 +7822,16 @@ function makeLiveApi(conn) {
         if (frame.finished) s.finished = "latest";
         track = frame.track; h.snapshot?.(s);
       }, () => { track = E.socketLost(track); h.lost?.("machine"); });
-      open("/ws/v1/scale/snapshot", (s) => h.scale?.(s.status ? { connected: s.status === "connected" } : { connected: true, weight: s.weight, batteryLevel: s.batteryLevel }));
+      open("/ws/v1/scale/snapshot", (s) => h.scale?.(s), () => h.lost?.("scale"));
       open("/ws/v1/machine/waterLevels", (s) => h.water?.(s));
       open("/ws/v1/plugins/time-to-ready.reaplugin/timeToReady", (s) => h.ready?.(s));
       // Machine link state. A Decaid without this stream leaves it unknown, and
       // the app behaves as it did before.
       let devicesSeen = false;
-      open("/ws/v1/devices", (d) => { devicesSeen = true; h.devices?.(d); }, () => h.lost?.("devices"));
+      devicesSlot = open("/ws/v1/devices", (d) => { devicesSeen = true; h.devices?.(d); }, () => h.lost?.("devices"));
       j(D("/devices")).then((d) => !devicesSeen && h.devices?.(d)).catch(() => {});
       return {
-        close() { closed = true; slots.forEach((s) => s.close()); },
+        close() { closed = true; devicesSlot = null; slots.forEach((s) => s.close()); },
         // Reopen the machine-bound sockets, for a Decaid that doesn't re-attach them.
         reopenMachine() { slots.filter((s) => s.path.startsWith("/ws/v1/machine/")).forEach((s) => s.reopen()); },
       };
@@ -7511,7 +7844,10 @@ function makeLiveApi(conn) {
 const S = {
   api: null,
   newRows: new Map(), // shelf rows that appeared recently with no recipe yet (E.trackNewRows)
-  snap: null, scale: { connected: false, weight: null }, water: null, ready: null,
+  snap: null, scale: { ...E.INITIAL_SCALE_READING, snapshotSeen: false }, water: null, ready: null,
+  scaleDevice: { ...E.INITIAL_SCALE_DEVICE },
+  scaleReconnect: { attempts: 0, exhausted: false, nextAt: null, scanRequestedAt: null, timer: null, graceTimer: null },
+  shotScaleSeen: false, shotScaleDropped: false,
   streams: null, // subscribe()'s handle: { close, reopenMachine }
   recommending: null, // id of the coffee whose recipe is being worked out
   shelf: [], shelfLoaded: false, shelfError: null, current: null, next: null, loaded: false, heldLoad: false,
@@ -7713,9 +8049,174 @@ function onDevices(payload) {
     S.link.error = err;
   }
   if (was === true && now === false) S.loaded = false; // what the machine holds is unknown until it's back
-  if (was === false && now === true) { toast("The machine is connected again"); reconcileWorkflow(); }
+  if (was === false && now === true) { toast("The machine is connected again"); resetScaleReconnect(); reconcileWorkflow(); }
+  onDevicesScale(payload);
   renderStatus(); renderAlerts(); renderControls();
   if (!$("#view-brew").hidden) { renderReadouts(); renderNextShot(); renderLive(); }
+}
+
+/* ================= scale state + reconnect ================= */
+function scaleIsConnected() {
+  return E.scalePhase({
+    reading: S.scale,
+    snapshotSeen: S.scale.snapshotSeen,
+    device: S.scaleDevice,
+    scanRequested: S.scaleReconnect.scanRequestedAt != null,
+  }) === "connected";
+}
+function currentScaleView() {
+  const phase = E.scalePhase({
+    reading: S.scale,
+    snapshotSeen: S.scale.snapshotSeen,
+    device: S.scaleDevice,
+    scanRequested: S.scaleReconnect.scanRequestedAt != null,
+  });
+  const machineReachable = !!(S.api?.demo || S.snap || S.link.connected != null);
+  return E.scaleView({
+    phase,
+    weight: S.scale.weight,
+    batteryLevel: S.scale.batteryLevel,
+    name: S.scaleDevice.name,
+    machineReachable,
+    machineState: unlinked() ? null : S.snap?.state?.state,
+    shotRunning: shotRunning(),
+    droppedMidShot: S.shotScaleDropped,
+    exhausted: S.scaleReconnect.exhausted,
+    attempts: S.scaleReconnect.attempts,
+  });
+}
+function clearScaleScanRequest() {
+  clearTimeout(S.scaleReconnect.graceTimer);
+  S.scaleReconnect.graceTimer = null;
+  S.scaleReconnect.scanRequestedAt = null;
+}
+function resetScaleReconnect() {
+  clearTimeout(S.scaleReconnect.timer);
+  S.scaleReconnect.timer = null;
+  clearScaleScanRequest();
+  S.scaleReconnect.attempts = 0;
+  S.scaleReconnect.exhausted = false;
+  S.scaleReconnect.nextAt = null;
+}
+function onScale(frame) {
+  const wasConnected = S.scale.connected;
+  const next = E.scaleSnapshotUpdate(S.scale, frame);
+  S.scale = { ...next, snapshotSeen: true };
+  if (shotRunning()) {
+    if (next.connected) { S.shotScaleSeen = true; S.shotScaleDropped = false; }
+    else if (wasConnected || S.shotScaleSeen) S.shotScaleDropped = true;
+  }
+  if (next.connected && !wasConnected) {
+    resetScaleReconnect();
+    renderAlerts();
+  } else if (!next.connected && wasConnected) {
+    syncScaleReconnect();
+  }
+  renderStatus();
+  if (!$("#view-brew").hidden) renderReadouts();
+}
+function onDevicesScale(payload) {
+  const prev = S.scaleDevice;
+  const next = E.parseDevicesScale(payload, prev);
+  S.scaleDevice = next;
+  const scanFinished = (prev.scanning && !next.scanning) || (prev.phase === "connectingScale" && next.phase !== "connectingScale");
+  if (next.deviceState === "connected" || scanFinished) clearScaleScanRequest();
+  if (prev.deviceState === "connected" && next.deviceState !== "connected" && S.scale.connected) {
+    if (shotRunning()) S.shotScaleDropped = true;
+    S.scale = { ...E.INITIAL_SCALE_READING, snapshotSeen: true };
+  }
+  syncScaleReconnect();
+}
+async function triggerScaleScan({ manual = false } = {}) {
+  const sv = currentScaleView();
+  if (sv.phase === "connected" || sv.phase === "searching" || sv.phase === "connecting" || shotRunning()) return;
+  if (!S.api?.machine?.reconnectScale) return;
+  const sr = S.scaleReconnect;
+  clearTimeout(sr.timer); sr.timer = null;
+  sr.nextAt = null;
+  sr.scanRequestedAt = Date.now();
+  clearTimeout(sr.graceTimer);
+  sr.graceTimer = setTimeout(() => {
+    sr.graceTimer = null;
+    if (sr.scanRequestedAt != null) {
+      sr.scanRequestedAt = null;
+      syncScaleReconnect();
+      renderStatus(); renderAlerts();
+      if (!$("#view-brew").hidden) renderScaleTile();
+    }
+  }, E.SCALE_SCAN_GRACE_MS);
+  renderStatus(); renderAlerts();
+  if (!$("#view-brew").hidden) renderScaleTile();
+  try {
+    await S.api.machine.reconnectScale();
+  } catch (e) {
+    clearScaleScanRequest();
+    if (manual) toast(`Couldn't scan for a scale: ${failText(e)}`);
+    syncScaleReconnect();
+    renderStatus(); renderAlerts();
+    if (!$("#view-brew").hidden) renderScaleTile();
+  }
+}
+function reconnectScaleManual() {
+  const sr = S.scaleReconnect;
+  sr.attempts = 0;
+  sr.exhausted = false;
+  sr.nextAt = null;
+  void triggerScaleScan({ manual: true });
+}
+function syncScaleReconnect() {
+  const sr = S.scaleReconnect;
+  const phase = E.scalePhase({
+    reading: S.scale,
+    snapshotSeen: S.scale.snapshotSeen,
+    device: S.scaleDevice,
+    scanRequested: sr.scanRequestedAt != null,
+  });
+  const decision = E.scaleReconnectDecision({
+    phase,
+    machineConnected: S.link.connected,
+    machineState: unlinked() ? null : S.snap?.state?.state,
+    shotRunning: shotRunning(),
+    visible: document.visibilityState === "visible",
+    attempts: sr.attempts,
+    exhausted: sr.exhausted,
+    nextAt: sr.nextAt,
+    now: Date.now(),
+  });
+  if (decision.action === "reset") {
+    const wasExhausted = sr.exhausted;
+    resetScaleReconnect();
+    if (wasExhausted) renderAlerts();
+    return;
+  }
+  if (decision.action === "pause") {
+    clearTimeout(sr.timer); sr.timer = null;
+    sr.nextAt = null;
+    return;
+  }
+  if (decision.action === "wait" || decision.action === "stopped") {
+    clearTimeout(sr.timer); sr.timer = null;
+    return;
+  }
+  if (decision.action === "exhaust") {
+    clearTimeout(sr.timer); sr.timer = null;
+    sr.nextAt = null;
+    sr.exhausted = true;
+    renderStatus(); renderAlerts();
+    if (!$("#view-brew").hidden) renderScaleTile();
+    return;
+  }
+  if (decision.action === "schedule") {
+    sr.nextAt = decision.nextAt;
+    clearTimeout(sr.timer);
+    sr.timer = setTimeout(() => { sr.timer = null; syncScaleReconnect(); }, Math.max(50, decision.delayMs));
+    return;
+  }
+  if (decision.action === "scan") {
+    sr.attempts = decision.nextAttempts;
+    sr.nextAt = null;
+    void triggerScaleScan({ manual: false });
+  }
 }
 
 function renderStatus() {
@@ -7727,16 +8228,24 @@ function renderStatus() {
   const low = S.water && S.water.currentLevel <= S.water.refillLevel;
   const readyTxt = st === "heating" && S.ready?.remainingTimeMs ? ` · ready in ${Math.max(1, Math.round(S.ready.remainingTimeMs / 60000))} min` : "";
   const stateTxt = linkLost ? "No link, still pouring" : pouring ? "Pouring" : s ? (STATE_LABEL[st] || st) : unlinked() ? "Machine disconnected" : "Machine offline";
+  const sv = currentScaleView();
+  const scaleChipHtml = sv.phase === "connected"
+    ? `<span class="chip" id="scaleChip"><span class="dot ok"></span><span class="muted">Scale</span><span class="num">${fmt1(S.scale.weight)} g</span>${S.scale.batteryLevel != null ? `<span class="muted small">${Math.round(S.scale.batteryLevel)}%</span>` : ""}</span>`
+    : sv.chipInteractive
+      ? `<button type="button" class="chip chip-action ${sv.chipTone}" id="scaleChip" data-scale-reconnect><span class="dot ${sv.dot}"></span><span>${esc(sv.chipLabel)}</span></button>`
+      : `<span class="chip ${sv.chipTone}" id="scaleChip"><span class="dot ${sv.dot}"></span><span class="${sv.chipTone ? "" : "muted"}">${esc(sv.chipLabel)}</span></span>`;
   patchHtml($("#status"), `
     <span class="chip"><span class="dot ${linkLost ? "warn" : !s ? "bad" : busy || pouring ? "live" : st === "sleeping" ? "" : st === "heating" ? "warn" : st === "needsWater" || st === "error" ? "bad" : "ok"}"></span>${esc(stateTxt)}${esc(readyTxt)}${S.api?.demo ? ' <span class="muted">· simulated</span>' : ""}</span>
     <span class="chip"><span class="muted">Group</span><span class="num">${fmt1(s?.groupTemperature ?? s?.mixTemperature)}°</span></span>
     <span class="chip"><span class="muted">Steam</span><span class="num">${s?.steamTemperature != null ? Math.round(s.steamTemperature) : "–"}°</span></span>
     ${S.water ? `<span class="chip ${low ? "bad" : ""}" title="Water tank"><span class="muted">Water</span><span class="tank ${low ? "low" : ""}"><div style="width:${tank}%"></div></span></span>` : ""}
-    <span class="chip" id="scaleChip">${S.scale.connected ? `<span class="muted">Scale</span><span class="num">${fmt1(S.scale.weight)} g</span>${S.scale.batteryLevel != null ? `<span class="muted small">${S.scale.batteryLevel}%</span>` : ""}` : '<span class="muted">No scale</span>'}</span>
+    ${scaleChipHtml}
     ${aiDown() ? '<a class="chip warn" href="#settings" title="Using the rules until the Crema server answers">AI offline</a>' : ""}
     ${S.maint && (S.maint.backflushDue || S.maint.descaleDue) ? `<a class="chip warn" href="#settings">${S.maint.backflushDue ? "Backflush due" : "Descale due"}</a>` : ""}`);
 
-  $("#phoneStatusText").textContent = `${stateTxt} · ${fmt1(s?.groupTemperature ?? s?.mixTemperature)}° · ${S.water ? low ? "Water low" : `Water ${Math.round(tank)}%` : "Water –"}`;
+  const phoneParts = [stateTxt, `${fmt1(s?.groupTemperature ?? s?.mixTemperature)}°`, S.water ? low ? "Water low" : `Water ${Math.round(tank)}%` : "Water –"];
+  if (sv.phoneSummary) phoneParts.push(sv.phoneSummary);
+  $("#phoneStatusText").textContent = phoneParts.join(" · ");
   const asleep = st === "sleeping";
   $("#railSleepLabel").textContent = $("#phoneSleepLabel").textContent = asleep ? "Wake" : "Sleep";
   renderUpdateChip();
@@ -7767,6 +8276,10 @@ function renderAlerts() {
   } else if (showLinkBanner && !S.snap && !S.api.demo) a.push(`<div class="banner bad"><span><b>Can't reach the machine.</b> Check that Decaid is running on the tablet and on the same network.</span></div>`);
   if (err?.kind === "profileUploadFailed") a.push(`<div class="banner warn"><span><b>The recipe hasn't reached the machine yet.</b> Decaid is trying again. Wait before pulling a shot.</span></div>`);
   else if (err && !/^(scale|machine)/.test(err.kind) && err.severity === "error") a.push(`<div class="banner bad"><span><b>${esc(failText(err))}</b>${err.suggestion ? ` ${esc(err.suggestion)}` : ""}</span>${exit}</div>`);
+  const sv = currentScaleView();
+  if (sv.banner && !unlinked()) {
+    a.push(`<div class="banner" id="scaleCapBanner"><span><b>${esc(sv.banner.title)}</b> ${esc(sv.banner.body)}</span><button class="btn small" type="button" data-scale-reconnect>${esc(sv.banner.action)}</button></div>`);
+  }
   $("#alerts").innerHTML = a.join("");
   $$("[data-exit-dash]").forEach((b) => (b.onclick = exitToDashboard));
   const r = $("#refillBtn"); if (r) r.onclick = () => S.api.machine.refill();
@@ -8450,11 +8963,7 @@ function renderControls() {
     const prog = E.stepProgress({ steps, points: S.live, targetYieldG: target, hasScale: S.scale.connected, manual: !!ctx.manual });
     const canSkip = !ctx.manual && prog.index != null && prog.index < steps.length - 1;
     const linkDown = unlinked() || !S.snap || S.shotAcross;
-    const note = linkDown
-      ? "No link, still pouring. Stop stays available."
-      : target > 0 && S.scale.connected
-        ? `At ${fmt1(target)} g on the scale. Changes you make now load when this shot ends.`
-        : "Stops when the profile finishes or when you tap Stop. Changes you make now load when this shot ends.";
+    const note = E.scalePourNote({ linkDown, scaleConnected: S.scale.connected, droppedMidShot: S.shotScaleDropped, targetYieldG: target });
     patchHtml($("#controls"), `
       <div class="pour-note muted">${esc(note)}</div>
       <div class="stop-wrap">${canSkip ? `<button class="skip-btn" id="skipBtn" ${linkDown || skippingStep ? "disabled" : ""}>Skip step</button>` : ""}<button class="stop-btn active" id="stopBtn">STOP</button></div>`);
@@ -8473,17 +8982,18 @@ function renderControls() {
   const sel = p.selected;
   const steam = p.steam[sel.steam] || p.steam[0], water = p.water[sel.water] || p.water[0], flush = p.flush[sel.flush] || p.flush[0];
   const split = (name, run, kind, preset, detail) => `<div class="ctl split-ctl"><button class="ctl-btn two-line" data-run="${run}" ${disabled || busy ? "disabled" : ""}>${name}<span class="sub">${String(preset.label).replace(/\s+/g, "").toLowerCase() === detail.replace(/\s+/g, "").toLowerCase() ? esc(detail) : `${esc(preset.label)} · ${detail}`}</span></button><button class="preset-open" data-presets="${kind}" aria-label="Choose ${name.toLowerCase()} preset" ${busy ? "disabled" : ""}>⌄</button></div>`;
+  const sv = currentScaleView();
   patchHtml($("#controls"), `
     <div class="ctl espresso-ctl"><button class="ctl-btn two-line ${st === "espresso" ? "" : "go"}" data-run="espresso" ${disabled || busy || !S.next ? "disabled" : ""}>Espresso<span class="sub">${S.ghc ? "Start at group head" : S.next ? `${fmtC(S.next.doseG)} → ${S.next.yieldG > 0 ? `${fmtC(S.next.yieldG)} g` : "manual stop"}${S.loaded ? "" : " · loads first"}` : "Choose a profile"}</span></button></div>
     ${split("Steam", "steam", "steam", steam, steam.seconds ? `${steam.seconds} s` : "until stopped")}
     ${split("Hot water", "hotWater", "water", water, `${water.ml} ml`)}
     ${split("Flush", "flush", "flush", flush, `${flush.seconds} s`)}
-    <div class="ctl split-ctl scale-tile"><div class="scale-reading"><span class="num">${S.scale.connected ? `${fmt1(S.scale.weight)} g` : "No scale"}</span><span class="muted small">${S.scale.connected ? `Scale${S.scale.batteryLevel != null ? ` · ${S.scale.batteryLevel}%` : ""}` : "Connect a scale to tare"}</span></div><button class="preset-open" id="tareBtn" ${S.scale.connected ? "" : "disabled"}>Tare</button></div>
+    <div class="ctl split-ctl scale-tile" data-scale-state="${sv.phase}"><div class="scale-reading"><span class="scale-primary${sv.phase === "connected" ? " num" : ""}"><span class="dot${sv.dot ? ` ${sv.dot}` : ""}"></span><span class="scale-main">${esc(sv.tileMain)}</span></span><span class="muted scale-sub">${esc(sv.tileSub)}</span></div><button class="preset-open" id="tareBtn" type="button" aria-label="${esc(sv.tileBtnAria)}" ${sv.tileBtnDisabled ? "disabled" : ""}>${esc(sv.tileBtnLabel)}</button></div>
     <div class="stop-wrap"><button class="stop-btn ${busy ? "active" : ""}" id="stopBtn" ${S.snap || isStarting() ? "" : "disabled"}>STOP</button></div>`);
   $("#controls").title = S.ghc ? "Use the group head controller to start. Crema sets the recipe and presets." : "";
   $$("[data-run]").forEach((b) => (b.onclick = () => startOp(b.dataset.run)));
   $$("[data-presets]").forEach((b) => (b.onclick = () => openPresetSheet(b.dataset.presets)));
-  $("#tareBtn").onclick = tare;
+  $("#tareBtn").onclick = () => (scaleIsConnected() ? tare() : reconnectScaleManual());
   $("#stopBtn").onclick = stopMachine;
 }
 function openPresetSheet(kind) {
@@ -8588,9 +9098,26 @@ function stopMachine() {
 /* ================= live panel + running overlay ================= */
 const PHASE = { preinfusion: "Preinfusion", pouring: "Pouring", pouringDone: "Done", preparingForShot: "Preparing" };
 function renderScaleTile() {
-  const el = $(".scale-reading");
-  if (el) { el.firstElementChild.textContent = S.scale.connected ? `${fmt1(S.scale.weight)} g` : "No scale"; el.lastElementChild.textContent = S.scale.connected ? `Scale${S.scale.batteryLevel != null ? ` · ${S.scale.batteryLevel}%` : ""}` : "Connect a scale to tare"; }
-  const tareButton = $("#tareBtn"); if (tareButton) tareButton.disabled = !S.scale.connected;
+  const tile = $(".scale-tile");
+  if (!tile) return;
+  const sv = currentScaleView();
+  if (tile.dataset.scaleState !== sv.phase) tile.dataset.scaleState = sv.phase;
+  const primary = $(".scale-primary", tile);
+  const primaryCls = `scale-primary${sv.phase === "connected" ? " num" : ""}`;
+  if (primary && primary.className !== primaryCls) primary.className = primaryCls;
+  const dot = $(".scale-primary .dot", tile);
+  const dotCls = `dot${sv.dot ? ` ${sv.dot}` : ""}`;
+  if (dot && dot.className !== dotCls) dot.className = dotCls;
+  const main = $(".scale-main", tile);
+  if (main && main.textContent !== sv.tileMain) main.textContent = sv.tileMain;
+  const sub = $(".scale-sub", tile);
+  if (sub && sub.textContent !== sv.tileSub) sub.textContent = sv.tileSub;
+  const tareButton = $("#tareBtn");
+  if (tareButton) {
+    if (tareButton.textContent !== sv.tileBtnLabel) tareButton.textContent = sv.tileBtnLabel;
+    if (tareButton.getAttribute("aria-label") !== sv.tileBtnAria) tareButton.setAttribute("aria-label", sv.tileBtnAria);
+    if (tareButton.disabled !== sv.tileBtnDisabled) tareButton.disabled = sv.tileBtnDisabled;
+  }
 }
 // Shared with pour mode: descriptors are { name, detail, weight, state?, progress? }.
 function stepsRailHtml(steps) {
@@ -8664,6 +9191,12 @@ function renderPour() {
     $("#pourYieldText").textContent = `${pct}% of ${fmt1(target)} g`;
     $("#pourEta").textContent = prog.etaS != null && prog.etaS > 0 ? `about ${Math.round(prog.etaS)} s to go` : "";
   }
+  const sv = currentScaleView();
+  const warnEl = $("#pourScaleWarn");
+  if (warnEl) {
+    warnEl.hidden = !sv.pourScaleWarn;
+    if (sv.pourScaleWarn && warnEl.textContent !== sv.pourScaleWarn) warnEl.textContent = sv.pourScaleWarn;
+  }
   const s = (!unlinked() && S.snap) || last || {};
   const sub = [["Pressure", s.pressure ?? s.p, "bar", "--pressure"], ["Flow", s.flow ?? s.f, "ml/s", "--flow"], ["Temp", s.mixTemperature ?? s.temp, "°C", "--temp"]];
   patchHtml($("#pourSub"), sub.map(([k, v, u, c]) => `<div class="readout"><span class="k label"><span class="swatch" style="background:var(${c})"></span>${k}</span><span class="v">${v == null ? "–" : fmt1(v)}<small>${u}</small></span></div>`).join(""));
@@ -8674,11 +9207,7 @@ function renderPour() {
   const noteEl = $(".pour-note", $("#controls"));
   if (noteEl) {
     const linkDown = unlinked() || !S.snap || S.shotAcross;
-    noteEl.textContent = linkDown
-      ? "No link, still pouring. Stop stays available."
-      : target > 0 && S.scale.connected
-        ? `At ${fmt1(target)} g on the scale. Changes you make now load when this shot ends.`
-        : "Stops when the profile finishes or when you tap Stop. Changes you make now load when this shot ends.";
+    noteEl.textContent = E.scalePourNote({ linkDown, scaleConnected: S.scale.connected, droppedMidShot: S.shotScaleDropped, targetYieldG: target });
   }
   return prog;
 }
@@ -8751,7 +9280,21 @@ function onStreamLost(which) {
     renderStatus(); renderAlerts(); renderControls();
     if (!$("#view-brew").hidden) { renderReadouts(); renderLive(); }
   }
-  if (which === "devices") { S.link = { connected: null, error: null }; renderAlerts(); }
+  if (which === "devices") {
+    S.link = { connected: null, error: null };
+    S.scaleDevice = { ...E.INITIAL_SCALE_DEVICE };
+    clearScaleScanRequest();
+    syncScaleReconnect();
+    renderStatus(); renderAlerts();
+    if (!$("#view-brew").hidden) renderScaleTile();
+  }
+  if (which === "scale") {
+    if (shotRunning() && (S.scale.connected || S.shotScaleSeen)) S.shotScaleDropped = true;
+    S.scale = { ...E.INITIAL_SCALE_READING, snapshotSeen: false };
+    syncScaleReconnect();
+    renderStatus();
+    if (!$("#view-brew").hidden) renderReadouts();
+  }
 }
 // The machine socket can stay open but go quiet (Streamline saw older Decaid keep
 // it bound to a machine that had been replaced). Decaid 0.9.1 re-attaches it, and a
@@ -8773,13 +9316,18 @@ function onSnapshot(s) {
   const d = E.snapshotDecision({ prevState, state: st, shotAcross: S.shotAcross, heldLoad: S.heldLoad, startingKind: S.starting?.kind });
   S.shotAcross = false;
   if (d.clearStarting) S.starting = null; // the machine has picked up the start
-  if (d.changed) { renderControls(); renderAlerts(); updateSaver(); chimeFor(prevState, st, d.endedAway); if (d.shotStart) onShotStart(); opOverlay(); maybeCheckUpdateOnWake(prevState, st); }
+  if (d.changed) {
+    if (prevState === "sleeping" && st && st !== "sleeping") resetScaleReconnect();
+    syncScaleReconnect();
+    renderControls(); renderAlerts(); updateSaver(); chimeFor(prevState, st, d.endedAway); if (d.shotStart) onShotStart(); opOverlay(); maybeCheckUpdateOnWake(prevState, st);
+  }
   if (st === "espresso") {
     // Decaid's snapshot has no timer; the simulators send one. Ignore a stale
     // value carried over from the previous operation on the first frame.
     const local = (Date.now() - S.opStart) / 1000;
     const t = s.elapsed != null && !(S.live.length === 0 && s.elapsed > 2) ? s.elapsed : local;
-    S.live.push({ t, p: s.pressure ?? 0, f: s.flow ?? 0, w: S.scale.weight ?? 0, temp: s.mixTemperature, tp: s.targetPressure, tf: s.targetFlow, frame: s.profileFrame ?? null });
+    const hasW = S.scale.connected && S.scale.weight != null;
+    S.live.push({ t, p: s.pressure ?? 0, f: s.flow ?? 0, w: hasW ? S.scale.weight : null, weightFlow: S.scale.connected ? (S.scale.weightFlow ?? null) : null, temp: s.mixTemperature, tp: s.targetPressure, tf: s.targetFlow, frame: s.profileFrame ?? null });
     $("#shotClock").textContent = t.toFixed(1);
     if (!$("#view-brew").hidden) renderLive();
   } else if (["steam", "hotWater", "flush"].includes(st)) {
@@ -8794,6 +9342,8 @@ function onSnapshot(s) {
 }
 function onShotStart() {
   S.live = []; S.opStart = Date.now(); S.pourMaxT = 40; S.shotTiming = null;
+  S.shotScaleSeen = scaleIsConnected(); S.shotScaleDropped = false;
+  syncScaleReconnect();
   // A shot owns its recipe and profile. Subsequent edits and loads belong to the
   // next shot; unavailable machine data must never be filled from that draft.
   const context = JSON.parse(JSON.stringify(S.loadedRecipe || {}));
@@ -11054,13 +11604,16 @@ async function boot() {
   S.streams = S.api.subscribe({
     lost: onStreamLost,
     snapshot: onSnapshot,
-    scale: (s) => { S.scale = { ...S.scale, ...s }; renderStatus(); if (!$("#view-brew").hidden) renderReadouts(); },
+    scale: onScale,
     water: (w) => { S.water = w; renderStatus(); },
     ready: (r) => { S.ready = r; },
     devices: onDevices,
   });
+  document.addEventListener("click", (ev) => {
+    if (ev.target.closest?.("[data-scale-reconnect]")) reconnectScaleManual();
+  });
   setInterval(checkStaleReadings, 5000);
-  document.addEventListener("visibilitychange", checkStaleReadings);
+  document.addEventListener("visibilitychange", () => { checkStaleReadings(); syncScaleReconnect(); });
   // Show the Brew screen (readings, Stop) now; the rest of it fills in as data arrives.
   if (!location.hash || location.hash === "#brew") route(false);
   S.appSettings = await S.api.settings.get().catch(() => null);

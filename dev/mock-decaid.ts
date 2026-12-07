@@ -120,12 +120,20 @@ const sim = {
   water: 58, // mm in the tank, like the DE1's level sensor
   refill: 7,
   scaleConnected: true,
+  scaleConnecting: false,
+  scanning: false,
+  scaleFindable: true,
+  scaleScanDelayMs: 250,
+  scaleConnectDelayMs: 150,
+  scanTimers: [] as NodeJS.Timeout[],
+  scanLog: [] as { via: "ws" | "rest"; connect: boolean; connectPreferredScaleEarly: boolean; at: number }[],
   // Decaid can be up while its DE1 isn't (Bluetooth drop, power cycle). Then the
   // machine sockets stay open but send nothing, and ws/v1/devices says so.
   machineConnected: true,
   connectionError: null as Json | null,
   scaleWeight: 0,
   scaleOffset: 0,
+  scaleFlow: 0,
   scaleBattery: 86,
   live: { pressure: 0, flow: 0, targetPressure: 0, targetFlow: 0, elapsed: 0, profileFrame: 0 } as Json,
   timer: null as NodeJS.Timeout | null,
@@ -142,6 +150,7 @@ function stop(next = "idle", stopReason = "apiStop") {
   if (sim.state === "espresso" && sim.samples.length > 10) recordShot(stopReason);
   sim.state = next;
   sim.substate = next === "idle" ? "idle" : next;
+  sim.scaleFlow = 0;
   sim.live = { pressure: 0, flow: 0, targetPressure: 0, targetFlow: 0, elapsed: 0, profileFrame: 0 };
 }
 
@@ -174,16 +183,21 @@ function run(state: string) {
       const s = puck!.tick(0.1);
       p = s.p; f = s.f;
       const dw = s.w - before;
-      const wf = Math.max(0, dw / 0.1);
-      sim.scaleWeight += dw;
+      if (sim.scaleConnected) {
+        sim.scaleWeight += dw;
+        sim.scaleFlow = +(dw / 0.1).toFixed(2);
+      } else {
+        sim.scaleFlow = 0;
+      }
+      const wf = sim.scaleFlow;
       const cupW = sim.scaleWeight - sim.scaleOffset;
       sim.substate = s.w < 0.5 ? "preinfusion" : "pouring";
       sim.live = { pressure: p, flow: f, targetPressure: s.tp ?? 0, targetFlow: s.tf ?? 0, elapsed: t, profileFrame: s.frame };
-      sim.samples.push({ t, p, f, w: cupW, wf, substate: sim.substate, cup: s.w, temp: sim.group, targetTemp: s.temp, tp: s.tp ?? 0, tf: s.tf ?? 0, frame: s.frame,
+      sim.samples.push({ t, p, f, w: sim.scaleConnected ? cupW : null, wf: sim.scaleConnected ? wf : null, hasScale: sim.scaleConnected, cup: s.w, temp: sim.group, targetTemp: s.temp, tp: s.tp ?? 0, tf: s.tf ?? 0, frame: s.frame,
         volume: s.countedVolumeMl });
-      // Stop at weight using Decaid's `weightFlowMultiplier`, followed by realistic post-stop drip settling.
+      // Stop at weight using Decaid's `weightFlowMultiplier`, followed by realistic post-stop drip settling (only while a scale is connected).
       const mult = Number(reaSettings.weightFlowMultiplier ?? 1.0);
-      const reachedWeight = target > 0 && cupW + wf * mult >= target;
+      const reachedWeight = sim.scaleConnected && target > 0 && cupW + wf * mult >= target;
       if (reachedWeight || (puck!.done && workflow.profile?.beverage_type !== "manual") || t >= 120) {
         if (reachedWeight) {
           const drip = 0.25 + wf * 1.15;
@@ -191,7 +205,7 @@ function run(state: string) {
             const frac = k === 4 ? 1 : 1 - Math.pow(0.45, k);
             const settled = cupW + drip * frac;
             sim.scaleWeight = sim.scaleOffset + settled;
-            sim.samples.push({ t: +(t + k * 0.2).toFixed(2), p: 0.1, f: 0, w: settled, wf: +(drip * 0.25 / k).toFixed(2), substate: "ending", cup: settled, temp: sim.group, targetTemp: s.temp, tp: 0, tf: 0, frame: s.frame, volume: s.countedVolumeMl });
+            sim.samples.push({ t: +(t + k * 0.2).toFixed(2), p: 0.1, f: 0, w: settled, wf: +(drip * 0.25 / k).toFixed(2), hasScale: true, substate: "ending", cup: settled, temp: sim.group, targetTemp: s.temp, tp: 0, tf: 0, frame: s.frame, volume: s.countedVolumeMl });
           }
         }
         sim.substate = "pouringDone";
@@ -203,7 +217,7 @@ function run(state: string) {
       sim.substate = "pouring";
     } else if (state === "hotWater") {
       f = Number(settings.hotWaterFlow); p = 0.4;
-      sim.scaleWeight += f * 0.1;
+      if (sim.scaleConnected) { sim.scaleWeight += f * 0.1; sim.scaleFlow = f; } else sim.scaleFlow = 0;
     } else if (state === "flush") {
       f = Number(settings.flushFlow); p = 0.3;
     }
@@ -225,11 +239,11 @@ function recordShot(stopReason: string | null = null) {
         flow: +s.f.toFixed(2), pressure: +s.p.toFixed(2), targetFlow: s.tf, targetPressure: s.tp, profileFrame: s.frame,
         mixTemperature: +(s.temp - 0.3).toFixed(1), groupTemperature: +s.temp.toFixed(1),
         targetMixTemperature: s.targetTemp, targetGroupTemperature: s.targetTemp },
-      scale: { timestamp: new Date(start + s.t * 1000).toISOString(), weight: +s.w.toFixed(1), ...(s.wf != null ? { weightFlow: +s.wf.toFixed(2) } : {}) },
+      scale: s.w != null ? { timestamp: new Date(start + s.t * 1000).toISOString(), weight: +s.w.toFixed(1), ...(s.wf != null ? { weightFlow: +s.wf.toFixed(2) } : {}) } : undefined,
       volume: s.volume,
     })),
     workflow: { name: workflow.name, profile: structuredClone(workflow.profile), context: { ...ctx } },
-    annotations: { actualDoseWeight: ctx.targetDoseWeight ?? 18, actualYield: +(sim.scaleWeight - sim.scaleOffset).toFixed(1) },
+    annotations: { actualDoseWeight: ctx.targetDoseWeight ?? 18, actualYield: sim.scaleConnected ? +(sim.scaleWeight - sim.scaleOffset).toFixed(1) : null },
   };
   shots.unshift(shot);
   return shot;
@@ -308,6 +322,46 @@ const server = createServer(async (req, res) => {
   try {
     // devices
     if (m === "GET" && p === "/api/v1/devices") return send(res, 200, devices().devices);
+    if (m === "GET" && p === "/api/v1/devices/scan") {
+      startScaleScan({
+        via: "rest",
+        connect: url.searchParams.get("connect") === "true",
+        connectPreferredScaleEarly: url.searchParams.get("connectPreferredScaleEarly") === "true",
+      });
+      return send(res, 200, devices());
+    }
+    // dev helpers: drop or reconnect the scale, configure scan results, inspect recorded scans
+    if (m === "POST" && p === "/dev/scale/disconnect") {
+      const b = await body(req);
+      clearScanTimers();
+      sim.scaleConnected = false;
+      sim.scaleConnecting = false;
+      sim.scanning = false;
+      sim.scaleFlow = 0;
+      if (b.findable !== undefined) sim.scaleFindable = !!b.findable;
+      if (typeof b.scanDelayMs === "number") sim.scaleScanDelayMs = b.scanDelayMs;
+      if (typeof b.connectDelayMs === "number") sim.scaleConnectDelayMs = b.connectDelayMs;
+      broadcastScaleStatus(false);
+      return devicesChanged(res);
+    }
+    if (m === "POST" && p === "/dev/scale/connect") {
+      clearScanTimers();
+      sim.scaleConnected = true;
+      sim.scaleConnecting = false;
+      sim.scanning = false;
+      sim.connectionError = null;
+      broadcastScaleStatus(true);
+      return devicesChanged(res);
+    }
+    if (m === "POST" && p === "/dev/scale/config") {
+      const b = await body(req);
+      if (b.findable !== undefined) sim.scaleFindable = !!b.findable;
+      if (typeof b.scanDelayMs === "number") sim.scaleScanDelayMs = b.scanDelayMs;
+      if (typeof b.connectDelayMs === "number") sim.scaleConnectDelayMs = b.connectDelayMs;
+      if (b.clearLog) sim.scanLog = [];
+      return send(res, 200, { findable: sim.scaleFindable, scanDelayMs: sim.scaleScanDelayMs, connectDelayMs: sim.scaleConnectDelayMs });
+    }
+    if (m === "GET" && p === "/dev/scale/scans") return send(res, 200, { scans: sim.scanLog });
     // dev helpers: drop or reconnect the machine, raise or clear a connection error
     if (m === "POST" && p === "/dev/machine/disconnect") {
       if (sim.timer) stop("idle");
@@ -636,16 +690,55 @@ function connectionError(kind: string, severity: string, message: string, sugges
   return { kind, severity, timestamp: new Date().toISOString(), deviceId: kind.startsWith("machine") ? "SIM-DE1" : null, deviceName: kind.startsWith("machine") ? "DE1" : null, message, suggestion, details: null };
 }
 function devices() {
+  const scaleState = sim.scaleConnected ? "connected" : sim.scaleConnecting ? "connecting" : "disconnected";
   const list = [
     { name: "DE1", id: "SIM-DE1", state: sim.machineConnected ? "connected" : "disconnected", type: "machine", available: sim.machineConnected },
-    ...(sim.scaleConnected ? [{ name: "Decent Scale", id: "SIM-SCALE", state: "connected", type: "scale", available: true, connectionRole: "primary" }] : []),
+    { name: "Decent Scale", id: "SIM-SCALE", state: scaleState, type: "scale", available: sim.scaleConnected, connectionRole: "primary" },
   ];
-  return { timestamp: new Date().toISOString(), devices: list, scanning: false, connectionStatus: { phase: sim.machineConnected ? "ready" : "idle", foundMachines: [], foundScales: [], pendingAmbiguity: null, error: sim.connectionError } };
+  const phase = sim.scaleConnecting ? "connectingScale" : sim.scanning ? "scanning" : sim.machineConnected ? "ready" : "idle";
+  return { timestamp: new Date().toISOString(), devices: list, scanning: sim.scanning, connectionStatus: { phase, foundMachines: [], foundScales: [], pendingAmbiguity: null, error: sim.connectionError } };
 }
 const devicesSockets = new Set<WebSocket>();
-function devicesChanged(res: ServerResponse) {
+const scaleSockets = new Set<WebSocket>();
+function broadcastDevices() {
   const frame = JSON.stringify(devices());
   for (const ws of devicesSockets) if (ws.readyState === ws.OPEN) ws.send(frame);
+}
+function broadcastScaleStatus(connected: boolean) {
+  const frame = JSON.stringify({ status: connected ? "connected" : "disconnected" });
+  for (const ws of scaleSockets) if (ws.readyState === ws.OPEN) ws.send(frame);
+}
+function clearScanTimers() {
+  while (sim.scanTimers.length) clearTimeout(sim.scanTimers.pop()!);
+}
+function startScaleScan(opts: { via: "ws" | "rest"; connect: boolean; connectPreferredScaleEarly: boolean }) {
+  sim.scanLog.push({ ...opts, at: Date.now() });
+  if (sim.scanning || sim.scaleConnecting) return;
+  clearScanTimers();
+  sim.scanning = true;
+  broadcastDevices();
+  const t1 = setTimeout(() => {
+    if (opts.connect && sim.scaleFindable && !sim.scaleConnected) {
+      sim.scanning = false;
+      sim.scaleConnecting = true;
+      broadcastDevices();
+      const t2 = setTimeout(() => {
+        sim.scaleConnecting = false;
+        sim.scaleConnected = true;
+        sim.connectionError = null;
+        broadcastScaleStatus(true);
+        broadcastDevices();
+      }, sim.scaleConnectDelayMs);
+      sim.scanTimers.push(t2);
+    } else {
+      sim.scanning = false;
+      broadcastDevices();
+    }
+  }, sim.scaleScanDelayMs);
+  sim.scanTimers.push(t1);
+}
+function devicesChanged(res: ServerResponse) {
+  broadcastDevices();
   return send(res, 200, devices());
 }
 
@@ -653,7 +746,7 @@ function devicesChanged(res: ServerResponse) {
 const streams: Record<string, { hz: number; frame: () => unknown }> = {
   "/ws/v1/devices": { hz: 0, frame: () => devices() },
   "/ws/v1/machine/snapshot": { hz: 10, frame: snapshot },
-  "/ws/v1/scale/snapshot": { hz: 5, frame: () => ({ timestamp: new Date().toISOString(), weight: +(sim.scaleWeight - sim.scaleOffset).toFixed(1), batteryLevel: sim.scaleBattery }) },
+  "/ws/v1/scale/snapshot": { hz: 10, frame: () => ({ timestamp: new Date().toISOString(), weight: +(sim.scaleWeight - sim.scaleOffset).toFixed(2), flow: +sim.scaleFlow.toFixed(2), batteryLevel: sim.scaleBattery }) },
   "/ws/v1/machine/waterLevels": { hz: 1, frame: () => ({ currentLevel: Math.round(sim.water), refillLevel: sim.refill }) },
   "/ws/v1/machine/shotSettings": { hz: 0.5, frame: () => shotSettings },
   "/ws/v1/plugins/time-to-ready.reaplugin/timeToReady": {
@@ -678,12 +771,24 @@ server.on("upgrade", (req, socket, head) => {
       // Sent on connect and on every change, like Decaid's aggregator; no timer.
       devicesSockets.add(ws);
       ws.send(JSON.stringify(devices()));
+      ws.on("message", (rawMsg) => {
+        try {
+          const msg = JSON.parse(String(rawMsg));
+          if (msg?.command === "scan") {
+            startScaleScan({ via: "ws", connect: Boolean(msg.connect), connectPreferredScaleEarly: Boolean(msg.connectPreferredScaleEarly) });
+          }
+        } catch {}
+      });
       ws.on("close", () => devicesSockets.delete(ws));
       return;
     }
-    if (path === "/ws/v1/scale/snapshot") ws.send(JSON.stringify({ status: "connected" }));
+    if (path === "/ws/v1/scale/snapshot") {
+      scaleSockets.add(ws);
+      ws.send(JSON.stringify({ status: sim.scaleConnected ? "connected" : "disconnected" }));
+      ws.on("close", () => scaleSockets.delete(ws));
+    }
     // Machine sockets stay open while the machine is gone, but send nothing.
-    const silent = () => ws.frozen || (path.startsWith("/ws/v1/machine/") && !sim.machineConnected);
+    const silent = () => ws.frozen || (path.startsWith("/ws/v1/machine/") && !sim.machineConnected) || (path === "/ws/v1/scale/snapshot" && !sim.scaleConnected);
     const tick = () => ws.readyState === ws.OPEN && !silent() && ws.send(JSON.stringify(stream.frame()));
     tick(); // Decaid sends the current value as soon as a client connects
     const iv = setInterval(tick, 1000 / stream.hz);

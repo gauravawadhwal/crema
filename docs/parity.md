@@ -58,7 +58,7 @@ Matching names do not guarantee matching behavior across these versions.
 | Streamline page | Crema exposure | Proposed owner and route |
 |---|---|---|
 | Machine | Partial: status/retry and Decaid address; no device discovery/preference/forget UI | Decaid/device screens or specialist Settings |
-| Scale | Partial: weight, battery, tare; no pairing/reconnect or Wi-Fi entry; Settings edits Decaid's stop-at-weight, `blockOnNoScale`, tare-block and scale power-mode policies | Decaid owns devices/policy. Crema's setup scale switch affects recommendations, not pairing or `blockOnNoScale` |
+| Scale | Partial: weight, battery, tare, reconnect of the preferred scale (manual and quiet background retry); no pairing or Wi-Fi entry; Settings edits Decaid's stop-at-weight, `blockOnNoScale`, tare-block and scale power-mode policies | Decaid owns devices/policy. Crema's setup scale switch affects recommendations, not pairing or `blockOnNoScale` |
 | Grinder | Missing device/plugin discovery, Follow Grinder and Send Grind | Decaid + grinder plugin / Streamline. Released Settings plugin lacks this page; defer native integration |
 
 ### Calibration

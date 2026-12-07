@@ -753,6 +753,15 @@ button.pending { opacity: .65; cursor: progress; }
 .preset-choice[aria-pressed="true"] { border-color: var(--accent); }
 .scale-reading { min-width: 0; min-height: calc(var(--hit-tight) + var(--s-24)); display: flex; flex-direction: column; justify-content: center; padding: var(--s-8); overflow: hidden; }
 .scale-reading > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#controls .scale-tile { grid-template-columns: minmax(0, 1fr) auto; }
+#controls .scale-tile .preset-open { padding-inline: var(--s-8); white-space: nowrap; font-size: var(--t-xs); }
+.scale-primary { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--t-m); font-weight: 600; }
+.scale-primary.num { font-weight: 400; }
+.scale-primary .scale-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scale-sub { font-size: var(--t-xs); }
+button.chip.chip-action { min-height: var(--hit-now); min-width: var(--hit-now); color: var(--fg); }
+button.chip.chip-action:hover { border-color: var(--muted); }
+.pour-scale-warn { grid-column: 1 / -1; padding: var(--s-8) var(--s-12); border-radius: var(--r); border: 1px solid var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--surface)); color: var(--fg); line-height: 1.35; }
 #controls .stop-btn { min-height: calc(var(--hit) + var(--s-24) + var(--s-8)); }
 .steps-rail { display: flex; gap: var(--s-4); min-width: 0; }
 .steps-rail .step { flex-basis: 0; min-width: 0; padding: var(--s-8); border-top: var(--s-4) solid var(--line); background: var(--surface-2); }
@@ -1049,6 +1058,7 @@ body.pouring #controls { position: relative; z-index: 5; }
               <div class="yield-bar"><div id="pourYieldBar"></div></div>
               <div class="row between small muted"><span class="num" id="pourYieldText"></span><span class="num" id="pourEta"></span></div>
             </div>
+            <div class="pour-scale-warn small" id="pourScaleWarn" hidden role="status"></div>
           </div>
           <div class="readouts pour-sub" id="pourSub"></div>
         </div>
