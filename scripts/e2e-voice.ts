@@ -1,0 +1,174 @@
+// Run with npx tsx scripts/e2e-voice.ts [screenshot-directory]. No keys or hardware.
+import { strict as assert } from "node:assert";
+import { mkdirSync } from "node:fs";
+import { serve } from "@hono/node-server";
+import { chromium } from "playwright";
+import { createApp } from "../server/app.js";
+import { ProviderChain } from "../server/llm/index.js";
+import { answer, decaidUrl, fixture, key, token, transcript } from "../test/voice-fixture.js";
+
+const shots = process.argv[2];
+if (shots) mkdirSync(shots, { recursive: true });
+process.env.GEMINI_API_KEY = key;
+process.env.CREMA_VOICE_TOKEN = token;
+const f = fixture();
+globalThis.fetch = f.fetch as typeof fetch;
+const app = createApp({ llm: new ProviderChain(["mock"]), decaidUrl });
+const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+const browser = await chromium.launch();
+try {
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const page = await browser.newPage({
+    viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true,
+    colorScheme: "dark", timezoneId: "Australia/Sydney", locale: "en-AU",
+  });
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.setDefaultTimeout(8000);
+  // Keep all network requests on loopback, including the insecure-origin simulation.
+  const base = "http://127.0.0.1:" + address.port;
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.origin === base) return route.continue();
+    if (url.hostname === "phone.invalid") {
+      const request = route.request();
+      const response = await app.request(url.pathname, {
+        method: request.method(), headers: { ...request.headers(), host: url.host }, body: request.postDataBuffer(),
+      });
+      return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+    }
+    errors.push(url.origin);
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.spoken = [];
+    Object.defineProperty(window, "speechSynthesis", { value: {
+      speak(u: SpeechSynthesisUtterance) { w.spoken.push(u.text); setTimeout(() => u.onend?.(new Event("end") as SpeechSynthesisEvent), 30); },
+      cancel() {},
+    } });
+    if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => {
+      if (w.denied) throw new DOMException("Denied", "NotAllowedError");
+      const ac = new AudioContext(), out = ac.createMediaStreamDestination(), src = ac.createOscillator();
+      src.connect(out); src.start(); src.stop(ac.currentTime + .8);
+      w.track = out.stream.getAudioTracks()[0];
+      return out.stream;
+    };
+  });
+  const now = (hour: number) => page.clock.setFixedTime(new Date("2026-12-10T" + hour.toString().padStart(2, "0") + ":00:00+11:00"));
+  const click = (id: string) => page.locator("#" + id).tap();
+  const visible = (id: string) => page.locator("#" + id).waitFor();
+  const spoken = () => page.evaluate(() => (window as any).spoken as string[]);
+  const capture = async (name: string) => {
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows");
+    if (shots) await page.screenshot({ path: shots + "/" + name + ".png" });
+  };
+  const pair = async () => {
+    await page.fill("#token", token);
+    await click("connect");
+    await visible("debrief");
+  };
+  const ask = async (question: string) => {
+    const done = page.waitForResponse(r => r.url().endsWith("/turn"));
+    await page.fill("#words", question);
+    await click("send");
+    assert.equal((await done).status(), 200);
+    await page.locator("#words:enabled").waitFor();
+  };
+
+  await now(9);
+  await page.goto(base + "/voice");
+  await capture("pair");
+  await page.fill("#token", "wrong");
+  await click("connect");
+  await visible("pairError");
+  assert.equal(f.requests.length, 0);
+  const lastShot = f.shots.shift()!;
+  await pair();
+  assert.match(await page.innerText("#cards"), /1.45/);
+  f.shots.unshift(lastShot);
+  // Coming back to Safari after a pour should pick up the new shot silently.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.getByText("1.40", { exact: true }).waitFor();
+  assert.deepEqual(await spoken(), []);
+  await capture("debrief");
+  await click("hear");
+  assert.match((await spoken())[0], /Pressure held.*How did it taste/);
+  await click("talk");
+  await visible("meter");
+  await capture("listening");
+  await visible("sheet");
+  assert(await page.evaluate(() => (window as any).track.readyState === "ended"));
+  assert.equal(await page.inputValue("#note"), transcript);
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.calls.length, 2);
+  assert.equal(await page.locator("#tags [aria-pressed=true]").count(), 2);
+  await capture("confirm");
+  await page.getByRole("button", { name: "Fruity" }).tap();
+  await click("save");
+  await visible("undo");
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.shots[0].annotations.espressoNotes, transcript);
+  assert.deepEqual(f.shots[0].annotations.extras.crema.tasteTags, ["Sweet", "Thin", "Fruity"]);
+  await capture("saved");
+  await click("undo");
+  await page.locator("#undo").waitFor({ state: "hidden" });
+  assert.equal(f.shots[0].annotations.espressoNotes, "");
+  assert.equal(f.writes.length, 2);
+  await ask("What grind did I use on the Kenya compared with Tuesday?");
+  assert.equal(await page.textContent("#reply"), answer);
+  assert.equal(await page.locator("article").count(), 2);
+  assert.match(await page.locator("article").first().innerText(), /1.40/);
+  assert.equal((await spoken()).at(-1), answer);
+  await page.getByText("Play answer", { exact: true }).waitFor();
+  await page.waitForTimeout(250); // Let the touch highlight fade for the screenshot.
+  await capture("answer");
+  await click("play");
+  const count = (await spoken()).length;
+  await click("sound");
+  await ask("Should I repeat it?");
+  const prompt = JSON.parse(f.calls.at(-1)!.body.contents[0].parts[0].text);
+  assert.equal(prompt.history.at(-1).answer, answer);
+  assert.deepEqual(prompt.history.at(-1).ids, ["kenya2", "kenya1"]);
+  assert.equal((await spoken()).length, count);
+  await click("sound");
+  await now(22);
+  await ask("What dose?");
+  assert.equal((await spoken()).length, count);
+  await now(6);
+  await ask("Why?");
+  assert.equal((await spoken()).length, count);
+  await now(7);
+  await ask("What next?");
+  assert.equal((await spoken()).length, count + 1);
+  const calls = f.calls.length;
+  await click("talk");
+  await click("cancel");
+  await page.locator("#words:enabled").waitFor();
+  assert.equal(f.calls.length, calls);
+  await page.evaluate(() => { (window as any).denied = true; });
+  await click("talk");
+  await visible("error");
+  assert.match(await page.innerText("#error"), /Microphone/);
+  await Promise.all([page.waitForEvent("load"), click("forget")]);
+  await visible("pair");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("http://phone.invalid/voice");
+  assert.equal(await page.evaluate(() => window.isSecureContext), false);
+  await pair();
+  assert.equal(await page.isVisible("#talk"), false);
+  await capture("http");
+  await ask("Sweet, a bit thin.");
+  await visible("sheet");
+  await click("discard");
+  assert.equal(f.writes.length, 2);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await click("latest");
+  await capture("compact");
+  assert.deepEqual(errors, []);
+  console.log("Voice phone OK: pairing, tap-only debrief, WAV, confirm, Undo, citations, follow-up, mute, quiet hours, cancel, denied mic, HTTP typing.");
+} finally {
+  await browser.close();
+  server.close();
+}
