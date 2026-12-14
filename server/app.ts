@@ -1,3 +1,4 @@
+import { createVoiceApp } from "./voice/app.js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -235,5 +236,6 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     }
   });
 
+  app.route("/", createVoiceApp(decaidUrl));
   return app;
 }

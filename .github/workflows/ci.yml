@@ -87,6 +87,9 @@ jobs:
       - name: Live mode against the simulator
         if: matrix.group == 'live'
         run: node scripts/e2e-live.cjs
+      - name: Voice on a phone with synthetic shots and mocked Gemini
+        if: matrix.group == 'live'
+        run: npx tsx scripts/e2e-voice.ts ui-shots/voice
       - name: Scale states, reconnect and pour ETA
         if: matrix.group == 'live'
         run: node scripts/e2e-scale.cjs

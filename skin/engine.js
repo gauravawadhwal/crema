@@ -78,6 +78,7 @@ var CremaEngine = (() => {
     grinderList: () => grinderList,
     historyCurveSentence: () => historyCurveSentence,
     inferRoast: () => inferRoast,
+    isEspresso: () => isEspresso,
     isNewerVersion: () => isNewerVersion,
     isStarting: () => isStarting,
     isValidWeightFlowMultiplier: () => isValidWeightFlowMultiplier,
@@ -3577,6 +3578,7 @@ var CremaEngine = (() => {
       sendHeldLoad: (i.prevState === "espresso" || endedAway) && i.state !== "espresso" && i.heldLoad
     };
   }
+  var isEspresso = (title) => !/clean|flush|descal|rinse|steam/i.test(title || "");
 
   // server/control/start.ts
   var isStarting = (starting, now) => !!starting && now < starting.until;

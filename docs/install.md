@@ -34,6 +34,8 @@ Give the tablet a fixed IP address in your router so phones and the server can a
 
 ## 2. Phones
 
+For the separate **Ask Crema** page, see [Voice setup](voice-setup.md). It runs on the optional server at `/voice` and needs its own pairing token.
+
 Open `http://<tablet-ip>:3000` in the phone's browser. It opens Decaid's default skin, which is Crema once you selected it on the tablet. Add it to the home screen (Safari: Share → Add to Home Screen). The phone talks to Decaid on the tablet directly and shares the tablet's coffees and settings.
 
 If you run the Crema server, you can open the app from it instead: `http://<server>:8787`. Set `DECAID_URL` on the server (below) so it can reach the machine for you.
@@ -181,7 +183,7 @@ On the tablet, open Crema → Settings → Connections → Crema server → **Ch
 
 ### Turning AI off
 
-Settings → AI features → **Use AI**. The switch is stored in Decaid, so it applies to every device. With it off, the server isn't called at all, and Add a coffee shows the form for typing the details in.
+Settings → AI features → **Use AI**. The switch is stored in Decaid, so it applies to every device. With it off, the app doesn't call the server at all, and Add a coffee shows the form for typing the details in.
 
 ## Configuration
 
@@ -195,8 +197,9 @@ Everything is set with environment variables on the server.
 | `CODEX_BIN`, `CODEX_MODEL`, `CODEX_REASONING_EFFORT` | `codex`, `gpt-6.1-terra`, `medium` | For `codex-cli`, after `codex login`. Billed to your ChatGPT plan. Crema passes the model and effort explicitly and reports them on the provider entry in `GET /api/config` |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | none, `claude-opus-5-5` | For `anthropic-api`, billed per token |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | none, `gemini-2.5-flash` | For `gemini-api`, billed per token. A key also switches on speaking into "Describe it" (Gemini writes down your voice note), even when `LLM_PROVIDERS` doesn't list `gemini-api` |
-| `GEMINI_VOICE_MODEL` | `GEMINI_MODEL` | The Gemini model that transcribes voice notes. Each tablet or phone can switch to its own speech recognition instead, in Settings → AI features |
-| `DECAID_URL` | none | Decaid on the tablet, such as `http://<tablet-ip>:8080`. Only needed to open the app from the server. Use an address phones can reach: they connect to its live streams directly |
+| `GEMINI_VOICE_MODEL` | `GEMINI_MODEL` | The Gemini model that transcribes “Describe it” voice notes. The separate assistant pins its own model. Each tablet or phone can switch to its own speech recognition instead, in Settings → AI features |
+| `DECAID_URL` | none | Decaid on the tablet, such as `http://<tablet-ip>:8080`. Needed to open the connected app or voice assistant from the server. Use an address phones can reach: they connect to its live streams directly |
+| `CREMA_VOICE_TOKEN`, `CREMA_VOICE_ONLY` | none | Pairing secret for the Ask Crema page, and `1` to serve only that page. See [Voice setup](voice-setup.md) |
 | `CORS_ORIGINS` | none | Extra web pages allowed to call `/api/*`, as exact origins separated by commas (`http://nas.local:9000,https://crema.example.org`). Always allowed without setting it: the server's own address, any `http://` page on port 3000 (Decaid serving the skin on the tablet) and `localhost`/`127.0.0.1` on any port. Other pages get 403, so a website open on your network can't spend your AI calls. `*` allows every page |
 | `PORT`, `HOST` | `8787`, `0.0.0.0` | Where the server listens |
 | `CREMA_IMAGES` | `data/images` | Cached roaster product photos |

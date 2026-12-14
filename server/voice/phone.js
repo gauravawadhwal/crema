@@ -1,0 +1,373 @@
+"use strict";
+const byId = id => document.getElementById(id);
+const element = (tag, text) => {
+  const el = document.createElement(tag);
+  el.textContent = text ?? "";
+  return el;
+};
+const message = (id, text = "") => {
+  byId(id).textContent = text;
+  byId(id).hidden = !text;
+};
+const storageKey = "crema:voiceToken";
+let token = sessionStorage.getItem(storageKey);
+let muted = localStorage.getItem("crema:voiceMuted") === "true";
+let latest = null, tasting = false, busy = false, polling = false, recording = null;
+let tags = [], historyTurns = [], draft = null, speech = null;
+const clock = shot => new Date(shot.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const date = shot => new Date(shot.timestamp).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " · " + clock(shot);
+const canRecord = typeof recordVoice === "function" && window.isSecureContext && navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext);
+byId("insecure").hidden = window.isSecureContext;
+
+function unpair() {
+  sessionStorage.removeItem(storageKey);
+  stopAudio();
+  recording?.stop(false);
+  location.reload();
+}
+byId("forget").onclick = unpair;
+
+async function api(route, body) {
+  const headers = { authorization: "Bearer " + token };
+  if (typeof body === "string") headers["content-type"] = "application/json";
+  let response;
+  try {
+    response = await fetch("/api/voice/" + route, {
+      method: body ? "POST" : "GET", headers, body, redirect: "error",
+      signal: AbortSignal.timeout(route === "turn" ? 195000 : 20000),
+    });
+  } catch {
+    throw new Error(route === "note" ? "Connection lost. Check the shot before retrying." : "Can’t reach Crema. Check your connection and try again.");
+  }
+  if (response.status === 401 && !byId("workspace").hidden) unpair();
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error || "Crema didn’t respond. Try again.");
+  return data;
+}
+
+// Automatic speech observes the phone clock. Manual playback still needs a tap.
+function quiet() {
+  const hour = new Date().getHours();
+  return hour >= 22 || hour < 7;
+}
+function refreshSound() {
+  byId("sound").textContent = muted ? "Unmute" : "Mute";
+  byId("sound").setAttribute("aria-pressed", String(muted));
+  const unavailable = !window.speechSynthesis;
+  byId("sound").disabled = unavailable;
+  byId("play").disabled = byId("hear").disabled = unavailable || muted || busy;
+  const mic = canRecord ? "" : "Microphone needs HTTPS and browser access. ";
+  byId("hint").textContent = mic + (unavailable ? "Speech unavailable." : muted ? "Replies muted." :
+    quiet() ? "Quiet hours · 22:00–07:00 · tap to play" : "Spoken replies · quiet hours 22:00–07:00");
+}
+// Safari only speaks after a first utterance started inside a tap.
+function primeSpeech() {
+  if (!muted && !quiet()) window.speechSynthesis?.speak(new SpeechSynthesisUtterance(""));
+}
+function stopAudio() {
+  speech = null;
+  window.speechSynthesis?.cancel();
+  byId("play").textContent = "Play answer";
+  byId("hear").textContent = "Tap to hear";
+  byId("hush").hidden = true;
+}
+function speak(button, text) {
+  const playing = speech?.button === button;
+  stopAudio();
+  if (playing || muted || !window.speechSynthesis || document.hidden) return;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "en-AU";
+  speech = { button, utterance };
+  byId(button).textContent = "Stop audio";
+  byId("hush").hidden = false;
+  utterance.onend = utterance.onerror = () => {
+    if (speech?.utterance === utterance) stopAudio();
+  };
+  try { window.speechSynthesis.speak(utterance); }
+  catch { stopAudio(); }
+  // Safari can decline playback after a network round trip without firing an error.
+  setTimeout(() => {
+    if (speech?.utterance === utterance && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) stopAudio();
+  }, 1200);
+}
+byId("sound").onclick = () => {
+  muted = !muted;
+  localStorage.setItem("crema:voiceMuted", String(muted));
+  if (muted) stopAudio();
+  refreshSound();
+};
+byId("hear").onclick = () => {
+  const measured = latest.yieldG != null && latest.seconds != null
+    ? "You pulled " + value(latest.yieldG, "grams") + " in " + value(latest.seconds, "seconds") + "."
+    : "Your shot is ready.";
+  speak("hear", (latest.review || measured) + " How did it taste?");
+};
+byId("play").onclick = () => speak("play", byId("reply").textContent);
+
+function chart(article, points) {
+  const duration = points.at(-1)?.t;
+  if (!duration) return;
+  const canvas = element("canvas"), legend = element("div");
+  const ctx = canvas.getContext("2d"), style = getComputedStyle(document.documentElement);
+  const width = canvas.width = 700, height = canvas.height = 204;
+  legend.className = "legend";
+  ctx.strokeStyle = style.getPropertyValue("--line");
+  for (let y = 51; y < height; y += 51) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+  }
+  for (const [key, title] of [["pressure", "Pressure"], ["flow", "Flow"], ["weight", "Weight"]]) {
+    const values = points.map(p => p[key]).filter(Number.isFinite);
+    if (!values.length) continue;
+    const max = Math.max(key === "weight" ? 1 : 12, ...values);
+    const label = element("span", title);
+    label.style.color = ctx.strokeStyle = style.getPropertyValue("--" + key);
+    legend.append(label);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    let drawing = false;
+    for (const p of points) {
+      if (p[key] == null) { drawing = false; continue; }
+      const x = p.t / duration * width, y = height - 8 - Math.max(p[key], 0) / max * (height - 16);
+      if (drawing) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      drawing = true;
+    }
+    ctx.stroke();
+  }
+  if (legend.childElementCount) article.append(canvas, legend);
+}
+
+const value = (n, unit) => n == null ? "–" : Number(n.toFixed(1)) + " " + unit;
+function card(shot, title) {
+  const article = element("article"), heading = element("div");
+  const label = element("span", title + " · " + date(shot));
+  label.className = "label";
+  heading.append(label, element("h2", shot.coffee || "No coffee recorded"),
+    element("small", [shot.roaster, shot.profile].filter(Boolean).join(" · ")));
+  article.append(heading);
+  chart(article, shot.curve);
+  const stats = element("div");
+  stats.className = "stats";
+  for (const [name, reading] of [
+    [shot.grinder || "Grind", shot.grind ?? "–"],
+    ["Dose → yield", value(shot.doseG, "g") + " → " + value(shot.yieldG, "g")],
+    ["Time", value(shot.seconds, "s")], ["Peak pressure", value(shot.peakBar, "bar")],
+  ]) {
+    const cell = element("div");
+    cell.append(element("small", name), element("strong", reading));
+    stats.append(cell);
+  }
+  article.append(stats);
+  if (shot.review) {
+    const quote = element("blockquote", shot.review);
+    if (shot.author) quote.append(element("small", shot.author));
+    article.append(quote);
+  }
+  if (shot.note.text || shot.note.tags.length) article.append(element("small", [shot.note.text, ...shot.note.tags].filter(Boolean).join(" · ")));
+  return article;
+}
+
+function controls(pending = busy) {
+  busy = pending;
+  for (const id of ["ask", "send", "words", "example", "forget", "save", "discard"]) byId(id).disabled = busy;
+  byId("latest").disabled = busy || !latest;
+  byId("talk").hidden = !canRecord;
+  byId("talk").disabled = busy && !recording;
+  byId("cancel").hidden = byId("meter").hidden = !recording;
+  byId("talkLabel").textContent = recording ? "Finish" : tasting ? "Answer by voice" : historyTurns.length ? "Ask follow-up" : "Push to talk";
+  byId("words").placeholder = tasting ? "Taste · " + clock(latest) + " shot" : "Type a question";
+  byId("ask").setAttribute("aria-pressed", String(!tasting));
+  byId("latest").setAttribute("aria-pressed", String(tasting));
+  refreshSound();
+}
+
+function show(taste) {
+  stopAudio();
+  tasting = taste;
+  message("error");
+  byId("debrief").hidden = !taste;
+  byId("intro").hidden = taste || !!historyTurns.length;
+  byId("result").hidden = taste || !historyTurns.length;
+  byId("cards").replaceChildren();
+  if (taste) byId("cards").append(card(latest, "Latest shot"));
+  else if (historyTurns.length) {
+    const turn = historyTurns.at(-1);
+    byId("question").textContent = turn.question;
+    byId("reply").textContent = turn.answer;
+    for (const s of turn.cards) byId("cards").append(card(s, "Cited shot"));
+  }
+  byId("context").textContent = taste ? "" : "Uses up to 12 recent shots. Advice only. Crema can’t run the machine.";
+  controls();
+}
+byId("latest").onclick = () => { byId("words").value = ""; show(true); };
+byId("ask").onclick = () => { byId("words").value = ""; show(false); };
+byId("example").onclick = () => { byId("words").value = byId("example").textContent; byId("words").focus(); };
+
+async function refresh(initial = false) {
+  if (polling || busy || (!initial && (document.hidden || byId("workspace").hidden || byId("sheet").open || byId("words").value))) return;
+  polling = true;
+  try {
+    const data = await api("latest");
+    if (!initial && (busy || byId("sheet").open || byId("words").value)) return;
+    message("offline");
+    const changed = data.shot?.id !== latest?.id;
+    const updated = data.shot?.review !== latest?.review || data.shot?.note.text !== latest?.note.text ||
+      JSON.stringify(data.shot?.note.tags) !== JSON.stringify(latest?.note.tags);
+    latest = data.shot;
+    tags = data.tags;
+    byId("model").textContent = data.model;
+    byId("latest").textContent = latest ? "Latest · " + clock(latest) : "No shots yet";
+    if (initial) {
+      sessionStorage.setItem(storageKey, token);
+      byId("token").value = "";
+      byId("setup").hidden = true;
+      byId("workspace").hidden = byId("sound").hidden = byId("forget").hidden = false;
+      show(!!latest);
+    } else if ((changed && (tasting || !historyTurns.length)) || (updated && tasting)) show(!!latest);
+    else controls();
+  } catch (err) {
+    message(initial ? "pairError" : "offline", err.message);
+  } finally { polling = false; }
+}
+byId("pair").onsubmit = async event => {
+  event.preventDefault();
+  token = byId("token").value.trim();
+  byId("connect").disabled = true;
+  await refresh(true);
+  byId("connect").disabled = false;
+};
+if (token) {
+  byId("connect").disabled = true;
+  refresh(true).finally(() => { byId("connect").disabled = false; });
+}
+setInterval(() => refresh(), 15000);
+
+async function send(wav) {
+  const question = byId("words").value.trim();
+  if (!wav && !question) return;
+  stopAudio();
+  if (!wav) primeSpeech();
+  controls(true);
+  message("error");
+  message("status", wav ? "Transcribing and checking your shots…" : "Checking your shots…");
+  const tastingShot = tasting ? latest.id : undefined;
+  const form = new FormData();
+  form.set("turn", JSON.stringify({
+    question: wav ? undefined : question,
+    tastingShot,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    history: tasting ? [] : historyTurns.map(t => ({
+      question: t.question, answer: t.answer.slice(0, 1600), ids: t.cards.map(s => s.id),
+    })),
+  }));
+  if (wav) form.set("audio", wav, "speech.wav");
+  try {
+    const turn = await api("turn", form);
+    byId("words").value = "";
+    historyTurns = [...historyTurns, turn].slice(-4);
+    show(false);
+    window.scrollTo(0, 0);
+    if (tastingShot && turn.cards[0]?.id === tastingShot) {
+      confirmNote(turn.cards[0], turn.question, turn.tasteTags);
+    }
+    if (!quiet()) speak("play", turn.answer);
+  } catch (err) {
+    message("error", err.message);
+  } finally {
+    message("status");
+    controls(false);
+  }
+}
+byId("type").onsubmit = event => {
+  event.preventDefault();
+  if (!busy) { byId("words").blur(); send(); }
+};
+byId("talk").onclick = async () => {
+  if (recording) { recording.stop(true); return; }
+  stopAudio();
+  primeSpeech();
+  const ctl = { stop() { ctl.cancelled = true; } };
+  byId("meter").value = 0;
+  recording = ctl;
+  controls(true);
+  message("error");
+  message("status", "Listening… Pause to send.");
+  let wav;
+  try {
+    wav = await recordVoice(ctl, level => { byId("meter").value = level; });
+    if (!wav && recording) message("error", "Didn’t hear anything. Tap to retry or type instead.");
+  } catch {
+    message("error", "Microphone unavailable. Allow microphone access in Safari’s website settings or type below.");
+  } finally {
+    recording = null;
+    message("status");
+    controls(false);
+  }
+  if (wav && !ctl.cancelled && !document.hidden) send(wav);
+};
+function cancelRecording() {
+  if (recording) { recording.cancelled = true; recording.stop(false); }
+  recording = null;
+}
+byId("cancel").onclick = cancelRecording;
+function suspend() {
+  stopAudio();
+  cancelRecording();
+}
+window.addEventListener("pagehide", suspend);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) suspend();
+  else { refreshSound(); refresh(); }
+});
+
+function confirmNote(shot, transcript, suggestions) {
+  draft = { id: shot.id, before: shot.note, after: { tags: [...new Set([...shot.note.tags, ...suggestions])] } };
+  byId("target").textContent = [shot.coffee, date(shot)].filter(Boolean).join(" · ");
+  byId("target").dataset.when = date(shot);
+  byId("note").value = [shot.note.text, transcript].filter(Boolean).join("\n");
+  byId("save").textContent = "Save to " + clock(shot) + " shot";
+  message("saveError");
+  byId("tags").replaceChildren(...tags.map(tag => {
+    const button = element("button", tag);
+    button.type = "button";
+    const selected = draft.after.tags;
+    button.setAttribute("aria-pressed", String(selected.includes(tag)));
+    button.onclick = () => {
+      if (busy) return;
+      if (selected.includes(tag)) selected.splice(selected.indexOf(tag), 1);
+      else selected.push(tag);
+      button.setAttribute("aria-pressed", String(selected.includes(tag)));
+    };
+    return button;
+  }));
+  byId("sheet").showModal();
+}
+byId("sheet").oncancel = event => { if (busy) event.preventDefault(); };
+byId("discard").onclick = () => byId("sheet").close();
+byId("sheet").onclose = byId("hush").onclick = stopAudio;
+byId("edit").onsubmit = event => {
+  event.preventDefault();
+  if (busy) return;
+  if (byId("note").value.length > 4000) {
+    message("saveError", "Shorten the combined note to 4,000 characters.");
+    return;
+  }
+  draft.after.text = byId("note").value;
+  writeNote(draft);
+};
+async function writeNote(edit) {
+  stopAudio();
+  controls(true);
+  byId("note").disabled = true;
+  message("saveError");
+  try {
+    await api("note", JSON.stringify(edit));
+    if (latest?.id === edit.id) latest.note = edit.after;
+    for (const turn of historyTurns) {
+      for (const s of turn.cards) if (s.id === edit.id) s.note = edit.after;
+    }
+    byId("sheet").close();
+    show(tasting);
+    message("saved", "Notes saved · " + byId("target").dataset.when);
+  } catch (err) { message("saveError", err.message); }
+  finally { byId("note").disabled = false; controls(false); }
+}

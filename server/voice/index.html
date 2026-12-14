@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ask Crema</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #17120f; --surface: #211a16; --surface-2: #2b231e; --line: #3a2f28;
+  --fg: #efe6dc; --muted: #b7a99d; --accent: #e0a458; --ink: #1d140c;
+  --pressure: #5cc59a; --flow: #6aa8ea; --weight: #c99a6b; --bad: #ff9588;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #eceeed; --surface: #f8f8f6; --surface-2: #e3e5e3; --line: #d0d3d0;
+    --fg: #231a14; --muted: #6c625a; --accent: #a8641c; --ink: #fff8ef;
+    --pressure: #1f8057; --flow: #2a6db5; --weight: #8a5a2e; --bad: #b23527;
+  }
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: auto; max-width: 540px; color: var(--fg); background: var(--bg); font: 16px/1.42 system-ui, sans-serif; overflow-wrap: anywhere }
+main, .stack { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr) }
+main { padding: 12px 14px }
+header, .row, nav { display: flex; gap: 8px; align-items: center }
+header { padding: max(6px,env(safe-area-inset-top)) 14px 6px; border-bottom: 1px solid var(--line) }
+header b { color: var(--accent); font-size: 20px; margin-right: auto; letter-spacing: -.7px }
+h1,h2,p,blockquote { margin: 0 }
+h1,h2 { font-size: 20px; line-height: 1.23; letter-spacing: -.5px }
+small,.sub { display: block; color: var(--muted); font-size: 13px }
+.label { font-size: 11px; font-weight: 700; letter-spacing: 1.3px; text-transform: uppercase; color: var(--muted) }
+button, input, textarea { font: inherit; background: var(--surface-2); color: inherit; min-height: 44px; border: 1px solid var(--line); border-radius: 11px; padding: 8px 12px }
+input,textarea { width: 100%; min-width: 0; background: var(--bg) }
+button { flex-shrink: 0; overflow-wrap: normal; cursor: pointer; touch-action: manipulation; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 7px }
+button:disabled { opacity: .5; cursor: default }
+button:active { filter: brightness(.9) }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.primary, #tags [aria-pressed=true] { background: var(--accent); color: var(--ink); border-color: transparent }
+.plain { background: transparent; border-color: transparent; color: var(--muted) }
+nav { gap: 0; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface) }
+nav button { flex: 1; background: transparent; border-color: transparent; color: var(--muted) }
+nav [aria-pressed=true] { color: var(--accent); background: var(--surface-2) }
+.panel, dialog, article { border: 1px solid var(--line); border-radius: 15px; padding: 16px; background: var(--surface) }
+article { display: grid; gap: 8px; padding: 13px }
+article h2 { margin: 4px 0 }
+canvas { display: block; width: 100%; height: 84px; background: var(--bg); border-radius: 10px }
+.legend { display: flex; justify-content: center; gap: 16px; font-size: 12px; margin-top: -6px }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px }
+.stats strong { font: 600 15px/1.6 ui-monospace, Menlo, monospace }
+blockquote { border-left: 3px solid var(--accent); padding-left: 12px; font-size: 15px }
+blockquote small { margin-top: 5px }
+#question { margin-left: 30px; padding: 12px 14px; font-size: 15px; background: var(--surface-2); border-radius: 15px 15px 3px 15px }
+#reply { font-size: 17px }
+#debrief { border-color: var(--accent); gap: 4px; padding: 10px 14px }
+#debrief h2, #talk, #save { flex: 1 }
+#talk { min-height: 50px; font-size: 16px }
+#dock { position: sticky; bottom: 0; background: var(--surface); padding: 9px 14px max(9px,env(safe-area-inset-bottom)); border-top: 1px solid var(--line); margin-top: auto; gap: 7px }
+#workspace { min-height: calc(100vh - 58px); min-height: calc(100dvh - 58px - env(safe-area-inset-top)); display: flex; flex-direction: column }
+#meter { width: 100%; height: 6px; accent-color: var(--accent) }
+#error, #saveError, #pairError { color: var(--bad); font-size: 14px }
+#tags { display: flex; flex-wrap: wrap; gap: 6px }
+#tags button { border-radius: 24px }
+dialog { color: inherit; margin: auto auto 0; width: min(100%,540px); max-width: 100%; max-height: 90vh; border-radius: 20px 20px 0 0; padding-bottom: max(18px,env(safe-area-inset-bottom)) }
+dialog::backdrop { background: rgb(0 0 0 / .6) }
+#saved { font-size: 14px; color: var(--pressure) }
+#result:not([hidden]) + #cards canvas { height: 58px }
+#result:not([hidden]) + #cards article { gap: 6px }
+#result:not([hidden]) + #cards .legend { display: none }
+#result:not([hidden]) + #cards .stats { order: -1 }
+#result:not([hidden]) + #cards article > div:first-child { order: -2 }
+#context:empty { display:none }
+</style>
+<script defer src="/voice/audio.js"></script>
+<script defer src="/voice/phone.js"></script>
+</head>
+<body>
+<header><b>crema</b><button id="sound" hidden>Mute</button><button class="plain" id="forget" hidden>Unpair</button></header>
+<main id="setup">
+  <form id="pair" class="stack panel">
+    <span class="label">Ask Crema</span>
+    <h1>Pair this phone</h1>
+    <p>Discuss your shots and capture tasting notes. Enter the voice token from your Crema server.</p>
+    <label for="token">Pairing token</label>
+    <input type="password" autocomplete="off" autocapitalize="none" required id="token">
+    <small>Use the pairing token only. Keep your Gemini API key on the server.</small>
+    <p id="privacy">Gemini receives recordings, questions and recent coffee records. Google may review free-tier audio.</p>
+    <p id="insecure" hidden>HTTP is unencrypted. Use typed questions only on a trusted network. The microphone needs HTTPS.</p>
+    <p role="alert" id="pairError" hidden></p>
+    <button class="primary" id="connect">Pair for this tab</button>
+  </form>
+</main>
+<div id="workspace" hidden>
+  <main>
+    <nav aria-label="Voice"><button id="ask">Ask Crema</button><button id="latest">Latest shot</button></nav>
+    <section id="intro" class="stack panel">
+      <span class="label">Your shot history</span>
+      <h1>What would you like to know?</h1>
+      <p>Ask about a grind setting, compare two pours or talk through what to try next.</p>
+      <button id="example">How did my last two shots compare?</button>
+    </section>
+    <section id="result" class="stack" hidden>
+      <p id="question"></p>
+      <div class="panel stack">
+        <span class="label">Crema’s answer</span>
+        <p id="reply"></p>
+        <div class="row"><button id="play">Play answer</button><small id="model"></small></div>
+      </div>
+    </section>
+    <div id="cards" class="stack"></div>
+    <section id="debrief" class="panel stack" hidden>
+      <span class="label">Tasting debrief</span>
+      <div class="row"><h2>How did it taste?</h2><button id="hear">Tap to hear</button></div>
+    </section>
+    <small id="context"></small>
+  </main>
+  <section id="dock" class="stack" aria-label="Talk or type">
+    <p id="saved" role="status" hidden></p>
+    <p id="status" role="status" hidden></p>
+    <p id="offline" class="sub" role="status" hidden></p>
+    <p id="error" role="alert" hidden></p>
+    <progress id="meter" max="1" value="0" hidden></progress>
+    <div class="row">
+      <button id="talk" class="primary">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg>
+        <span id="talkLabel">Ask Crema</span>
+      </button>
+      <button id="cancel" hidden>Cancel</button>
+    </div>
+    <form class="row" id="type">
+      <input id="words" aria-label="Type instead" maxlength="1200" required enterkeyhint="send">
+      <button id="send">Send</button>
+    </form>
+    <small id="hint"></small>
+  </section>
+</div>
+<dialog id="sheet" aria-labelledby="confirm">
+  <form id="edit" class="stack">
+    <span class="label">Tasting debrief</span>
+    <h2 id="confirm">Save these notes to this shot?</h2>
+    <p id="target"></p>
+    <span class="label">Tap to adjust tags</span>
+    <div id="tags"></div>
+    <label for="note">Note to save</label>
+    <textarea id="note" maxlength="4000" rows="4" required></textarea>
+    <p id="saveError" role="alert" hidden></p>
+    <button type="button" id="hush" hidden>Stop audio</button>
+    <div class="row"><button type="button" id="discard">Cancel</button><button class="primary" id="save">Save note</button></div>
+  </form>
+</dialog>
+</body>
+</html>
