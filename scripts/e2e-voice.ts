@@ -44,18 +44,29 @@ try {
   await page.addInitScript(() => {
     const w = window as any;
     w.spoken = [];
-    // Like iOS Safari: silent until one utterance starts inside a tap.
+    // Simulate a gesture gate, plus engines that silently queue or reject speech.
     let unlocked = false;
     const synth = {
-      speaking: false,
+      speaking: false, pending: false, paused: false,
+      resume() { synth.paused = false; },
       speak(u: SpeechSynthesisUtterance) {
         unlocked ||= ["click", "submit"].includes(window.event?.type ?? "");
+        if (!u.text && w.failPrimer) throw new Error("Empty speech rejected");
         if (!unlocked || !u.text) return;
+        if (w.mode === "silent") return;
+        if (w.mode === "throw") throw new Error("Audio busy");
+        if (w.mode === "error") return u.onerror?.({ error: "audio-busy" } as SpeechSynthesisErrorEvent);
+        if (w.mode === "pending" || synth.paused || synth.pending) {
+          w.stale = u;
+          synth.pending = synth.speaking = true;
+          return;
+        }
+        u.onstart?.(new Event("start") as SpeechSynthesisEvent);
         w.spoken.push(u.text);
         synth.speaking = true;
         if (!w.sustain) setTimeout(() => { synth.speaking = false; u.onend?.(new Event("end") as SpeechSynthesisEvent); }, 30);
       },
-      cancel() { synth.speaking = false; },
+      cancel() { synth.pending = synth.speaking = false; },
     };
     w.synth = synth;
     Object.defineProperty(window, "speechSynthesis", { value: synth });
@@ -109,6 +120,25 @@ try {
   await capture("debrief");
   await click("hear");
   assert.match((await spoken())[0], /Pressure held.*How did it taste/);
+  await silenced();
+  await page.evaluate(() => { (window as any).mode = "pending"; });
+  await click("hear");
+  await page.getByRole("button", { name: "Retry audio", exact: true }).waitFor();
+  assert.match(await page.innerText("#playback"), /didn’t start.*Silent Mode.*volume/);
+  await capture("retry");
+  await page.evaluate(() => {
+    const w = window as any;
+    w.mode = "";
+    w.synth.paused = true;
+    w.sustain = true;
+  });
+  await click("hear");
+  await page.evaluate(() => (window as any).stale.onerror?.({ error: "canceled" }));
+  assert(await speaking());
+  assert.equal(await page.innerText("#hear"), "Stop audio");
+  assert.match(await page.innerText("#playback"), /Silent Mode/);
+  await click("hear");
+  await silenced();
   // A fresh page whose first tap is Push to talk still speaks the reply.
   await page.reload();
   await visible("debrief");
@@ -168,12 +198,25 @@ try {
   await now(22);
   await ask("What dose?");
   assert.equal((await spoken()).length, count);
+  await page.evaluate(() => { (window as any).mode = "error"; });
+  await click("play");
+  assert.match(await page.innerText("#playback"), /Audio is busy/);
+  assert.equal(await page.innerText("#play"), "Retry audio");
+  await page.evaluate(() => { (window as any).mode = ""; });
+  await click("play");
+  assert.equal((await spoken()).at(-1), answer);
+  assert.equal((await spoken()).length, count + 1);
   await now(6);
   await ask("Why?");
-  assert.equal((await spoken()).length, count);
-  await now(7);
-  await ask("What next?");
   assert.equal((await spoken()).length, count + 1);
+  await now(7);
+  await page.evaluate(() => { (window as any).mode = "silent"; });
+  await ask("What next?");
+  await page.getByRole("button", { name: "Retry audio", exact: true }).waitFor();
+  assert.match(await page.innerText("#playback"), /didn’t start/);
+  await page.evaluate(() => { (window as any).mode = ""; });
+  await click("play");
+  assert.equal((await spoken()).length, count + 2);
   const calls = f.calls.length;
   await click("talk");
   await click("cancel");
@@ -191,6 +234,12 @@ try {
   await pair();
   assert.equal(await page.isVisible("#talk"), false);
   await capture("http");
+  await click("sound");
+  await click("hear");
+  assert.match(await page.innerText("#playback"), /muted.*Unmute/);
+  assert.deepEqual(await spoken(), []);
+  await click("sound");
+  await page.evaluate(() => { (window as any).failPrimer = true; });
   await sustain();
   await ask("Sweet, a bit thin.");
   await visible("sheet");
@@ -205,11 +254,30 @@ try {
   await page.keyboard.press("Escape");
   await silenced();
   assert.equal(f.writes.length, 1);
+  await click("latest");
+  await page.evaluate(() => { (window as any).mode = "throw"; });
+  await ask("Sweet.");
+  await visible("sheet");
+  await visible("sheetPlayback");
+  assert.match(await page.innerText("#sheetPlayback"), /failed/);
+  assert.equal(await page.innerText("#hush"), "Retry audio");
+  await capture("sheet-retry");
+  await page.fill("#note", transcript + "\nStill sweet.");
+  await page.evaluate(() => { (window as any).mode = ""; });
+  await click("hush");
+  assert(await speaking());
+  assert(await page.isVisible("#sheet"));
+  assert.equal(await page.inputValue("#note"), transcript + "\nStill sweet.");
+  await click("discard");
+  await silenced();
+  await page.evaluate(() => Object.defineProperty(window, "SpeechSynthesisUtterance", { value: undefined }));
+  await click("play");
+  assert.match(await page.innerText("#playback"), /unavailable/);
   await page.setViewportSize({ width: 320, height: 640 });
   await click("latest");
   await capture("compact");
   assert.deepEqual(errors, []);
-  console.log("Voice phone OK: pairing, tap-only debrief, WAV, confirm, citations, follow-up, mute, quiet hours, cancel, denied mic, HTTP typing.");
+  console.log("Voice phone OK: pairing, tap-only debrief, WAV, confirm, citations, follow-up, mute, quiet hours, speech failures and retry, cancel, denied mic, HTTP typing.");
 } finally {
   await browser.close();
   server.close();

@@ -1,0 +1,74 @@
+import { afterEach, expect, it, vi } from "vitest";
+import type { Hono } from "hono";
+import { serve } from "@hono/node-server";
+import { decaidUrl, fixture, key, token } from "./voice-fixture.js";
+
+// Capture the listeners at the network boundary and exercise their real request handlers.
+vi.mock("@hono/node-server", () => ({ serve: vi.fn() }));
+async function start(port?: string, only?: string) {
+  vi.resetModules();
+  vi.stubEnv("HOST", "127.0.0.1");
+  vi.stubEnv("PORT", "9010");
+  vi.stubEnv("CREMA_VOICE_PORT", port);
+  vi.stubEnv("CREMA_VOICE_ONLY", only);
+  vi.stubEnv("LLM_PROVIDERS", "mock");
+  vi.stubEnv("GEMINI_API_KEY", key);
+  vi.stubEnv("CREMA_VOICE_TOKEN", token);
+  vi.stubEnv("DECAID_URL", decaidUrl);
+  const fake = fixture();
+  vi.stubGlobal("fetch", (url: URL | string, init?: RequestInit) => fake.fetch(String(url), init));
+  await import("../server/main.js");
+  return vi.mocked(serve).mock.calls.map(([options]) => ({
+    port: options.port, host: options.hostname,
+    request: (path: string, init?: RequestInit) => (options.fetch as Hono["fetch"])(new Request("http://localhost" + path, init)),
+  }));
+}
+afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it("moves all Ask Crema routes to a voice-only listener, keeping the skin and regular API on PORT", async () => {
+  const listeners = await start("9011");
+  expect(listeners).toHaveLength(2);
+  expect(listeners.every(l => l.host === "127.0.0.1")).toBe(true);
+  const main = listeners.find(l => l.port === 9010)!;
+  const voice = listeners.find(l => l.port === 9011)!;
+  for (const path of ["/", "/api/config", "/app.js"]) {
+    expect((await main.request(path)).status).toBe(200);
+    expect((await voice.request(path)).status).toBe(404);
+  }
+  expect((await main.request("/decaid/api/v1/shots?limit=1")).status).toBe(200);
+  expect((await voice.request("/decaid/api/v1/shots?limit=1")).status).toBe(404);
+  for (const path of ["/decaid/api/v1/shots", "/api/transcribe", "/api/identify"]) {
+    expect((await voice.request(path, { method: "POST" })).status).toBe(404);
+  }
+  for (const path of ["/voice", "/voice/audio.js", "/voice/phone.js"]) {
+    expect((await main.request(path)).status).toBe(404);
+    expect((await voice.request(path)).status).toBe(200);
+  }
+  for (const route of ["latest", "turn", "note"]) {
+    const init = { method: route === "latest" ? "GET" : "POST" };
+    expect((await main.request("/api/voice/" + route, init)).status).toBe(404);
+    expect((await voice.request("/api/voice/" + route, init)).status).toBe(401);
+  }
+  const latest = await voice.request("/api/voice/latest", { headers: { authorization: "Bearer " + token } });
+  expect(await latest.json()).toMatchObject({ shot: { id: "kenya2" } });
+});
+
+it.each([undefined, "1"])("keeps the single listener with CREMA_VOICE_ONLY=%s", async only => {
+  const listeners = await start(undefined, only);
+  expect(listeners).toHaveLength(1);
+  const [main] = listeners;
+  expect(main.port).toBe(9010);
+  expect((await main.request("/voice")).status).toBe(200);
+  expect((await main.request("/api/config")).status).toBe(only ? 404 : 200);
+  expect((await main.request("/")).status).toBe(only ? 404 : 200);
+});
+
+it.each(["9010", "", "0", "-1", "65536", "8788.5", "8788x"])("rejects voice port %s before binding", async port => {
+  await expect(start(port)).rejects.toThrow(/CREMA_VOICE_PORT/);
+  expect(serve).not.toHaveBeenCalled();
+});
+
+it("never adds a full server to a voice-only deployment", async () => {
+  await expect(start("9011", "1")).rejects.toThrow(/CREMA_VOICE_ONLY/);
+  expect(serve).not.toHaveBeenCalled();
+});
