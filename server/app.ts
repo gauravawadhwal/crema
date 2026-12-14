@@ -96,7 +96,7 @@ const DialInBody = z.object({
   history: z.array(PastShot).max(50).optional(),
 });
 
-export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null; corsOrigins?: string }) {
+export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null; corsOrigins?: string; includeVoice?: boolean }) {
   const { llm } = deps;
   const decaidUrl = deps.decaidUrl?.replace(/\/+$/, "") || null;
   const app = new Hono();
@@ -236,6 +236,6 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     }
   });
 
-  app.route("/", createVoiceApp(decaidUrl));
+  if (deps.includeVoice !== false) app.route("/", createVoiceApp(decaidUrl));
   return app;
 }

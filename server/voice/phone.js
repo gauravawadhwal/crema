@@ -50,50 +50,108 @@ function quiet() {
   const hour = new Date().getHours();
   return hour >= 22 || hour < 7;
 }
+function canSpeak() {
+  try {
+    return typeof window.speechSynthesis?.speak === "function" && typeof window.SpeechSynthesisUtterance === "function";
+  } catch { return false; }
+}
 function refreshSound() {
   byId("sound").textContent = muted ? "Unmute" : "Mute";
   byId("sound").setAttribute("aria-pressed", String(muted));
-  const unavailable = !window.speechSynthesis;
+  const unavailable = !canSpeak();
   byId("sound").disabled = unavailable;
-  byId("play").disabled = byId("hear").disabled = unavailable || muted || busy;
+  byId("play").disabled = byId("hear").disabled = busy;
   const mic = canRecord ? "" : "Microphone needs HTTPS and browser access. ";
   byId("hint").textContent = mic + (unavailable ? "Speech unavailable." : muted ? "Replies muted." :
     quiet() ? "Quiet hours · 22:00–07:00 · tap to play" : "Spoken replies · quiet hours 22:00–07:00");
 }
-// Safari only speaks after a first utterance started inside a tap.
+// WebKit can require speak() in a gesture before it accepts a delayed reply.
+// Clear the primer immediately. A broken speech engine must never block sending.
 function primeSpeech() {
-  if (!muted && !quiet()) window.speechSynthesis?.speak(new SpeechSynthesisUtterance(""));
+  if (muted || quiet() || !canSpeak()) return;
+  try {
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  } catch {
+    // The real utterance has its own error feedback and manual retry.
+  } finally { cancelSpeech(); }
+}
+function cancelSpeech() {
+  try { window.speechSynthesis?.cancel(); } catch { /* Still reset the controls. */ }
+}
+function playbackMessage(text) {
+  message("playback", text);
+  message("sheetPlayback", byId("sheet").open ? text : "");
 }
 function stopAudio() {
-  speech = null;
-  window.speechSynthesis?.cancel();
+  const current = speech;
+  speech = null; // Ignore late events, including synchronous errors from cancel().
+  if (current) {
+    clearTimeout(current.timer);
+    cancelSpeech();
+  }
   byId("play").textContent = "Play answer";
   byId("hear").textContent = "Tap to hear";
   byId("hush").hidden = true;
+  playbackMessage("");
 }
+const soundHint = "Turn off Silent Mode and raise media volume.";
 function speak(button, text) {
   const playing = speech?.button === button;
   stopAudio();
-  if (playing || muted || !window.speechSynthesis || document.hidden) return;
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "en-AU";
-  speech = { button, utterance };
-  byId(button).textContent = "Stop audio";
-  byId("hush").hidden = false;
-  utterance.onend = utterance.onerror = () => {
-    if (speech?.utterance === utterance) stopAudio();
-  };
-  try { window.speechSynthesis.speak(utterance); }
-  catch { stopAudio(); }
-  // Safari can decline playback after a network round trip without firing an error.
-  setTimeout(() => {
-    if (speech?.utterance === utterance && !window.speechSynthesis.speaking && !window.speechSynthesis.pending) stopAudio();
-  }, 1200);
+  if (playing) return;
+  if (document.hidden) return playbackMessage("Keep this tab open and tap to play.");
+  if (!text.trim()) return playbackMessage("There’s no text to read.");
+  function label(action) {
+    byId(button).textContent = byId("hush").textContent = action;
+    byId("hush").hidden = !byId("sheet").open;
+  }
+  function retry(reason) {
+    stopAudio();
+    label("Retry audio");
+    playbackMessage(reason + " " + soundHint);
+  }
+  if (!canSpeak()) return retry("Speech unavailable in this browser.");
+  if (muted) return playbackMessage("Replies muted. Tap Unmute, then try again.");
+  try {
+    const synth = window.speechSynthesis;
+    if (synth.pending || synth.speaking) synth.cancel();
+    if (synth.paused) synth.resume();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-AU";
+    // Global pending/speaking flags can stay true even when nothing starts.
+    const current = speech = { button, utterance, started: false };
+    const noStart = () => {
+      if (speech === current && !current.started) retry("Speech didn’t start.");
+    };
+    current.timer = setTimeout(noStart, 2500);
+    label("Stop audio");
+    playbackMessage("Starting audio…");
+    utterance.onstart = () => {
+      if (speech !== current) return;
+      current.started = true;
+      clearTimeout(current.timer);
+      playbackMessage("No sound? " + soundHint);
+    };
+    utterance.onend = () => {
+      if (speech !== current) return;
+      if (!current.started) return noStart();
+      speech = null;
+      stopAudio();
+      playbackMessage("No sound? " + soundHint);
+    };
+    utterance.onerror = event => {
+      if (speech !== current) return;
+      if (event.error === "not-allowed") return retry("The browser blocked speech.");
+      if (event.error === "audio-busy") return retry("Speech failed. Audio is busy.");
+      retry("Speech failed.");
+    };
+    synth.speak(utterance);
+  } catch { retry("Speech failed."); }
 }
 byId("sound").onclick = () => {
   muted = !muted;
   localStorage.setItem("crema:voiceMuted", String(muted));
-  if (muted) stopAudio();
+  stopAudio();
   refreshSound();
 };
 byId("hear").onclick = () => {
@@ -102,7 +160,7 @@ byId("hear").onclick = () => {
     : "Your shot is ready.";
   speak("hear", (latest.review || measured) + " How did it taste?");
 };
-byId("play").onclick = () => speak("play", byId("reply").textContent);
+byId("play").onclick = byId("hush").onclick = () => speak("play", byId("reply").textContent);
 
 function chart(article, points) {
   const duration = points.at(-1)?.t;
@@ -269,7 +327,7 @@ async function send(wav) {
     if (tastingShot && turn.cards[0]?.id === tastingShot) {
       confirmNote(turn.cards[0], turn.question, turn.tasteTags);
     }
-    if (!quiet()) speak("play", turn.answer);
+    if (!quiet() && !muted) speak("play", turn.answer);
   } catch (err) {
     message("error", err.message);
   } finally {
@@ -343,7 +401,7 @@ function confirmNote(shot, transcript, suggestions) {
 }
 byId("sheet").oncancel = event => { if (busy) event.preventDefault(); };
 byId("discard").onclick = () => byId("sheet").close();
-byId("sheet").onclose = byId("hush").onclick = stopAudio;
+byId("sheet").onclose = stopAudio;
 byId("edit").onsubmit = event => {
   event.preventDefault();
   if (busy) return;
