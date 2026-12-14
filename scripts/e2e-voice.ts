@@ -46,13 +46,19 @@ try {
     w.spoken = [];
     // Like iOS Safari: silent until one utterance starts inside a tap.
     let unlocked = false;
-    Object.defineProperty(window, "speechSynthesis", { value: {
+    const synth = {
+      speaking: false,
       speak(u: SpeechSynthesisUtterance) {
         unlocked ||= ["click", "submit"].includes(window.event?.type ?? "");
         if (!unlocked || !u.text) return;
-        w.spoken.push(u.text); setTimeout(() => u.onend?.(new Event("end") as SpeechSynthesisEvent), 30); },
-      cancel() {},
-    } });
+        w.spoken.push(u.text);
+        synth.speaking = true;
+        if (!w.sustain) setTimeout(() => { synth.speaking = false; u.onend?.(new Event("end") as SpeechSynthesisEvent); }, 30);
+      },
+      cancel() { synth.speaking = false; },
+    };
+    w.synth = synth;
+    Object.defineProperty(window, "speechSynthesis", { value: synth });
     if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => {
       if (w.denied) throw new DOMException("Denied", "NotAllowedError");
       const ac = new AudioContext(), out = ac.createMediaStreamDestination(), src = ac.createOscillator();
@@ -65,6 +71,9 @@ try {
   const click = (id: string) => page.locator("#" + id).tap();
   const visible = (id: string) => page.locator("#" + id).waitFor();
   const spoken = () => page.evaluate(() => (window as any).spoken as string[]);
+  const sustain = () => page.evaluate(() => { (window as any).sustain = true; });
+  const speaking = () => page.evaluate(() => (window as any).synth.speaking as boolean);
+  const silenced = () => page.waitForFunction(() => !(window as any).synth.speaking);
   const capture = async (name: string) => {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " overflows");
     if (shots) await page.screenshot({ path: shots + "/" + name + ".png" });
@@ -103,6 +112,7 @@ try {
   // A fresh page whose first tap is Push to talk still speaks the reply.
   await page.reload();
   await visible("debrief");
+  await sustain();
   await click("talk");
   await visible("meter");
   await capture("listening");
@@ -113,7 +123,15 @@ try {
   assert.equal(f.calls.length, 2);
   assert.equal((await spoken()).length, 1);
   assert.equal(await page.locator("#tags [aria-pressed=true]").count(), 2);
+  // Speech that outlasts the sheet opening can be stopped without losing the draft.
+  assert(await speaking());
   await capture("confirm");
+  await click("hush");
+  await silenced();
+  await page.locator("#hush").waitFor({ state: "hidden" });
+  assert(await page.isVisible("#sheet"));
+  assert.equal(await page.inputValue("#note"), transcript);
+  await page.evaluate(() => { (window as any).sustain = false; });
   await page.getByRole("button", { name: "Fruity" }).tap();
   await click("save");
   await visible("saved");
@@ -173,10 +191,19 @@ try {
   await pair();
   assert.equal(await page.isVisible("#talk"), false);
   await capture("http");
+  await sustain();
   await ask("Sweet, a bit thin.");
   await visible("sheet");
   assert.equal((await spoken()).length, 1);
+  assert(await speaking());
   await click("discard");
+  await silenced();
+  await click("latest");
+  await ask("Sweet, a bit thin.");
+  await visible("sheet");
+  assert(await speaking());
+  await page.keyboard.press("Escape");
+  await silenced();
   assert.equal(f.writes.length, 1);
   await page.setViewportSize({ width: 320, height: 640 });
   await click("latest");

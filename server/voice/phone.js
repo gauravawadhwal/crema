@@ -69,6 +69,7 @@ function stopAudio() {
   window.speechSynthesis?.cancel();
   byId("play").textContent = "Play answer";
   byId("hear").textContent = "Tap to hear";
+  byId("hush").hidden = true;
 }
 function speak(button, text) {
   const playing = speech?.button === button;
@@ -78,6 +79,7 @@ function speak(button, text) {
   utterance.lang = "en-AU";
   speech = { button, utterance };
   byId(button).textContent = "Stop audio";
+  byId("hush").hidden = false;
   utterance.onend = utterance.onerror = () => {
     if (speech?.utterance === utterance) stopAudio();
   };
@@ -208,7 +210,8 @@ async function refresh(initial = false) {
     if (!initial && (busy || byId("sheet").open || byId("words").value)) return;
     message("offline");
     const changed = data.shot?.id !== latest?.id;
-    const updated = data.shot?.review !== latest?.review || JSON.stringify(data.shot?.note) !== JSON.stringify(latest?.note);
+    const updated = data.shot?.review !== latest?.review || data.shot?.note.text !== latest?.note.text ||
+      JSON.stringify(data.shot?.note.tags) !== JSON.stringify(latest?.note.tags);
     latest = data.shot;
     tags = data.tags;
     byId("model").textContent = data.model;
@@ -317,7 +320,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function confirmNote(shot, transcript, suggestions) {
-  draft = { id: shot.id, before: shot.note, after: { text: "", tags: [...new Set([...shot.note.tags, ...suggestions])] } };
+  draft = { id: shot.id, before: shot.note, after: { tags: [...new Set([...shot.note.tags, ...suggestions])] } };
   byId("target").textContent = [shot.coffee, date(shot)].filter(Boolean).join(" · ");
   byId("target").dataset.when = date(shot);
   byId("note").value = [shot.note.text, transcript].filter(Boolean).join("\n");
@@ -340,6 +343,7 @@ function confirmNote(shot, transcript, suggestions) {
 }
 byId("sheet").oncancel = event => { if (busy) event.preventDefault(); };
 byId("discard").onclick = () => byId("sheet").close();
+byId("sheet").onclose = byId("hush").onclick = stopAudio;
 byId("edit").onsubmit = event => {
   event.preventDefault();
   if (busy) return;
