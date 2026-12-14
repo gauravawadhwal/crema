@@ -44,8 +44,13 @@ try {
   await page.addInitScript(() => {
     const w = window as any;
     w.spoken = [];
+    // Like iOS Safari: silent until one utterance starts inside a tap.
+    let unlocked = false;
     Object.defineProperty(window, "speechSynthesis", { value: {
-      speak(u: SpeechSynthesisUtterance) { w.spoken.push(u.text); setTimeout(() => u.onend?.(new Event("end") as SpeechSynthesisEvent), 30); },
+      speak(u: SpeechSynthesisUtterance) {
+        unlocked ||= ["click", "submit"].includes(window.event?.type ?? "");
+        if (!unlocked || !u.text) return;
+        w.spoken.push(u.text); setTimeout(() => u.onend?.(new Event("end") as SpeechSynthesisEvent), 30); },
       cancel() {},
     } });
     if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => {
@@ -95,6 +100,9 @@ try {
   await capture("debrief");
   await click("hear");
   assert.match((await spoken())[0], /Pressure held.*How did it taste/);
+  // A fresh page whose first tap is Push to talk still speaks the reply.
+  await page.reload();
+  await visible("debrief");
   await click("talk");
   await visible("meter");
   await capture("listening");
@@ -103,19 +111,25 @@ try {
   assert.equal(await page.inputValue("#note"), transcript);
   assert.equal(f.writes.length, 0);
   assert.equal(f.calls.length, 2);
+  assert.equal((await spoken()).length, 1);
   assert.equal(await page.locator("#tags [aria-pressed=true]").count(), 2);
   await capture("confirm");
   await page.getByRole("button", { name: "Fruity" }).tap();
   await click("save");
-  await visible("undo");
+  await visible("saved");
   assert.equal(f.writes.length, 1);
   assert.equal(f.shots[0].annotations.espressoNotes, transcript);
   assert.deepEqual(f.shots[0].annotations.extras.crema.tasteTags, ["Sweet", "Thin", "Fruity"]);
   await capture("saved");
-  await click("undo");
-  await page.locator("#undo").waitFor({ state: "hidden" });
-  assert.equal(f.shots[0].annotations.espressoNotes, "");
-  assert.equal(f.writes.length, 2);
+  // Polling the just-saved note must not re-render, which would cut off a readout.
+  await click("latest");
+  await page.evaluate(() => { (window as any).marked = document.querySelector("article"); });
+  const polled = page.waitForResponse(r => r.url().endsWith("/latest"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await (await polled).finished();
+  await page.waitForTimeout(100);
+  assert(await page.evaluate(() => (window as any).marked.isConnected));
+  await click("ask");
   await ask("What grind did I use on the Kenya compared with Tuesday?");
   assert.equal(await page.textContent("#reply"), answer);
   assert.equal(await page.locator("article").count(), 2);
@@ -161,13 +175,14 @@ try {
   await capture("http");
   await ask("Sweet, a bit thin.");
   await visible("sheet");
+  assert.equal((await spoken()).length, 1);
   await click("discard");
-  assert.equal(f.writes.length, 2);
+  assert.equal(f.writes.length, 1);
   await page.setViewportSize({ width: 320, height: 640 });
   await click("latest");
   await capture("compact");
   assert.deepEqual(errors, []);
-  console.log("Voice phone OK: pairing, tap-only debrief, WAV, confirm, Undo, citations, follow-up, mute, quiet hours, cancel, denied mic, HTTP typing.");
+  console.log("Voice phone OK: pairing, tap-only debrief, WAV, confirm, citations, follow-up, mute, quiet hours, cancel, denied mic, HTTP typing.");
 } finally {
   await browser.close();
   server.close();

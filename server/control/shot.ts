@@ -82,3 +82,6 @@ export function snapshotDecision(i: SnapshotInput): SnapshotDecision {
     sendHeldLoad: (i.prevState === "espresso" || endedAway) && i.state !== "espresso" && i.heldLoad,
   };
 }
+
+/** Cleaning, flush, descale, rinse and steam profile runs are recorded as shots but aren't coffee. */
+export const isEspresso = (title: string | null | undefined) => !/clean|flush|descal|rinse|steam/i.test(title || "");

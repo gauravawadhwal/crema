@@ -13,7 +13,7 @@ const storageKey = "crema:voiceToken";
 let token = sessionStorage.getItem(storageKey);
 let muted = localStorage.getItem("crema:voiceMuted") === "true";
 let latest = null, tasting = false, busy = false, polling = false, recording = null;
-let tags = [], historyTurns = [], draft = null, undo = null, speech = null;
+let tags = [], historyTurns = [], draft = null, speech = null;
 const clock = shot => new Date(shot.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const date = shot => new Date(shot.timestamp).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " · " + clock(shot);
 const canRecord = typeof recordVoice === "function" && window.isSecureContext && navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext);
@@ -59,6 +59,10 @@ function refreshSound() {
   const mic = canRecord ? "" : "Microphone needs HTTPS and browser access. ";
   byId("hint").textContent = mic + (unavailable ? "Speech unavailable." : muted ? "Replies muted." :
     quiet() ? "Quiet hours · 22:00–07:00 · tap to play" : "Spoken replies · quiet hours 22:00–07:00");
+}
+// Safari only speaks after a first utterance started inside a tap.
+function primeSpeech() {
+  if (!muted && !quiet()) window.speechSynthesis?.speak(new SpeechSynthesisUtterance(""));
 }
 function stopAudio() {
   speech = null;
@@ -162,7 +166,7 @@ function card(shot, title) {
 
 function controls(pending = busy) {
   busy = pending;
-  for (const id of ["ask", "send", "words", "example", "undo", "forget", "save", "discard"]) byId(id).disabled = busy;
+  for (const id of ["ask", "send", "words", "example", "forget", "save", "discard"]) byId(id).disabled = busy;
   byId("latest").disabled = busy || !latest;
   byId("talk").hidden = !canRecord;
   byId("talk").disabled = busy && !recording;
@@ -238,7 +242,7 @@ async function send(wav) {
   const question = byId("words").value.trim();
   if (!wav && !question) return;
   stopAudio();
-  if (!wav && !muted && !quiet()) window.speechSynthesis?.resume?.();
+  if (!wav) primeSpeech();
   controls(true);
   message("error");
   message("status", wav ? "Transcribing and checking your shots…" : "Checking your shots…");
@@ -277,7 +281,7 @@ byId("type").onsubmit = event => {
 byId("talk").onclick = async () => {
   if (recording) { recording.stop(true); return; }
   stopAudio();
-  if (!muted && !quiet()) window.speechSynthesis?.resume?.();
+  primeSpeech();
   const ctl = { stop() { ctl.cancelled = true; } };
   byId("meter").value = 0;
   recording = ctl;
@@ -313,7 +317,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function confirmNote(shot, transcript, suggestions) {
-  draft = { id: shot.id, before: shot.note, after: { tags: [...new Set([...shot.note.tags, ...suggestions])] } };
+  draft = { id: shot.id, before: shot.note, after: { text: "", tags: [...new Set([...shot.note.tags, ...suggestions])] } };
   byId("target").textContent = [shot.coffee, date(shot)].filter(Boolean).join(" · ");
   byId("target").dataset.when = date(shot);
   byId("note").value = [shot.note.text, transcript].filter(Boolean).join("\n");
@@ -344,15 +348,13 @@ byId("edit").onsubmit = event => {
     return;
   }
   draft.after.text = byId("note").value;
-  writeNote(draft, false);
+  writeNote(draft);
 };
-byId("undo").onclick = () => writeNote(undo, true);
-async function writeNote(edit, reverting) {
+async function writeNote(edit) {
   stopAudio();
   controls(true);
   byId("note").disabled = true;
-  const error = reverting ? "error" : "saveError";
-  message(error);
+  message("saveError");
   try {
     await api("note", JSON.stringify(edit));
     if (latest?.id === edit.id) latest.note = edit.after;
@@ -361,10 +363,7 @@ async function writeNote(edit, reverting) {
     }
     byId("sheet").close();
     show(tasting);
-    undo = reverting ? null : { id: edit.id, before: edit.after, after: edit.before };
-    byId("saved").hidden = reverting;
-    if (!reverting) byId("receipt").textContent = "Notes saved · " + byId("target").dataset.when;
-    if (reverting) message("status", "Previous notes restored.");
-  } catch (err) { message(error, err.message); }
+    message("saved", "Notes saved · " + byId("target").dataset.when);
+  } catch (err) { message("saveError", err.message); }
   finally { byId("note").disabled = false; controls(false); }
 }

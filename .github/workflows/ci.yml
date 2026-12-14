@@ -90,13 +90,6 @@ jobs:
       - name: Voice on a phone with synthetic shots and mocked Gemini
         if: matrix.group == 'live'
         run: npx tsx scripts/e2e-voice.ts ui-shots/voice
-      - name: Keep the voice screenshots for review
-        if: always() && matrix.group == 'live'
-        uses: actions/upload-artifact@v4
-        with:
-          name: voice-phone-screenshots
-          path: ui-shots/voice/
-          retention-days: 7
       - name: Scale states, reconnect and pour ETA
         if: matrix.group == 'live'
         run: node scripts/e2e-scale.cjs

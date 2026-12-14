@@ -35,4 +35,5 @@ export {
   chartTimeFromX, scrubSample,
   planBrewAgain, snapGrind,
   doseProgress,
+  isEspresso,
 } from "./control/index.js";

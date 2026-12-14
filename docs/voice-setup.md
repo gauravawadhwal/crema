@@ -21,6 +21,8 @@ Pairing protects `/api/voice/*` only. The normal Crema server also has other AI 
 
 ## Optional private HTTPS with Tailscale Serve
 
+Push-to-talk on the phone needs HTTPS. The voice-only mode below (`CREMA_VOICE_ONLY=1`) exists so that only the voice routes are exposed over HTTPS, never the machine-control proxy.
+
 These are manual owner steps. Installing Crema does not change network access. Use the NAS host’s Tailscale client. The commands assume Docker on the same host, the repository’s `crema` image and a free loopback port 8788.
 
 1. Sign the NAS and iPhone into the same private tailnet. Restrict tailnet access to the NAS on TCP 443 to the intended devices or users. Check existing broad grants too. In the admin console under **DNS**, enable MagicDNS and HTTPS certificates. The machine’s DNS name will appear in public certificate transparency logs. See [Tailscale HTTPS](https://tailscale.com/kb/1153/enabling-https).
@@ -55,11 +57,11 @@ These are manual owner steps. Installing Crema does not change network access. U
 ## At the bar
 
 - **Ask Crema** opens the conversation. Tap once to record and pause to send, or tap **Finish**. **Cancel** discards the clip. The recorder stops after 30 seconds and discards silence. Keep the tab in front. Use **Play answer** if Safari blocks automatic playback.
-- **Latest** shows the most recent shot, refreshed every 15 seconds while idle. **Tap to hear** reads the saved headline, if present, and asks how it tasted. Opening the page or finishing a shot never triggers speech. **Answer by voice** or type, check the shot and edit the text and tags, then tap **Save**. **Undo** restores the previous text and tags. A conflicting edit requires refreshing the shot. Decaid offers no atomic cross-device update, so avoid simultaneous edits.
+- **Latest** shows the most recent shot, refreshed every 15 seconds while idle. **Tap to hear** reads the saved headline, if present, and asks how it tasted. Opening the page or finishing a shot never triggers speech. **Answer by voice** or type, check the shot and edit the text and tags, then tap **Save**. A conflicting edit requires refreshing the shot. Decaid offers no atomic cross-device update, so avoid simultaneous edits.
 - Suggestions are advice. Voice cannot set grind, load a profile, change ratings or operate the DE1. Review and rating controls stay in the regular skin.
 - **Mute** persists on this device. Automatic speech pauses from 22:00 through 06:59 on the phone clock. Explicit playback works during quiet hours unless muted.
 - Each process allows 10 turns, 10 note writes and 30 latest-shot reads per rolling minute across all tabs. Turns accept up to 1,100,000 bytes, including mono 16 kHz PCM WAV or a question of up to 1,200 characters. Writes accept up to 40,000 bytes with up to 4,000 characters per note. On a limit, wait a minute before retrying.
 
 ## Local checks
 
-Run `npm test -- test/voice-assistant.test.ts` and `npx tsx scripts/e2e-voice.ts /tmp/crema-voice`. Both use fictional shots and intercept the Gemini API. The phone check uses Chromium with synthetic microphone input and simulated speech playback. It also runs in CI and publishes the **voice-phone-screenshots** artifact.
+Run `npm test -- test/voice-assistant.test.ts` and `npx tsx scripts/e2e-voice.ts /tmp/crema-voice`. Both use fictional shots and intercept the Gemini API. The phone check uses Chromium with synthetic microphone input and simulated speech playback. It also runs in CI.

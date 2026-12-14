@@ -1,5 +1,7 @@
 import { z } from "zod";
+import type { AppSettings } from "../shared/defaults.js";
 import { formatReviewSource } from "../control/review-source.js";
+import { isEspresso } from "../control/shot.js";
 import { resolveGrinder } from "../shared/grinders.js";
 
 // IDs are a single Decaid path segment. Never resolve a path supplied by the model.
@@ -8,51 +10,60 @@ export const Tag = z.enum(["Sour", "Bitter", "Balanced", "Sweet", "Thin", "Harsh
 const Note = z.strictObject({ text: z.string().max(4000), tags: z.array(Tag).max(8).refine(tags => new Set(tags).size === tags.length) });
 export const Edit = z.strictObject({ id: ShotId, before: Note, after: Note });
 
-const text = z.string().nullish();
-const number = z.number().nullish();
+// Stored records span app versions and other Decaid clients: a bad optional field reads as missing.
+const optional = <T extends z.ZodType>(schema: T) => schema.nullish().catch(undefined);
+const text = optional(z.string());
+const number = optional(z.union([z.number(), z.string().trim().min(1).transform(Number).pipe(z.number())]));
 const Review = z.object({
-  source: text, sourceDetails: z.object({ provider: text, model: text, reasoningEffort: text }).nullish(),
-  coach: z.object({
-    headline: z.object({ sentence: text }).nullish(),
-    recommendation: z.object({ action: text }).nullish(),
-  }).nullish(),
-  curve: z.object({ summary: text }).nullish(),
-  review: z.object({ summary: text, nextShot: z.object({ change: text }).nullish() }).nullish(),
+  source: text, sourceDetails: optional(z.object({ provider: text, model: text, reasoningEffort: text })),
+  coach: optional(z.object({
+    headline: optional(z.object({ sentence: text })),
+    recommendation: optional(z.object({ action: text })),
+  })),
+  curve: optional(z.object({ summary: text })),
+  review: optional(z.object({ summary: text, nextShot: optional(z.object({ change: text })) })),
 });
-const Crema = z.looseObject({
-  review: Review.nullish().catch(null), tasteTags: z.array(z.string()).nullish(),
+const Crema = z.object({
+  review: optional(Review),
+  tasteTags: optional(z.array(z.unknown()).transform(tags => tags.filter(tag => typeof tag === "string"))),
   sourBitter: number, body: number,
+});
+const Workflow = z.object({
+  name: text, profile: optional(z.object({ title: text, target_weight: number })),
+  context: optional(z.object({
+    coffeeName: text, coffeeRoaster: text, beanBatchId: text, targetDoseWeight: number, targetYield: number,
+    grinderSetting: optional(z.union([z.string(), z.number()])), grinderModel: text,
+  })),
 });
 const Shot = z.object({
   id: ShotId, timestamp: z.string(), stopReason: text,
-  workflow: z.object({
-    name: text, profile: z.object({ title: text, target_weight: number }).nullish(),
-    context: z.object({
-      coffeeName: text, coffeeRoaster: text, beanBatchId: text, targetDoseWeight: number, targetYield: number,
-      grinderSetting: z.union([z.string(), z.number()]).nullish(), grinderModel: text,
-    }).nullish(),
-  }).nullish(),
-  annotations: z.object({
+  workflow: optional(Workflow),
+  annotations: optional(z.object({
     actualDoseWeight: number, actualYield: number, enjoyment: number, espressoNotes: text, stopReason: text,
-    // Keep the raw extras for read/merge/write. Never serialize the projected review back to Decaid.
-    extras: z.record(z.string(), z.unknown()).nullish(),
+    extras: optional(z.object({ crema: optional(Crema) })),
+  })),
+  measurements: optional(z.array(z.object({
+    machine: optional(z.object({ timestamp: text, pressure: number, flow: number })),
+    scale: optional(z.object({ weight: number })),
+  }).catch({ machine: undefined, scale: undefined }))),
+});
+// Strict on everything a save replaces or merges, so unreadable stored data is never overwritten.
+const Writable = z.object({
+  annotations: z.object({
+    espressoNotes: z.string().nullish(),
+    extras: z.looseObject({ crema: z.looseObject({ tasteTags: z.array(z.string()).nullish() }).nullish() }).nullish(),
   }).nullish(),
-  measurements: z.array(z.object({
-    machine: z.object({ timestamp: text, pressure: number, flow: number }).nullish(),
-    scale: z.object({ weight: number }).nullish(),
-  })).nullish(),
 });
-const Beans = z.array(z.object({ name: text, roaster: text, country: text, processing: text }));
-const Settings = z.object({
-  aiEnabled: z.boolean().optional(), grinderId: text, grindStart: z.number().optional(), grindStep: z.number().optional(),
-  grinders: z.record(z.string(), z.object({ name: z.string(), start: z.number(), step: z.number(), finer: z.enum(["lower", "higher"]) })).optional(),
-});
+const Summaries = z.object({ items: z.array(Shot.pick({ id: true, workflow: true })), total: number });
+const Beans = z.array(z.object({ name: text, roaster: text, country: text, processing: text })
+  .catch({ name: undefined, roaster: undefined, country: undefined, processing: undefined }));
+const Settings = z.looseObject({ aiEnabled: z.boolean().optional() });
 
 function describe(s: z.infer<typeof Shot>) {
   const ctx = s.workflow?.context;
   const a = s.annotations;
-  const crema = Crema.parse(a?.extras?.crema ?? {});
-  const review = crema.review;
+  const crema = a?.extras?.crema;
+  const review = crema?.review;
   const points: { t: number; pressure?: number | null; flow?: number | null; weight?: number | null }[] = [];
   let start: number | undefined, peakBar: number | null = null;
   for (const { machine, scale } of s.measurements ?? []) {
@@ -76,8 +87,8 @@ function describe(s: z.infer<typeof Shot>) {
     review: review?.coach?.headline?.sentence ?? review?.curve?.summary ?? review?.review?.summary,
     author: formatReviewSource(review)?.text,
     suggestion: review?.coach?.recommendation?.action ?? review?.review?.nextShot?.change,
-    enjoyment: a?.enjoyment, sourBitter: crema.sourBitter, body: crema.body,
-    note: { text: a?.espressoNotes ?? "", tags: crema.tasteTags ?? [] },
+    enjoyment: a?.enjoyment, sourBitter: crema?.sourBitter, body: crema?.body,
+    note: { text: a?.espressoNotes ?? "", tags: crema?.tasteTags ?? [] },
   };
 }
 export type Snapshot = Awaited<ReturnType<ReturnType<typeof shotStore>["snapshot"]>>;
@@ -95,28 +106,36 @@ export function shotStore(url: string) {
     return res.json();
   }
   async function shot(id: string) {
-    const s = Shot.parse(await get("/shots/" + encodeURIComponent(id)));
+    const raw = await get("/shots/" + encodeURIComponent(id));
+    const s = Shot.parse(raw);
     if (s.id !== id) throw new Error("Wrong shot");
-    return s;
+    return { raw, view: describe(s) };
   }
   async function recent(limit: number) {
-    const page = z.object({ items: z.array(z.object({ id: ShotId })) }).parse(await get("/shots?limit=" + limit));
-    return Promise.all(page.items.slice(0, limit).map(async ({ id }) => describe(await shot(id))));
+    const ids: string[] = [];
+    for (let offset = 0; ids.length < limit && offset < 1000;) {
+      const { items, total } = Summaries.parse(await get("/shots?limit=50&offset=" + offset));
+      ids.push(...items.filter(s => isEspresso(s.workflow?.profile?.title ?? s.workflow?.name)).map(s => s.id));
+      offset += items.length;
+      if (!items.length || offset >= (total ?? 0)) break;
+    }
+    return Promise.all(ids.slice(0, limit).map(async id => (await shot(id)).view));
   }
 
-  // Serialize voice saves and Undo, including the fresh read. Other Decaid clients
+  // Serialize voice saves, including the fresh read. Other Decaid clients
   // can still race a PUT, so also reject stale notes shown in a confirmation sheet.
   let writes = Promise.resolve();
   async function save({ id, before, after }: z.infer<typeof Edit>) {
-    const s = await shot(id);
-    const { note } = describe(s);
+    const { raw, view: { note } } = await shot(id);
+    const stored = Writable.safeParse(raw);
+    if (!stored.success) throw new VoiceError(409, "This shot’s saved notes can’t be read, so voice won’t replace them.");
     if (note.text !== before.text || JSON.stringify(note.tags) !== JSON.stringify(before.tags)) {
       throw new VoiceError(409, "This shot’s notes changed. Refresh the shot and try again.");
     }
-    const extras = s.annotations?.extras ?? {};
+    const extras = stored.data.annotations?.extras ?? {};
     const annotations = {
       espressoNotes: after.text,
-      extras: { ...extras, crema: { ...z.record(z.string(), z.unknown()).parse(extras.crema ?? {}), tasteTags: after.tags } },
+      extras: { ...extras, crema: { ...extras.crema, tasteTags: after.tags } },
     };
     const res = await fetch(base + "/shots/" + encodeURIComponent(id), {
       method: "PUT", redirect: "error", signal: AbortSignal.timeout(8000),
@@ -136,7 +155,7 @@ export function shotStore(url: string) {
       const settings = Settings.parse(await get("/store/crema/settings", true) ?? {});
       if (settings.aiEnabled === false) throw new VoiceError(403, "AI is off in Crema Settings.");
       const [shots, beans] = await Promise.all([recent(12), get("/beans?includeArchived=false")]);
-      return { shots, beans: Beans.parse(beans).slice(0, 30), activeGrinder: resolveGrinder(settings) };
+      return { shots, beans: Beans.parse(beans).slice(0, 30), activeGrinder: resolveGrinder(settings as Partial<AppSettings>) };
     },
   };
 }

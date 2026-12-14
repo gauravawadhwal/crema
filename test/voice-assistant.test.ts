@@ -111,16 +111,52 @@ it("rejects oversized or malformed turns and non-note writes without calling ups
   expect(f.requests).toEqual([]);
 });
 
-it("serializes stale saves and preserves the full review, unrelated extras and rating through Undo", async () => {
+it("serializes stale saves and preserves the full review, unrelated extras and rating", async () => {
   const original = structuredClone(f.shots[0].annotations);
   const results = await Promise.all([note(edit), note(edit)]);
   expect(results.map(r => r.status).sort()).toEqual([200, 409]);
   expect(f.writes).toHaveLength(1);
   expect(f.shots[0].annotations.espressoNotes).toBe(transcript);
   expect(f.shots[0].annotations.extras.crema.tasteTags).toEqual(after.tags);
-  expect((await note({ id: edit.id, before: after, after: before })).status).toBe(200);
+  original.espressoNotes = transcript;
+  original.extras.crema.tasteTags = after.tags;
   expect(f.shots[0].annotations).toEqual(original);
-  expect(f.requests.filter(r => r.startsWith("PUT"))).toEqual(Array(2).fill("PUT " + decaidUrl + "/api/v1/shots/kenya2"));
+  expect(f.requests.filter(r => r.startsWith("PUT"))).toEqual(["PUT " + decaidUrl + "/api/v1/shots/kenya2"]);
+});
+
+it("reads string numbers and drops unreadable optional fields instead of failing every voice route", async () => {
+  const old = f.shots[1] as any;
+  old.workflow.profile.target_weight = "36";
+  delete old.workflow.context.targetYield;
+  old.annotations.extras.crema = { body: "heavy", sourBitter: "1", tasteTags: ["Sweet", null], review: 5 };
+  old.measurements.push(null, { machine: { timestamp: 4, pressure: "n/a" }, scale: "off" });
+  const res = await turn({ question: "Compare them" });
+  expect(res.status).toBe(200);
+  const sent = JSON.parse(f.calls[0].body.contents[0].parts[0].text).recentShots[1];
+  expect(sent).toMatchObject({ targetYieldG: 36, sourBitter: 1, tags: ["Sweet"], seconds: 23 });
+  expect(sent.body).toBeUndefined();
+});
+
+it("leaves espresso shots only, still filling the limit past cleaning and steam runs", async () => {
+  const [latest] = f.shots;
+  const runs = ["Cleaning/Forward Flush x5", "Descale", "Steam rinse"].map((title, i) => ({
+    ...structuredClone(latest), id: "run" + i, workflow: { ...latest.workflow, profile: { title } },
+  }));
+  f.shots.unshift(...Array.from({ length: 20 }, (_, i) => ({ ...structuredClone(runs[i % 3]), id: "run" + i })));
+  const res = await app.request("/api/voice/latest", { headers });
+  expect(await res.json()).toMatchObject({ shot: { id: "kenya2" } });
+  await turn({ question: "Compare them" });
+  expect(JSON.parse(f.calls[0].body.contents[0].parts[0].text).recentShots.map((s: any) => s.id)).toEqual(["kenya2", "kenya1"]);
+});
+
+it("never overwrites stored notes it cannot read", async () => {
+  const annotations = f.shots[0].annotations as any;
+  for (const damage of [{ espressoNotes: 42 }, { extras: "legacy" }, { extras: { crema: { tasteTags: ["Sweet", 3] } } }]) {
+    f.shots[0].annotations = { ...annotations, ...damage };
+    const shown = (await (await app.request("/api/voice/latest", { headers })).json()).shot.note;
+    expect((await note({ ...edit, before: shown })).status).toBe(409);
+  }
+  expect(f.writes).toEqual([]);
 });
 
 it("honours AI off, avoids spending on vanished shots or answering silence, and masks provider errors", async () => {

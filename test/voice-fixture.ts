@@ -59,7 +59,11 @@ export function fixture() {
       const path = new URL(url).pathname;
       if (path === "/api/v1/store/crema/settings") return Response.json({ aiEnabled: state.aiEnabled, grinderId: "lagom-p80" });
       if (path === "/api/v1/beans") return Response.json([{ name: "Cloudline Ethiopia", roaster: "Copper Kettle" }]);
-      if (path === "/api/v1/shots") return Response.json({ items: shots.map(({ id }) => ({ id })) });
+      if (path === "/api/v1/shots") {
+        const query = new URL(url).searchParams, offset = Number(query.get("offset"));
+        const page = shots.slice(offset, offset + Math.min(Number(query.get("limit")), 20));
+        return Response.json({ items: page.map(({ measurements, ...s }) => s), total: shots.length });
+      }
       const s = shots.find(s => path === "/api/v1/shots/" + s.id);
       if (!s) throw new Error("Unexpected path");
       if (init.method === "PUT") {

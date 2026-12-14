@@ -212,7 +212,7 @@ function restOf(info) {
    advice. If it's off, unreachable or fails, the rules take over. */
 const E = window.CremaEngine;
 const KV_NS = "crema";
-const isEspresso = (title) => !/clean|flush|descal|rinse|steam/i.test(title || "");
+const isEspresso = E.isEspresso;
 const NO_BAG = "__no_bag__";
 const manualKind = (p) => p?.beverage_type === "manual" ? ({ "ghc/manual flow control": "flow", "ghc/manual pressure control": "pressure" }[p.title?.toLowerCase()] ?? null) : null;
 // Ignore only temperature/yield edits; retain step structure, limits and notes so
