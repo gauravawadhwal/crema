@@ -48,7 +48,7 @@ async function api(route, body, signal) {
     return response.blob();
   }
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error || "Crema didn’t respond. Try again.");
+  if (!response.ok || !data) throw Object.assign(new Error(data?.error || "Crema didn’t respond. Try again."), { status: response.status });
   return data;
 }
 
@@ -174,7 +174,13 @@ async function speak(button, text, signed, manual = true) {
       if (speech !== current) return;
       clearTimeout(current.timer);
       setClip(text, blob);
-    } catch { return failed(); }
+    } catch (error) {
+      if (speech === current && error.status === 400) {
+        stopAudio();
+        return playbackMessage(button === "play" ? "Answer expired. Ask again." : "Speech expired. Tap Hear with Gemini again.");
+      }
+      return failed();
+    }
   }
   // On a manual retry the ready blob takes this path synchronously in the tap.
   if (!eligible(manual)) return stopAudio();
@@ -253,7 +259,24 @@ byId("sound").onclick = () => {
   stopAudio();
   refreshSound();
 };
-byId("hear").onclick = () => speak("hear", debrief.words, debrief.speech);
+let hearing = false;
+byId("hear").onclick = async () => {
+  if (hearing) return;
+  if (!cloudSpeech || speech?.button === "hear") return speak("hear", debrief.words, debrief.speech);
+  primeSpeech(true);
+  const revision = audioRevision, shot = latest;
+  hearing = true;
+  try {
+    const data = await api("latest");
+    if (revision !== audioRevision || byId("workspace").hidden) return;
+    if (data.shot?.id !== shot?.id || data.shot?.review !== shot?.review || data.shot?.note.text !== shot?.note.text ||
+      JSON.stringify(data.shot?.note.tags) !== JSON.stringify(shot?.note.tags)) {
+      return playbackMessage("The latest shot changed. Close this, reopen Latest and tap again.");
+    }
+    debrief = { words: data.words, speech: data.speech };
+    speak("hear", debrief.words, debrief.speech);
+  } catch (error) { playbackMessage(error.message); } finally { hearing = false; }
+};
 byId("play").onclick = byId("hush").onclick = () => {
   const turn = historyTurns.at(-1);
   speak("play", turn.answer, turn.speech);

@@ -249,13 +249,27 @@ it("rejects edits, expiry, tags, oversize bodies and AI off before spending", as
   f.aiEnabled = false;
   expect((await speech(signed)).status).toBe(403);
   f.aiEnabled = true;
-  vi.advanceTimersByTime(120_000);
+  vi.advanceTimersByTime(29 * 60_000);
+  expect((await speech(signed)).status).toBe(200);
+  f.calls.length = 0;
+  vi.advanceTimersByTime(60_000);
   expect((await speech(signed)).status).toBe(400);
   expect(f.calls).toHaveLength(0);
   for (const text of [" ", "<short pause> Test", "[sigh] Test", "a".repeat(601)]) {
     f.answer = text;
     expect(await (await turn({ question: "Why?" })).json()).toMatchObject({ answer: text, speech: null });
   }
+});
+
+it("issues a fresh approval each time Latest is read, so a tap after a long wait still speaks", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  enableSpeech();
+  const stale = (await latest()).speech;
+  vi.advanceTimersByTime(45 * 60_000);
+  expect((await speech(stale)).status).toBe(400);
+  const fresh = (await latest()).speech;
+  expect(fresh.expires).toBeGreaterThan(stale.expires);
+  expect((await speech(fresh)).status).toBe(200);
 });
 
 it("masks provider errors, malformed WAV and oversized streamed responses", async () => {

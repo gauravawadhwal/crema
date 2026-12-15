@@ -16,7 +16,7 @@ function sign(text: string, purpose: Purpose, expires: number) {
 
 export function approveSpeech(text: string, purpose: Purpose) {
   if (!Words.safeParse(text).success) return null;
-  const expires = Date.now() + 120_000;
+  const expires = Date.now() + 30 * 60_000;
   return { text, purpose, expires, signature: sign(text, purpose, expires) };
 }
 
