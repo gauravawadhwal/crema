@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApp } from "../server/app.js";
 import { ProviderChain } from "../server/llm/index.js";
 import { createVoiceApp } from "../server/voice/app.js";
-import { answer, decaidUrl, fixture, key, token, transcript } from "./voice-fixture.js";
+import { answer, decaidUrl, fixture, key, pcm, token, transcript } from "./voice-fixture.js";
 
 const headers = { authorization: "Bearer " + token };
 const deps = { llm: new ProviderChain(["mock"]), decaidUrl };
@@ -10,6 +10,8 @@ let app: ReturnType<typeof createApp>, f: ReturnType<typeof fixture>;
 
 beforeEach(() => {
   f = fixture();
+  vi.stubEnv("CREMA_VOICE_TTS", undefined);
+  vi.stubEnv("CREMA_TTS_VOICE", undefined);
   vi.stubEnv("GEMINI_API_KEY", key);
   vi.stubEnv("CREMA_VOICE_TOKEN", token);
   vi.stubGlobal("fetch", f.fetch);
@@ -28,11 +30,7 @@ const after = { text: transcript, tags: ["Sweet", "Thin"] };
 const edit = { id: "kenya2", before, after };
 const note = (input: object) => app.request("/api/voice/note", { method: "POST", headers, body: JSON.stringify(input) });
 function wav() {
-  const data = Buffer.alloc(32044);
-  data.write("RIFF"); data.writeUInt32LE(32036, 4); data.write("WAVEfmt ", 8);
-  data.writeUInt32LE(16, 16); data.writeUInt16LE(1, 20); data.writeUInt16LE(1, 22);
-  data.writeUInt32LE(16000, 24); data.writeUInt32LE(32000, 28);
-  data.writeUInt16LE(2, 32); data.writeUInt16LE(16, 34); data.write("data", 36); data.writeUInt32LE(32000, 40);
+  const data = pcm(16000);
   return new Blob([data], { type: "audio/wav" });
 }
 
@@ -44,7 +42,7 @@ it("pairs every data route before reads, writes or spending, and keeps both secr
     expect(body).not.toContain(key);
     expect(body).not.toContain(token);
   }
-  for (const [route, method] of [["latest", "GET"], ["turn", "POST"], ["note", "POST"]]) {
+  for (const [route, method] of [["latest", "GET"], ["turn", "POST"], ["note", "POST"], ["speech", "POST"]]) {
     for (const authorization of ["", headers.authorization + "x"]) {
       expect((await app.request("/api/voice/" + route, { method, headers: { authorization } })).status).toBe(401);
     }
@@ -182,4 +180,148 @@ it("bounds paid turns independently from reads and releases capacity after one m
   expect((await app.request("/api/voice/latest", { headers })).status).toBe(200);
   vi.advanceTimersByTime(60001);
   expect((await turn({ question: "Dose?" })).status).toBe(200);
+});
+
+function enableSpeech() {
+  vi.stubEnv("CREMA_VOICE_TTS", "gemini");
+  app = createApp(deps);
+}
+const latest = async () => (await app.request("/api/voice/latest", { headers })).json();
+const speech = (input: object, signal?: AbortSignal) =>
+  app.request("/api/voice/speech", { method: "POST", headers, body: JSON.stringify(input), signal });
+
+it("keeps browser speech by default and only posts signed words to Gemini on demand", async () => {
+  expect(await latest()).toMatchObject({ cloudSpeech: false, speech: null });
+  expect((await speech({ text: answer })).status).toBe(404);
+  expect(f.calls).toHaveLength(0);
+  enableSpeech();
+  const policy = (await app.request("/voice")).headers.get("content-security-policy");
+  expect(policy).toContain("media-src blob:");
+  expect(policy).toContain("connect-src 'self'");
+  const result = await (await turn({ question: "What changed?" })).json();
+  expect(result.speech).toMatchObject({ text: answer, purpose: "answer" });
+  expect(f.calls).toHaveLength(1);
+  const res = await speech(result.speech);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(res.headers.get("content-type")).toBe("audio/wav");
+  expect(Buffer.from(await res.arrayBuffer()).equals(f.audio)).toBe(true);
+  expect(f.calls).toHaveLength(2);
+  const call = f.calls[1];
+  expect(call.url).toBe("https://generativelanguage.googleapis.com/v1beta/interactions");
+  expect(call.headers.get("x-goog-api-key")).toBe(key);
+  expect(call.body).toEqual({
+    model: "gemini-3.8-flash-tts", store: false,
+    input: [{ type: "user_input", content: [{
+      type: "text", text: "You used one point four zero on the P80. The same 40 grams took four seconds longer than Tuesday’s shot at one point four five.",
+      annotations: [{ type: "speech_metadata", style: "calm, conversational, unhurried" }],
+    }] }],
+    generation_config: { speech_config: [{ voice: "Sulafat" }] }, response_format: { type: "audio" },
+  });
+});
+
+it("signs only the Latest headline or measurement and tasting question, never the note", async () => {
+  vi.stubEnv("CREMA_TTS_VOICE", "Achird");
+  enableSpeech();
+  const shot = f.shots[0].annotations;
+  shot.espressoNotes = "private";
+  const headline = shot.extras.crema.review.coach.headline;
+  const first = await latest();
+  expect(first.speech).toMatchObject({ purpose: "latest", text: headline.sentence + " How did it taste?" });
+  headline.sentence = "";
+  const measured = await latest();
+  expect(measured.speech.text).toBe("You pulled 40 grams in 27 seconds. How did it taste?");
+  expect(f.calls).toHaveLength(0);
+  expect((await speech(measured.speech)).status).toBe(200);
+  expect(f.calls[0].body.generation_config.speech_config).toEqual([{ voice: "Achird" }]);
+  expect(f.calls[0].body.input[0].content[0].text).toBe(measured.speech.text);
+});
+
+it("rejects edits, expiry, tags, oversize bodies and AI off before spending", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  enableSpeech();
+  const signed = (await latest()).speech;
+  for (const patch of [{ text: "read me" }, { purpose: "answer" }, { expires: signed.expires + 1 },
+    { signature: "a".repeat(64) }, { voice: "Achird" }, { text: "<laugh>" }]) {
+    expect((await speech({ ...signed, ...patch })).status).toBe(400);
+  }
+  expect((await speech({ text: "x".repeat(4096) })).status).toBe(413);
+  f.aiEnabled = false;
+  expect((await speech(signed)).status).toBe(403);
+  f.aiEnabled = true;
+  vi.advanceTimersByTime(29 * 60_000);
+  expect((await speech(signed)).status).toBe(200);
+  f.calls.length = 0;
+  vi.advanceTimersByTime(60_000);
+  expect((await speech(signed)).status).toBe(400);
+  expect(f.calls).toHaveLength(0);
+  for (const text of [" ", "<short pause> Test", "[sigh] Test", "a".repeat(601)]) {
+    f.answer = text;
+    expect(await (await turn({ question: "Why?" })).json()).toMatchObject({ answer: text, speech: null });
+  }
+});
+
+it("issues a fresh approval each time Latest is read, so a tap after a long wait still speaks", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  enableSpeech();
+  const stale = (await latest()).speech;
+  vi.advanceTimersByTime(45 * 60_000);
+  expect((await speech(stale)).status).toBe(400);
+  const fresh = (await latest()).speech;
+  expect(fresh.expires).toBeGreaterThan(stale.expires);
+  expect((await speech(fresh)).status).toBe(200);
+});
+
+it("masks provider errors, malformed WAV and oversized streamed responses", async () => {
+  enableSpeech();
+  const signed = (await latest()).speech;
+  const badLength = pcm();
+  badLength.writeUInt32LE(2, 40);
+  for (const audio of [pcm(16000), badLength, Buffer.from("RIFF"), Buffer.alloc(6_000_000)]) {
+    f.audio = audio;
+    expect((await speech(signed)).status).toBe(502);
+  }
+  f.fail = true;
+  const failed = await speech(signed);
+  expect(failed.status).toBe(502);
+  expect(await failed.text()).not.toContain(key);
+  expect(f.calls).toHaveLength(5);
+});
+
+it("limits speech separately and releases capacity after a rolling minute", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  enableSpeech();
+  const signed = (await latest()).speech;
+  for (let i = 0; i < 10; i++) expect((await speech(signed)).status).toBe(200);
+  expect((await speech(signed)).status).toBe(429);
+  expect((await latest()).shot.id).toBe("kenya2");
+  expect((await turn({ question: "Dose?" })).status).toBe(200);
+  vi.advanceTimersByTime(60_001);
+  expect((await speech(signed)).status).toBe(200);
+});
+
+it.each(["disconnect", "timeout"])("aborts on %s and frees the single speech slot", async reason => {
+  enableSpeech();
+  const signed = (await latest()).speech;
+  const client = new AbortController(), timeout = new AbortController();
+  const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+  try {
+    let pending: AbortSignal | undefined;
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      if (!url.endsWith("/interactions")) return f.fetch(url, init);
+      pending = init.signal!;
+      return new Promise((_, reject) => pending!.addEventListener("abort", () => reject(new Error("cancelled"))));
+    });
+    const running = speech(signed, client.signal);
+    await vi.waitFor(() => expect(pending).toBeDefined());
+    expect(timer).toHaveBeenCalledWith(30_000);
+    expect((await speech(signed)).status).toBe(429);
+    (reason === "timeout" ? timeout : client).abort();
+    expect((await running).status).toBe(502);
+    expect(pending!.aborted).toBe(true);
+  } finally {
+    timer.mockRestore();
+    vi.stubGlobal("fetch", f.fetch);
+  }
+  expect((await speech(signed)).status).toBe(200);
 });

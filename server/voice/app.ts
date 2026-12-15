@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { formatModelName } from "../control/review-source.js";
 import { GeminiApiProvider } from "../llm/gemini-api.js";
 import { Edit, shotStore, Tag, VoiceError } from "./shots.js";
+import { approveSpeech, latestWords, synthesize, validWav, verifiedSpeech } from "./speech.js";
 import { discuss, Turn } from "./turn.js";
 
 const model = "gemini-3.1-flash-lite";
@@ -21,27 +22,22 @@ function quota(limit: number) {
   };
 }
 
-function validWav(wav: Buffer) {
-  // Only accept the recorder's mono PCM format, including its duration bound.
-  return wav.length > 44 && wav.length <= 32_000 * 31 + 44 && wav.length % 2 === 0 &&
-    wav.toString("ascii", 0, 4) === "RIFF" && wav.readUInt32LE(4) === wav.length - 8 &&
-    wav.toString("ascii", 8, 16) === "WAVEfmt " && wav.readUInt32LE(16) === 16 &&
-    wav.readUInt16LE(20) === 1 && wav.readUInt16LE(22) === 1 && wav.readUInt32LE(24) === 16000 &&
-    wav.readUInt32LE(28) === 32000 && wav.readUInt16LE(32) === 2 && wav.readUInt16LE(34) === 16 &&
-    wav.toString("ascii", 36, 40) === "data" && wav.readUInt32LE(40) === wav.length - 44;
-}
-
 /** Also usable in isolation behind Serve, without mounting the machine proxy. */
 export function createVoiceApp(decaidUrl?: string | null) {
   const app = new Hono();
   const token = process.env.CREMA_VOICE_TOKEN?.trim();
   const store = decaidUrl ? shotStore(decaidUrl) : null;
-  const gemini = new GeminiApiProvider(process.env.GEMINI_API_KEY, model, model);
+  const key = process.env.GEMINI_API_KEY;
+  const gemini = new GeminiApiProvider(key, model, model);
+  const cloudSpeech = process.env.CREMA_VOICE_TTS === "gemini";
+  const voice = process.env.CREMA_TTS_VOICE?.trim() || "Sulafat";
+  const speech = quota(10);
+  let speaking = false;
   const reads = quota(30), turns = quota(10), edits = quota(10);
   const html = asset("index.html"), script = asset("phone.js");
 
   app.get("/voice", c => {
-    c.header("content-security-policy", "default-src 'none'; script-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
+    c.header("content-security-policy", "default-src 'none'; script-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self'; media-src blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
     c.header("cache-control", "no-store");
     return c.html(html);
   });
@@ -59,7 +55,8 @@ export function createVoiceApp(decaidUrl?: string | null) {
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
       return c.json({ error: "Check your pairing token." }, 401);
     }
-    const allow = c.req.path.endsWith("/turn") ? turns : c.req.path.endsWith("/note") ? edits : reads;
+    const allow = c.req.path.endsWith("/turn") ? turns : c.req.path.endsWith("/note") ? edits :
+      c.req.path.endsWith("/speech") ? speech : reads;
     if (!allow()) return c.json({ error: "Too many requests. Try again in a minute." }, 429);
     await next();
   });
@@ -70,7 +67,11 @@ export function createVoiceApp(decaidUrl?: string | null) {
   });
   app.get("/api/voice/latest", async c => {
     const [shot] = await store!.recent(1);
-    return c.json({ shot: shot ?? null, tags: Tag.options, model: formatModelName(gemini.id, model) });
+    const words = shot ? latestWords(shot) : "";
+    return c.json({
+      shot: shot ?? null, tags: Tag.options, model: formatModelName(gemini.id, model),
+      cloudSpeech, words, speech: cloudSpeech ? approveSpeech(words, "latest") : null,
+    });
   });
   app.post("/api/voice/turn", bodyLimit({ maxSize: 1_100_000, onError: c => c.json({ error: "Recording too long." }, 413) }), async c => {
     const form = await c.req.formData().catch(() => null);
@@ -81,10 +82,26 @@ export function createVoiceApp(decaidUrl?: string | null) {
     if (audio != null) {
       if (!(audio instanceof File) || audio.type !== "audio/wav") return c.json({ error: "Expected a WAV file." }, 400);
       wav = Buffer.from(await audio.arrayBuffer());
-      if (!validWav(wav)) return c.json({ error: "Send a short mono WAV recording." }, 400);
+      if (!validWav(wav, 16_000, 31)) return c.json({ error: "Send a short mono WAV recording." }, 400);
     }
     const snapshot = await store!.snapshot();
-    return c.json(await discuss(gemini, snapshot, input.data, wav));
+    const turn = await discuss(gemini, snapshot, input.data, wav);
+    return c.json({ ...turn, speech: cloudSpeech ? approveSpeech(turn.answer, "answer") : null });
+  });
+  app.post("/api/voice/speech", bodyLimit({ maxSize: 4096, onError: c => c.json({ error: "Speech too long." }, 413) }), async c => {
+    if (!cloudSpeech) return c.json({ error: "Gemini speech is off." }, 404);
+    const text = verifiedSpeech(await c.req.json().catch(() => null));
+    if (!text) return c.json({ error: "Invalid or expired speech request." }, 400);
+    if (speaking) return c.json({ error: "Speech is busy." }, 429);
+    speaking = true;
+    try {
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(30_000)]);
+      await store!.requireAI(signal);
+      const wav = await synthesize(text, key!, voice, signal);
+      return c.body(wav, 200, { "content-type": "audio/wav" });
+    } finally {
+      speaking = false;
+    }
   });
   app.post("/api/voice/note", bodyLimit({ maxSize: 40_000, onError: c => c.json({ error: "Note too long." }, 413) }), async c => {
     const edit = Edit.safeParse(await c.req.json().catch(() => null));

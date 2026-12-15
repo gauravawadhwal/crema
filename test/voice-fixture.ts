@@ -36,23 +36,35 @@ function shot(id: string, timestamp: string, grind: string, seconds: number) {
   };
 }
 
+export function pcm(rate = 24000) {
+  const data = Buffer.alloc(rate * 2 + 44);
+  data.write("RIFF"); data.writeUInt32LE(rate * 2 + 36, 4); data.write("WAVEfmt ", 8);
+  data.writeUInt32LE(16, 16); data.writeUInt16LE(1, 20); data.writeUInt16LE(1, 22);
+  data.writeUInt32LE(rate, 24); data.writeUInt32LE(rate * 2, 28);
+  data.writeUInt16LE(2, 32); data.writeUInt16LE(16, 34); data.write("data", 36); data.writeUInt32LE(rate * 2, 40);
+  return data;
+}
+
 export function fixture() {
   const shots = [shot("kenya2", "2026-12-09T21:42:00Z", "1.40", 27), shot("kenya1", "2026-12-07T21:10:00Z", "1.45", 23)];
   const requests: string[] = [];
   const calls: { url: string; body: any; headers: Headers }[] = [];
   const writes: any[] = [];
   const state = {
-    shots, requests, calls, writes, aiEnabled: true, transcript, fail: false,
+    shots, requests, calls, writes, answer, audio: pcm(), aiEnabled: true, transcript, fail: false,
     fetch: async (url: string, init: RequestInit = {}) => {
       requests.push((init.method ?? "GET") + " " + url);
       if (url.startsWith("https://generativelanguage.googleapis.com/")) {
         const body = JSON.parse(String(init.body));
         calls.push({ url, body, headers: new Headers(init.headers) });
         if (state.fail) return new Response(key, { status: 503 });
+        if (url.endsWith("/interactions")) {
+          return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: state.audio.toString("base64") }] }] });
+        }
         const part = body.contents[0].parts[0];
         const reply = part.inline_data ? { text: state.transcript } : JSON.parse(part.text).tastingShot ?
           { answer: "Keep the grind steady and try a slightly shorter yield for more body.", shotIds: ["kenya1"], tasteTags: ["Sweet", "Thin"] } :
-          { answer, shotIds: ["../../machine", "kenya2", "kenya1", "kenya2"], tasteTags: ["Sour"] };
+          { answer: state.answer, shotIds: ["../../machine", "kenya2", "kenya1", "kenya2"], tasteTags: ["Sour"] };
         return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] });
       }
       if (!url.startsWith(decaidUrl + "/api/v1/")) throw new Error("Unexpected request");

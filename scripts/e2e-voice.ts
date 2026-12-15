@@ -13,8 +13,9 @@ process.env.GEMINI_API_KEY = key;
 process.env.CREMA_VOICE_TOKEN = token;
 const f = fixture();
 globalThis.fetch = f.fetch as typeof fetch;
-const app = createApp({ llm: new ProviderChain(["mock"]), decaidUrl });
-const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+delete process.env.CREMA_VOICE_TTS;
+let app = createApp({ llm: new ProviderChain(["mock"]), decaidUrl });
+const server = serve({ fetch: request => app.fetch(request), hostname: "127.0.0.1", port: 0 });
 const browser = await chromium.launch();
 try {
   const address = server.address();
@@ -183,7 +184,7 @@ try {
   assert.equal(await page.locator("article").count(), 2);
   assert.match(await page.locator("article").first().innerText(), /1.40/);
   assert.equal((await spoken()).at(-1), answer);
-  await page.getByText("Play answer", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Play answer", exact: true }).waitFor();
   await page.waitForTimeout(250); // Let the touch highlight fade for the screenshot.
   await capture("answer");
   await click("play");
@@ -276,8 +277,183 @@ try {
   await page.setViewportSize({ width: 320, height: 640 });
   await click("latest");
   await capture("compact");
+  // Same phone page, with the server explicitly opted into Gemini speech.
+  process.env.CREMA_VOICE_TTS = "gemini";
+  app = createApp({ llm: new ProviderChain(["mock"]), decaidUrl });
+  const generations = () => f.calls.filter(c => c.url.endsWith("/interactions")).length;
+  await page.addInitScript(() => {
+    const w = window as any;
+    Object.defineProperty(navigator, "audioSession", { value: { type: "auto" }, configurable: true });
+    const play = HTMLMediaElement.prototype.play;
+    w.plays = [];
+    HTMLMediaElement.prototype.play = function () {
+      w.plays.push({ element: this, url: this.src, gesture: window.event?.type, session: w.navigator.audioSession.type });
+      if (w.block && !window.event) return Promise.reject(new DOMException("Tap first", "NotAllowedError"));
+      if (w.stall) return new Promise(() => {});
+      if (w.decode) return Promise.reject(new DOMException("Decode failed", "NotSupportedError"));
+      return play.call(this);
+    };
+    // Simulate a late response even after cancellation, to exercise invalidation independently of fetch.
+    const request = window.fetch;
+    window.fetch = async (url, options) => {
+      const response = await request(url, options);
+      if (String(url).endsWith("/speech") && w.hold) {
+        w.signal = options?.signal;
+        const body = await response.blob();
+        await new Promise(resolve => { w.release = resolve; });
+        return new Response(body);
+      }
+      return response;
+    };
+  });
+  const playing = () => page.waitForFunction(() => !document.querySelector("audio")!.paused &&
+    document.querySelector("#playback")!.textContent === "Playing Gemini audio");
+  const stopped = () => page.waitForFunction(() => document.querySelector("audio")!.paused &&
+    (navigator as any).audioSession.type === "auto" && document.querySelector("#play")!.textContent === "Play answer");
+  await now(9);
+  await page.goto(base + "/voice");
+  await pair();
+  assert.equal(await page.innerText("#hear"), "Hear with Gemini");
+  assert.match(await page.innerText("#sharing"), /Google/);
+  await page.locator("#sharing").scrollIntoViewIfNeeded();
+  await capture("gemini-latest");
+  const poll = page.waitForResponse(r => r.url().endsWith("/latest"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await (await poll).finished();
+  assert.equal(generations(), 0);
+  await click("hear");
+  await playing();
+  await stopped();
+  assert.equal(generations(), 1);
+  assert(await page.evaluate(() => {
+    const plays = (window as any).plays;
+    return plays.length === 2 && plays[0].gesture === "click" && plays[0].element === plays[1].element &&
+      plays[1].session === "playback" && plays.every((p: any) => p.url.startsWith("blob:"));
+  }));
+  await click("hear");
+  await playing();
+  await click("sound");
+  await stopped();
+  await click("hear");
+  assert.equal(generations(), 1);
+  await click("sound");
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.reload();
+  await visible("debrief");
+  await page.evaluate(() => { (window as any).block = true; });
+  await click("talk");
+  await visible("sheet");
+  await page.getByText(/Tap to play the audio/).last().waitFor();
+  assert(await page.evaluate(() => (window as any).track.readyState === "ended"));
+  assert.equal(await page.innerText("#hush"), "Play answer");
+  assert.equal(generations(), 2);
+  assert.deepEqual(await spoken(), []);
+  await capture("gemini-retry");
+  await page.fill("#note", transcript + " More fruit.");
+  await click("hush");
+  await playing();
+  assert.equal(await page.innerText("#hush"), "Stop audio");
+  await click("hush");
+  await stopped();
+  assert.equal(await page.inputValue("#note"), transcript + " More fruit.");
+  await click("hush");
+  await playing();
+  await click("discard");
+  await stopped();
+  assert.equal(f.writes.length, 1);
+  assert.equal(generations(), 2);
+  await ask("What changed?");
+  await page.getByText(/Tap to play the audio/).first().waitFor();
+  assert.equal(await page.innerText("#play"), "Play answer");
+  await click("play");
+  await playing();
+  assert.equal(generations(), 3);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.stalePlaying = document.querySelector("audio")!.onplaying;
+    w.block = false;
+    w.hold = true;
+  });
+  await ask("What about the yield?");
+  await page.waitForFunction(() => (window as any).release);
+  assert.equal(await page.innerText("#reply"), answer);
+  assert.equal(await page.locator("article").count(), 2);
+  await click("play"); // Stop pending synthesis.
+  await page.evaluate(() => {
+    const w = window as any;
+    if (!w.signal.aborted) throw new Error("Speech request still active");
+    w.hold = false;
+    w.release();
+    w.stalePlaying();
+  });
+  await stopped();
+  assert.deepEqual(await spoken(), []);
+  assert.equal(generations(), 4);
+  await click("sound");
+  await ask("Muted?");
+  await click("play");
+  assert.equal(generations(), 4);
+  await click("sound");
+  await now(22);
+  await ask("Quiet?");
+  assert.equal(generations(), 4);
+  await page.evaluate(() => { (window as any).stall = true; });
+  await click("play");
+  await page.getByText(/Tap to play the audio/).first().waitFor();
+  await page.evaluate(() => { (window as any).stall = false; });
+  await click("play");
+  await playing();
+  await stopped();
+  assert.equal(generations(), 5);
+  await now(9);
+  await page.evaluate(() => { (window as any).decode = true; });
+  await ask("Decode failure?");
+  await page.waitForFunction(() => (window as any).spoken.length === 1);
+  await silenced();
+  assert.deepEqual(await spoken(), [answer]);
+  await page.evaluate(() => { (window as any).decode = false; });
+  const good = f.audio;
+  f.audio = Buffer.from("not audio");
+  await ask("Bad WAV?");
+  await page.waitForFunction(() => (window as any).spoken.length === 2);
+  await silenced();
+  assert.deepEqual(await spoken(), [answer, answer]);
+  f.audio = good;
+  // A request begun during the day must not start playing after quiet hours begin.
+  await page.evaluate(() => { (window as any).hold = true; delete (window as any).release; });
+  await ask("Late reply?");
+  await page.waitForFunction(() => (window as any).release);
+  await now(22);
+  await page.evaluate(() => { (window as any).hold = false; (window as any).release(); });
+  await stopped();
+  assert.deepEqual(await spoken(), [answer, answer]);
+  await click("play");
+  await playing();
+  assert.equal(generations(), 8);
+  // A mid-clip failure must not restart the answer in the phone voice.
+  await page.evaluate(() => {
+    const audio = document.querySelector("audio")!;
+    Object.defineProperty(audio, "error", { value: { code: 3 }, configurable: true });
+    audio.dispatchEvent(new Event("error"));
+    Reflect.deleteProperty(audio, "error");
+  });
+  await stopped();
+  assert.deepEqual(await spoken(), [answer, answer]);
+  await now(9);
+  await page.evaluate(() => Object.defineProperty(window, "SpeechSynthesisUtterance", { value: undefined }));
+  await ask("No phone voice?");
+  await playing();
+  assert(await page.isEnabled("#sound"));
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await stopped();
+  assert.equal(generations(), 9);
+  await page.route("**/api/voice/speech", route => route.fulfill({ status: 401, json: { error: "Pair again." } }));
+  await click("latest");
+  await click("hear");
+  await visible("pair");
+  assert.equal(generations(), 9);
   assert.deepEqual(errors, []);
-  console.log("Voice phone OK: pairing, tap-only debrief, WAV, confirm, citations, follow-up, mute, quiet hours, speech failures and retry, cancel, denied mic, HTTP typing.");
+  console.log("Voice phone OK: pairing, tap-only debrief, WAV, confirm, citations, follow-up, mute, quiet hours, speech failures and retry, cancel, denied mic, HTTP typing, Gemini WAV, gesture retry, cache, cancellation and phone fallback.");
 } finally {
   await browser.close();
   server.close();
