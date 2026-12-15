@@ -76,6 +76,7 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
 <script defer src="/voice/phone.js"></script>
 </head>
 <body>
+<audio id="player" preload="auto" hidden></audio>
 <header><b>crema</b><button id="sound" hidden>Mute</button><button class="plain" id="forget" hidden>Unpair</button></header>
 <main id="setup">
   <form id="pair" class="stack panel">
@@ -85,7 +86,7 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
     <label for="token">Pairing token</label>
     <input type="password" autocomplete="off" autocapitalize="none" required id="token">
     <small>Use the pairing token only. Keep your Gemini API key on the server.</small>
-    <p id="privacy">Gemini receives recordings, questions and recent coffee records. Google may review free-tier audio.</p>
+    <p id="privacy">Gemini receives recordings, questions and recent coffee records. With Gemini speech enabled, Google also receives answers for readout and the Latest summary when you tap Hear with Gemini. Google may review free-tier audio.</p>
     <p id="insecure" hidden>HTTP is unencrypted. Use typed questions only on a trusted network. The microphone needs HTTPS.</p>
     <p role="alert" id="pairError" hidden></p>
     <button class="primary" id="connect">Pair for this tab</button>
@@ -112,6 +113,7 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
     <section id="debrief" class="panel stack" hidden>
       <span class="label">Tasting debrief</span>
       <div class="row"><h2>How did it taste?</h2><button id="hear">Tap to hear</button></div>
+      <small id="sharing" hidden>Playing this sends the headline or shot measurements and the tasting question to Google.</small>
     </section>
     <small id="context"></small>
   </main>

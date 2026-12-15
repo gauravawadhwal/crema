@@ -99,8 +99,9 @@ export class VoiceError extends Error {
 
 export function shotStore(url: string) {
   const base = url.replace(/\/+$/, "") + "/api/v1";
-  async function get(path: string, optional = false) {
-    const res = await fetch(base + path, { signal: AbortSignal.timeout(8000), redirect: "error" });
+  async function get(path: string, optional = false, signal?: AbortSignal) {
+    const timeout = AbortSignal.timeout(8000);
+    const res = await fetch(base + path, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error" });
     if (optional && res.status === 404) return null;
     if (!res.ok) throw new Error("Decaid read failed");
     return res.json();
@@ -144,16 +145,20 @@ export function shotStore(url: string) {
     await res.body?.cancel();
     if (!res.ok) throw new VoiceError(502, "Couldn’t save those notes in Decaid. Check the shot before retrying.");
   }
+  async function requireAI(signal?: AbortSignal) {
+    const settings = Settings.parse(await get("/store/crema/settings", true, signal) ?? {});
+    if (settings.aiEnabled === false) throw new VoiceError(403, "AI is off in Crema Settings.");
+    return settings;
+  }
   return {
-    recent,
+    recent, requireAI,
     edit(edit: z.infer<typeof Edit>) {
       const pending = writes.then(() => save(edit));
       writes = pending.catch(() => {});
       return pending;
     },
     async snapshot() {
-      const settings = Settings.parse(await get("/store/crema/settings", true) ?? {});
-      if (settings.aiEnabled === false) throw new VoiceError(403, "AI is off in Crema Settings.");
+      const settings = await requireAI();
       const [shots, beans] = await Promise.all([recent(12), get("/beans?includeArchived=false")]);
       return { shots, beans: Beans.parse(beans).slice(0, 30), activeGrinder: resolveGrinder(settings as Partial<AppSettings>) };
     },

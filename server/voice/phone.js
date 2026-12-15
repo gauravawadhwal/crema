@@ -14,6 +14,8 @@ let token = sessionStorage.getItem(storageKey);
 let muted = localStorage.getItem("crema:voiceMuted") === "true";
 let latest = null, tasting = false, busy = false, polling = false, recording = null;
 let tags = [], historyTurns = [], draft = null, speech = null;
+let cloudSpeech = false, debrief = null, clip = null, primed = false, audioRevision = 0;
+const player = byId("player");
 const clock = shot => new Date(shot.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const date = shot => new Date(shot.timestamp).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " · " + clock(shot);
 const canRecord = typeof recordVoice === "function" && window.isSecureContext && navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext);
@@ -22,24 +24,29 @@ byId("insecure").hidden = window.isSecureContext;
 function unpair() {
   sessionStorage.removeItem(storageKey);
   stopAudio();
+  releaseClip();
   recording?.stop(false);
   location.reload();
 }
 byId("forget").onclick = unpair;
 
-async function api(route, body) {
+async function api(route, body, signal) {
   const headers = { authorization: "Bearer " + token };
   if (typeof body === "string") headers["content-type"] = "application/json";
   let response;
   try {
     response = await fetch("/api/voice/" + route, {
       method: body ? "POST" : "GET", headers, body, redirect: "error",
-      signal: AbortSignal.timeout(route === "turn" ? 195000 : 20000),
+      signal: signal ?? AbortSignal.timeout(route === "turn" ? 195000 : 20000),
     });
   } catch {
     throw new Error(route === "note" ? "Connection lost. Check the shot before retrying." : "Can’t reach Crema. Check your connection and try again.");
   }
   if (response.status === 401 && !byId("workspace").hidden) unpair();
+  if (route === "speech" && response.ok) {
+    if (response.headers.get("content-type") !== "audio/wav") throw new Error("Invalid audio.");
+    return response.blob();
+  }
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new Error(data?.error || "Crema didn’t respond. Try again.");
   return data;
@@ -58,17 +65,26 @@ function canSpeak() {
 function refreshSound() {
   byId("sound").textContent = muted ? "Unmute" : "Mute";
   byId("sound").setAttribute("aria-pressed", String(muted));
-  const unavailable = !canSpeak();
+  const unavailable = !cloudSpeech && !canSpeak();
   byId("sound").disabled = unavailable;
-  byId("play").disabled = byId("hear").disabled = busy;
+  byId("play").disabled = byId("hear").disabled = byId("hush").disabled = busy;
   const mic = canRecord ? "" : "Microphone needs HTTPS and browser access. ";
   byId("hint").textContent = mic + (unavailable ? "Speech unavailable." : muted ? "Replies muted." :
     quiet() ? "Quiet hours · 22:00–07:00 · tap to play" : "Spoken replies · quiet hours 22:00–07:00");
 }
 // WebKit can require speak() in a gesture before it accepts a delayed reply.
 // Clear the primer immediately. A broken speech engine must never block sending.
-function primeSpeech() {
-  if (muted || quiet() || !canSpeak()) return;
+function primeSpeech(manual = false) {
+  if (!eligible(manual)) return;
+  if (cloudSpeech && !primed && !clip) {
+    primed = true;
+    try {
+      // Use this same element for the reply. Never wait for silence before opening the mic.
+      setClip("", encodeWav(new Float32Array(800), 16000));
+      player.play().catch(() => {});
+    } catch { /* A manual play tap can still work. */ }
+  }
+  if (!canSpeak()) return;
   try {
     window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
   } catch {
@@ -82,36 +98,119 @@ function playbackMessage(text) {
   message("playback", text);
   message("sheetPlayback", byId("sheet").open ? text : "");
 }
+function eligible(manual) {
+  return !muted && !document.hidden && (manual || !quiet());
+}
+function audioSession(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* Optional on Safari. */ }
+}
+function releaseClip() {
+  if (!clip) return;
+  player.removeAttribute("src");
+  player.load();
+  URL.revokeObjectURL(clip.url);
+  clip = null;
+}
+function setClip(text, blob) {
+  releaseClip();
+  clip = { text, url: URL.createObjectURL(blob) };
+  player.src = clip.url;
+}
 function stopAudio() {
+  audioRevision++;
   const current = speech;
   speech = null; // Ignore late events, including synchronous errors from cancel().
   if (current) {
     clearTimeout(current.timer);
-    cancelSpeech();
+    current.controller?.abort();
+    if (current.utterance) cancelSpeech();
   }
-  byId("play").textContent = "Play answer";
-  byId("hear").textContent = "Tap to hear";
-  byId("hush").hidden = true;
+  player.onpause = player.onplaying = player.onwaiting = player.onstalled = player.onended = player.onerror = null;
+  player.pause();
+  audioSession("auto");
+  byId("play").textContent = byId("hush").textContent = "Play answer";
+  byId("hear").textContent = cloudSpeech ? "Hear with Gemini" : "Tap to hear";
+  byId("hush").hidden = !cloudSpeech || !byId("sheet").open;
   playbackMessage("");
 }
 const soundHint = "Turn off Silent Mode and raise media volume.";
-function speak(button, text) {
+function label(button, action) {
+  byId(button).textContent = byId("hush").textContent = action;
+  byId("hush").hidden = !byId("sheet").open;
+}
+async function speak(button, text, signed, manual = true) {
   const playing = speech?.button === button;
   stopAudio();
-  if (playing) return;
+  if (playing || (!manual && !eligible(false))) return;
   if (document.hidden) return playbackMessage("Keep this tab open and tap to play.");
+  if (muted) return playbackMessage("Replies muted. Tap Unmute, then try again.");
   if (!text.trim()) return playbackMessage("There’s no text to read.");
-  function label(action) {
-    byId(button).textContent = byId("hush").textContent = action;
-    byId("hush").hidden = !byId("sheet").open;
+  if (!cloudSpeech || !signed) return browserSpeech(button, text);
+  if (manual && clip?.text !== text) primeSpeech(true);
+  const current = speech = { button, controller: new AbortController(), started: false };
+  label(button, "Stop audio");
+  function retry() {
+    if (speech !== current) return;
+    stopAudio();
+    playbackMessage("Tap to play the audio. Check media volume and output.");
   }
+  function failed() {
+    if (speech !== current) return;
+    if (current.started || (clip?.text === text && player.currentTime > 0)) return retry(); // Never repeat a partially heard answer.
+    stopAudio();
+    releaseClip();
+    if (eligible(manual)) browserSpeech(button, text);
+  }
+  function stalled() {
+    if (speech !== current) return;
+    clearTimeout(current.timer);
+    current.timer = setTimeout(retry, 3500);
+  }
+  if (clip?.text !== text) {
+    playbackMessage("Preparing Gemini audio…");
+    current.timer = setTimeout(() => current.controller.abort(), 35000);
+    try {
+      const blob = await api("speech", JSON.stringify(signed), current.controller.signal);
+      if (speech !== current) return;
+      clearTimeout(current.timer);
+      setClip(text, blob);
+    } catch { return failed(); }
+  }
+  // On a manual retry the ready blob takes this path synchronously in the tap.
+  if (!eligible(manual)) return stopAudio();
+  audioSession("playback");
+  playbackMessage("Starting audio…");
+  player.onplaying = () => {
+    if (speech !== current || player.paused) return;
+    if (!eligible(manual)) return stopAudio();
+    clearTimeout(current.timer);
+    current.started = true;
+    playbackMessage("Playing Gemini audio");
+  };
+  player.onwaiting = player.onstalled = stalled;
+  player.onpause = () => {
+    if (current.started && player.paused && !player.ended) retry();
+  };
+  player.onended = () => {
+    if (speech === current && player.ended) stopAudio();
+  };
+  player.onerror = () => { if (player.error) failed(); };
+  stalled();
+  try {
+    player.currentTime = 0;
+    await player.play();
+  } catch (error) {
+    if (error.name === "NotSupportedError" || player.error) failed();
+    else retry();
+  }
+}
+function browserSpeech(button, text) {
   function retry(reason) {
     stopAudio();
-    label("Retry audio");
+    label(button, "Retry audio");
     playbackMessage(reason + " " + soundHint);
   }
   if (!canSpeak()) return retry("Speech unavailable in this browser.");
-  if (muted) return playbackMessage("Replies muted. Tap Unmute, then try again.");
   try {
     const synth = window.speechSynthesis;
     if (synth.pending || synth.speaking) synth.cancel();
@@ -124,7 +223,7 @@ function speak(button, text) {
       if (speech === current && !current.started) retry("Speech didn’t start.");
     };
     current.timer = setTimeout(noStart, 2500);
-    label("Stop audio");
+    label(button, "Stop audio");
     playbackMessage("Starting audio…");
     utterance.onstart = () => {
       if (speech !== current) return;
@@ -154,13 +253,12 @@ byId("sound").onclick = () => {
   stopAudio();
   refreshSound();
 };
-byId("hear").onclick = () => {
-  const measured = latest.yieldG != null && latest.seconds != null
-    ? "You pulled " + value(latest.yieldG, "grams") + " in " + value(latest.seconds, "seconds") + "."
-    : "Your shot is ready.";
-  speak("hear", (latest.review || measured) + " How did it taste?");
+byId("hear").onclick = () => speak("hear", debrief.words, debrief.speech);
+byId("play").onclick = byId("hush").onclick = () => {
+  const turn = historyTurns.at(-1);
+  speak("play", turn.answer, turn.speech);
 };
-byId("play").onclick = byId("hush").onclick = () => speak("play", byId("reply").textContent);
+byId("words").oninput = byId("note").oninput = () => { if (speech) stopAudio(); };
 
 function chart(article, points) {
   const duration = points.at(-1)?.t;
@@ -270,6 +368,13 @@ async function refresh(initial = false) {
     const changed = data.shot?.id !== latest?.id;
     const updated = data.shot?.review !== latest?.review || data.shot?.note.text !== latest?.note.text ||
       JSON.stringify(data.shot?.note.tags) !== JSON.stringify(latest?.note.tags);
+    if (cloudSpeech !== data.cloudSpeech) {
+      cloudSpeech = data.cloudSpeech;
+      stopAudio();
+      releaseClip();
+    }
+    debrief = { words: data.words, speech: data.speech };
+    byId("sharing").hidden = !cloudSpeech;
     latest = data.shot;
     tags = data.tags;
     byId("model").textContent = data.model;
@@ -303,6 +408,7 @@ async function send(wav) {
   const question = byId("words").value.trim();
   if (!wav && !question) return;
   stopAudio();
+  const revision = audioRevision;
   if (!wav) primeSpeech();
   controls(true);
   message("error");
@@ -322,12 +428,14 @@ async function send(wav) {
     const turn = await api("turn", form);
     byId("words").value = "";
     historyTurns = [...historyTurns, turn].slice(-4);
+    const autoplay = revision === audioRevision && eligible(false);
+    releaseClip();
     show(false);
     window.scrollTo(0, 0);
     if (tastingShot && turn.cards[0]?.id === tastingShot) {
       confirmNote(turn.cards[0], turn.question, turn.tasteTags);
     }
-    if (!quiet() && !muted) speak("play", turn.answer);
+    if (autoplay) speak("play", turn.answer, turn.speech, false);
   } catch (err) {
     message("error", err.message);
   } finally {
@@ -398,6 +506,7 @@ function confirmNote(shot, transcript, suggestions) {
     return button;
   }));
   byId("sheet").showModal();
+  byId("hush").hidden = !cloudSpeech;
 }
 byId("sheet").oncancel = event => { if (busy) event.preventDefault(); };
 byId("discard").onclick = () => byId("sheet").close();

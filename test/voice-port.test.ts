@@ -44,7 +44,7 @@ it("moves all Ask Crema routes to a voice-only listener, keeping the skin and re
     expect((await main.request(path)).status).toBe(404);
     expect((await voice.request(path)).status).toBe(200);
   }
-  for (const route of ["latest", "turn", "note"]) {
+  for (const route of ["latest", "turn", "note", "speech"]) {
     const init = { method: route === "latest" ? "GET" : "POST" };
     expect((await main.request("/api/voice/" + route, init)).status).toBe(404);
     expect((await voice.request("/api/voice/" + route, init)).status).toBe(401);
