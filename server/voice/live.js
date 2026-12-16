@@ -111,7 +111,7 @@ liveVoice = (() => {
     if (s.finish) return close(s.finish);
     if (keep.hidden) status.textContent = "Listening · mic on";
   }
-  function words() { return [drafted, heard].map(t => t.trim()).filter(Boolean).join(" "); }
+  function words() { return (drafted + " " + heard).replace(/\s+/g, " ").trim(); }
   function offerNote() {
     use.textContent = words() ? "Use as tasting" : "Type a tasting note";
     use.hidden = !pinned;
@@ -200,7 +200,7 @@ liveVoice = (() => {
     if (m.type === "interrupted") {
       flush(s);
       s.chunks = [];
-      heard = "";
+      heard += " ";
       const cut = [...log.children].findLast(e => e.dataset.from === "crema" && !e.dataset.done);
       if (cut) {
         cut.append(element("small", "Reply interrupted"));
@@ -213,8 +213,10 @@ liveVoice = (() => {
       if (last?.dataset.from === "you") last.dataset.from = "asked";
       for (const entry of log.children) entry.dataset.done = "true";
       if (!m.interrupted) {
-        drafted = heard;
-        heard = "";
+        if (heard.trim()) {
+          drafted = heard;
+          heard = "";
+        }
         offerNote();
         if (s.chunks.length) {
           const full = new Float32Array(s.chunks.reduce((n, a) => n + a.length, 0));
@@ -338,6 +340,7 @@ liveVoice = (() => {
   }
   start.onclick = begin;
   end.onclick = () => {
+    if (current && lastReply) return close("Live ended.", "Start again");
     back();
     if (refreshLatest) show(!!latest);
     refresh(false, refreshLatest);
