@@ -71,6 +71,21 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
 #result:not([hidden]) + #cards .stats { order: -1 }
 #result:not([hidden]) + #cards article > div:first-child { order: -2 }
 #context:empty { display:none }
+#workspace.live > main, #workspace.live > #dock { display: none }
+#live-panel { flex: 1; display: flex; flex-direction: column }
+#live-panel .panel { border-color: var(--accent) }
+#live-input { margin-left: 24px; background: var(--surface-2); padding: 12px 14px; border-radius: 15px 15px 3px 15px }
+#live-output, #live-input, #live-coffees { white-space: pre-wrap }
+#live-footer { position: sticky; bottom: 0; background: var(--surface); padding: 10px 14px max(10px,env(safe-area-inset-bottom)); border-top: 1px solid var(--line); margin-top: auto; gap: 7px }
+#live-footer .row button, #start-live { flex: 1 }
+#live-meter { width: 100%; height: 7px; accent-color: var(--pressure) }
+#live-end { color: var(--bad) }
+#live-status { font-weight: 600 }
+#live-records article { gap: 5px }
+#live-records small { font: 13px/1.4 ui-monospace, Menlo, monospace; color: var(--fg) }
+#live-records summary { min-height: 44px; padding: 10px 0; cursor: pointer }
+#live-start-row { flex-wrap: wrap }
+#live-start-row:has(#start-live:not([hidden])) button { min-height: 50px; min-width: 120px }
 </style>
 <script defer src="/voice/audio.js"></script>
 <script defer src="/voice/phone.js"></script>
@@ -126,11 +141,13 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
     <p id="offline" class="sub" role="status" hidden></p>
     <p id="error" role="alert" hidden></p>
     <progress id="meter" max="1" value="0" hidden></progress>
-    <div class="row">
+    <small id="live-disclosure" hidden>While live, nearby sound and selected coffee records go to Gemini. Replies use an AI voice. End stops the mic.</small>
+    <div class="row" id="live-start-row">
       <button id="talk" class="primary">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg>
         <span id="talkLabel">Ask Crema</span>
       </button>
+      <button id="start-live" hidden>Start live</button>
       <button id="cancel" hidden>Cancel</button>
     </div>
     <form class="row" id="type">
@@ -138,6 +155,32 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
       <button id="send">Send</button>
     </form>
     <small id="hint"></small>
+  </section>
+  <section id="live-panel" hidden aria-label="Live conversation">
+    <main>
+      <small id="live-target"></small>
+      <p id="live-input" hidden></p>
+      <section class="panel stack" id="live-answer" hidden>
+        <span class="label">Crema · Gemini Live</span>
+        <p id="live-output"></p>
+        <small id="live-cut" hidden>Reply interrupted</small>
+      </section>
+      <div id="live-records" class="stack"></div>
+      <small id="live-coffees" hidden></small>
+    </main>
+    <section id="live-footer" class="stack" aria-label="Live controls">
+      <p role="status" id="live-status"></p>
+      <progress id="live-meter" max="1" value="0" aria-label="Microphone level" hidden></progress>
+      <small id="live-hint"></small>
+      <button id="live-keep" hidden>Keep listening</button>
+      <button id="live-stop" hidden>Stop reply</button>
+      <button id="live-replay" hidden>Can’t hear? End and play answer</button>
+      <button id="live-note" class="primary" hidden>Use as tasting</button>
+      <div class="row">
+        <button id="live-pause" hidden>Pause mic</button>
+        <button id="live-end">Cancel</button>
+      </div>
+    </section>
   </section>
 </div>
 <dialog id="sheet" aria-labelledby="confirm">

@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync } from "node:fs";
 import { serve } from "@hono/node-server";
 import { chromium } from "playwright";
+import { checkLiveVoice } from "./e2e-voice-live.js";
 import { createApp } from "../server/app.js";
 import { ProviderChain } from "../server/llm/index.js";
 import { answer, fixture, key, token, transcript } from "../test/voice-fixture.js";
@@ -108,6 +109,7 @@ try {
   await now(9);
   await page.goto(base + "/voice");
   await visible("debrief");
+  assert(await page.isHidden("#start-live"));
   assert(await page.isHidden("#pair") && await page.isHidden("#forget"));
   assert(await page.isVisible("#privacy"));
   await page.evaluate(() => sessionStorage.setItem("crema:voiceToken", "stale"));
@@ -469,6 +471,7 @@ try {
   await visible("pair");
   assert.equal(generations(), 9);
   assert.deepEqual(errors, []);
+  await checkLiveVoice(browser, shots);
   console.log("Voice phone OK: pairing, tap-only debrief, WAV, confirm, citations, follow-up, mute, quiet hours, speech failures and retry, cancel, denied mic, HTTP typing, Gemini WAV, gesture retry, cache, cancellation and phone fallback.");
 } finally {
   await browser.close();

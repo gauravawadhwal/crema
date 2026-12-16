@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { z } from "zod";
+import { createLiveRelay } from "./voice/live-relay.js";
 import { createVoiceApp } from "./voice/app.js";
 import { createApp } from "./app.js";
 import { ProviderChain } from "./llm/index.js";
@@ -30,8 +31,12 @@ serve({ fetch: app.fetch, port, hostname }, () => {
 });
 
 if (voicePort !== undefined) {
-  const voice = createVoiceApp(decaidUrl);
-  serve({ fetch: voice.fetch, port: voicePort, hostname }, () => {
+  const live = decaidUrl && process.env.CREMA_VOICE_LIVE === "gemini"
+    ? createLiveRelay(decaidUrl, process.env.CREMA_VOICE_ORIGIN ?? "", process.env.GEMINI_API_KEY ?? "")
+    : undefined;
+  const voice = createVoiceApp(decaidUrl, live);
+  const server = serve({ fetch: voice.fetch, port: voicePort, hostname }, () => {
     console.log(`Ask Crema only on http://localhost:${voicePort}/voice (no Decaid proxy)`);
   });
+  live?.attach(server);
 }
