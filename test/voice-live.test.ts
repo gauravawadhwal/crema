@@ -1,11 +1,13 @@
 import { serve } from "@hono/node-server";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import { PassThrough } from "node:stream";
 import WebSocket, { WebSocketServer } from "ws";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createVoiceApp } from "../server/voice/app.js";
 import { createLiveRelay, liveBudget } from "../server/voice/live-relay.js";
 import { costMicros, parseGemini } from "../server/voice/gemini-live.js";
+import { liveContext } from "../server/voice/live-context.js";
 import { fixture, key, token } from "./voice-fixture.js";
 
 const host = "crema.test.ts.net:8443", origin = "https://" + host;
@@ -23,11 +25,13 @@ const call = (args: unknown, name = "read_context") => ({ toolCall: { functionCa
 const pcm = Buffer.alloc(960);
 const modelTurn = { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: pcm.toString("base64") } }] };
 let relay: NonNullable<ReturnType<typeof createLiveRelay>>;
+let autoReady: boolean;
 
 beforeEach(async () => {
   vi.stubEnv("GEMINI_API_KEY", key);
   vi.stubEnv("CREMA_VOICE_PAIRING", undefined);
   fromServer.length = fromPhone.length = 0;
+  autoReady = true;
   f = await fixture();
   provider = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await once(provider, "listening");
@@ -36,7 +40,7 @@ beforeEach(async () => {
     socket.on("message", raw => {
       const data = JSON.parse(raw.toString());
       fromPhone.push(data);
-      if (data.setup) send({ setupComplete: {} });
+      if (data.setup && autoReady) send({ setupComplete: {} });
     });
   });
   relay = createLiveRelay(f.decaidUrl, origin, key, () =>
@@ -252,7 +256,7 @@ it("charges Gemini prices for repeated context, audio and text, reserving the un
   })).toBe(1110);
   expect(parseGemini(JSON.stringify({ usageMetadata: { totalTokenCount: 100 } })).cost).toBe(1200);
   const budget = liveBudget();
-  for (let i = 0; i < 10; i++) budget.reserve(0)!.settle(true);
+  for (let i = 0; i < 10; i++) budget.reserve(0)!.settle(Infinity);
   expect(budget.available(1000)).toBe(false);
   expect(budget.available(86_400_000)).toBe(true);
 });
@@ -302,4 +306,123 @@ it("allows deliberate interruptions but stops after two turns without words", as
   for (let i = 0; i < 2; i++) send({ serverContent: { turnComplete: true }, usageMetadata: usage });
   await once(ws, "close");
   expect(fromServer.at(-1).reason).toContain("noisy");
+});
+
+const toolResponses = () => fromPhone.filter(m => m.toolResponse).map(m => m.toolResponse.functionResponses[0]);
+const calls = (...list: [string, unknown][]) =>
+  ({ toolCall: { functionCalls: list.map(([id, args]) => ({ id, name: "read_context", args })) } });
+function skewedClock() {
+  const real = Date.now.bind(Date);
+  let skew = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => real() + skew);
+  return (ms: number) => { skew += ms; };
+}
+
+it("answers extra and over-limit lookups with an error and keeps the call open", async () => {
+  const ws = await begin();
+  send(calls(["four", { kind: "shot_detail", refs: ["S1", "S2", "S3", "S4"] }]));
+  await vi.waitFor(() => expect(toolResponses()).toHaveLength(1));
+  expect(toolResponses()[0].response).toHaveProperty("error");
+  send(calls(["first", { kind: "recent" }], ["second", { kind: "open_coffees" }]));
+  await vi.waitFor(() => expect(toolResponses()).toHaveLength(3));
+  send(calls(["third", { kind: "open_coffees" }]));
+  await vi.waitFor(() => expect(toolResponses()).toHaveLength(4));
+  const byId = Object.fromEntries(toolResponses().map(r => [r.id, r.response]));
+  expect(byId.first).toHaveProperty("records");
+  expect(byId.second).toHaveProperty("error");
+  expect(byId.third).toHaveProperty("error");
+  expect(fromServer.filter(m => m.type === "records")).toHaveLength(1);
+  expect(ws.readyState).toBe(WebSocket.OPEN);
+});
+
+it("says whether the pinned shot has a recorded batch", () => {
+  const shot = { id: "a", timestamp: "2026-12-10T00:00:00Z", curve: [], note: { tags: [] } };
+  const read = (batch?: string) => liveContext(
+    { shots: [{ ...shot, batch }], beans: [], activeGrinder: {} } as any, "UTC",
+  ).read({ kind: "previous_same_batch" });
+  expect(read()).toMatchObject({ data: { records: [], batchRecorded: false } });
+  expect(read("b1")).toMatchObject({ data: { records: [], batchRecorded: true } });
+});
+
+it("keeps barge-in words for the next turn and marks trailing words as late", async () => {
+  const advance = skewedClock();
+  const ws = await begin();
+  const said = (text: string) => ({ serverContent: { inputTranscription: { text } } });
+  const seen = () => fromServer.filter(m => m.type === "input" || m.type === "turn")
+    .map(m => m.type === "turn" ? "turn" : (m.late ? "late:" : "") + m.text);
+  send({ serverContent: { inputTranscription: { text: "Compare" }, modelTurn } });
+  send({ serverContent: { interrupted: true } });
+  send(said("not bitter, "));
+  send({ serverContent: { turnComplete: true }, usageMetadata: usage });
+  send(said("quite sweet"));
+  send({ serverContent: { turnComplete: true }, usageMetadata: usage });
+  send(said(" indeed"));
+  await vi.waitFor(() => expect(seen()).toEqual(
+    ["Compare", "turn", "not bitter, ", "quite sweet", "turn", "late: indeed"]));
+  advance(1500);
+  send(said("Next"));
+  await vi.waitFor(() => expect(seen().at(-1)).toBe("Next"));
+  expect(ws.readyState).toBe(WebSocket.OPEN);
+});
+
+it.each([true, false])("waits for the fifth usage report or its grace before finishing (%s)", async reported => {
+  const ws = await begin();
+  const turn = { serverContent: { inputTranscription: { text: "Test" }, turnComplete: true } };
+  for (let i = 0; i < 4; i++) send({ ...turn, usageMetadata: usage });
+  send(turn);
+  await vi.waitFor(() => expect(fromServer.filter(m => m.type === "input")).toHaveLength(5));
+  expect(fromServer.filter(m => m.type === "turn")).toHaveLength(4);
+  expect(ws.readyState).toBe(WebSocket.OPEN);
+  const closed = once(ws, "close");
+  if (reported) send({ usageMetadata: usage });
+  await closed;
+  expect(fromServer.at(-2)).toMatchObject({ type: "turn", finish: expect.stringContaining("limit") });
+  expect(fromServer.at(-1)).toMatchObject({ type: "end" });
+});
+
+it("keeps the AI check fresh while Gemini setup is slow", async () => {
+  autoReady = false;
+  const advance = skewedClock();
+  const t = await ticket(), ws = await phone();
+  ws.send(JSON.stringify({ ticket: t }));
+  await vi.waitFor(() => expect(fromPhone).toHaveLength(1));
+  const checked = f.requests.length;
+  advance(3400);
+  await vi.waitFor(() => expect(f.requests.length).toBeGreaterThan(checked));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  advance(2500);
+  send({ setupComplete: {} });
+  await vi.waitFor(() => expect(fromServer.some(m => m.type === "ready")).toBe(true));
+});
+
+it("releases the unused reservation after short calls and disconnects", async () => {
+  const advance = skewedClock();
+  for (let i = 0; i < 11; i++) {
+    advance(61_000);
+    const ws = await begin();
+    const heard = fromPhone.length;
+    ws.send(Buffer.alloc(640));
+    await vi.waitFor(() => expect(fromPhone.length).toBe(heard + 1));
+    ws.terminate();
+    await vi.waitFor(() => expect(provider.clients.size).toBe(0));
+  }
+});
+
+it("charges an unmetered tail by streamed audio, never above the reservation", () => {
+  const budget = liveBudget();
+  const long = budget.reserve(0)!;
+  long.settle(1_000_000);
+  for (let i = 0; i < 8; i++) budget.reserve(0)!.settle(80_000);
+  budget.reserve(0)!.settle(1);
+  expect(budget.available(1)).toBe(false);
+  const short = liveBudget();
+  for (let i = 0; i < 100; i++) short.reserve(0)!.settle(5000);
+  expect(short.available(1)).toBe(true);
+});
+
+it("survives a reset on a rejected upgrade", () => {
+  const socket = new PassThrough();
+  server.emit("upgrade", { method: "GET", url: "/other", headers: {}, headersDistinct: {} }, socket, Buffer.alloc(0));
+  expect(() => socket.emit("error", new Error("reset"))).not.toThrow();
+  expect(socket.destroyed).toBe(true);
 });

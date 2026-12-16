@@ -145,6 +145,11 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     emit("turn");
     await visible("live-replay");
     assert(await page.isHidden("#live-stop"));
+    emit("input", { text: "Trailing words", late: true });
+    await visible("live-note");
+    assert.equal(await page.textContent("#live-input"), "Trailing words");
+    assert.equal(await page.textContent("#live-output"), "Quiet test");
+    assert(await page.isVisible("#live-replay"));
     await click("sound");
     assert(await page.isHidden("#live-replay"));
     await click("sound");

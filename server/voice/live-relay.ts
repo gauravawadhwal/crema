@@ -14,12 +14,13 @@ const Ticket = z.strictObject({ ticket: z.string().length(43) });
 type Start = z.infer<typeof Start>;
 type Reader = Pick<ReturnType<typeof shotStore>, "snapshot" | "liveSettings">;
 const sessionLimit = 80_000, dayLimit = 800_000; // USD millionths, one process
+const unmeteredFrameCost = 20; // US$0.001 per streamed second
 const failed = "Live connection lost. Reconnect or use push to talk.";
 const limited = "Live limit reached. Use push to talk or try later.";
 const off = "Can’t verify AI is on. Check Crema Settings and Decaid.";
 
 // A server-owned rolling budget. Reserve a complete call before opening it.
-// Charge the reservation on a disconnect with outstanding unmetered audio.
+// On close, charge reported usage plus the unmetered tail and release the rest.
 export function liveBudget() {
   const calls: { at: number; cost: number }[] = [];
   function available(now: number) {
@@ -37,8 +38,8 @@ export function liveBudget() {
         call.cost = Math.max(spent, sessionLimit);
         return spent < sessionLimit;
       },
-      settle(unmetered: boolean) {
-        if (!unmetered) call.cost = spent;
+      settle(tail: number) {
+        call.cost = Math.max(spent, Math.min(sessionLimit, spent + tail));
       },
     };
   }
@@ -103,6 +104,7 @@ export function createLiveRelay(decaidUrl: string, origin: string, key: string, 
     },
     attach(server: ServerType) {
       server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+        socket.on("error", () => socket.destroy());
         const h = req.headers;
         if (req.method !== "GET" || req.url !== "/api/voice/live" || wss.clients.size >= 4 ||
           !allowed(h.host, h.origin, h["sec-fetch-site"] as string | undefined) ||
@@ -124,8 +126,9 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
   let provider: WebSocket | undefined, context: ReturnType<typeof liveContext>;
   let ready = false, heartbeat = Date.now(), deadline = heartbeat + 10_000, activity = heartbeat;
   let validated = 0, checking = false, warning = false, turns = 0, noise = 0;
-  let metered = false, outstanding = false, missingSince = 0;
+  let metered = false, missingSince = 0, unmeteredFrames = 0, finishing = false;
   let outputBytes = 0, textLength = 0, inputLength = 0, inputStarted = 0, interrupted = false;
+  let completedAt = 0, bargeIn = "";
   let lookup: string | undefined, usedTool = false;
   let allowance = 25, lastFrame = heartbeat;
   const calls = new Set<string>();
@@ -134,7 +137,7 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     if (signal.aborted) return;
     abort.abort();
     clearInterval(clock);
-    bill.settle(outstanding || !!missingSince);
+    bill.settle(unmeteredFrames * unmeteredFrameCost);
     release();
     if (provider?.readyState === WebSocket.OPEN) provider.close(1000);
     else if (provider?.readyState === WebSocket.CONNECTING) provider.terminate();
@@ -154,6 +157,21 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     provider.send(JSON.stringify(event));
   }
   function touch() { activity = Date.now(); warning = false; }
+  function finish() {
+    send({ type: "turn", interrupted: false, finish: limited });
+    end(limited);
+  }
+  function lost() {
+    if (finishing) finish();
+    else end(failed);
+  }
+  function hear(text: string) {
+    inputStarted ||= Date.now();
+    inputLength += text.length;
+    if (inputLength > 1200) return end(limited);
+    touch();
+    send({ type: "input", text });
+  }
   async function verify() {
     const now = Date.now();
     await store.liveSettings(AbortSignal.any([signal, AbortSignal.timeout(1500)]));
@@ -161,14 +179,19 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
   }
   const clock = setInterval(() => {
     const now = Date.now();
+    if (finishing) {
+      if (now - missingSince > 1000) finish();
+      return;
+    }
     if (now >= deadline) return end(ready ? limited : failed);
-    if (!ready) return;
-    if (now - heartbeat >= 6000 || (missingSince && now - missingSince > 1000)) return end(failed);
+    if (!validated) return;
+    if (ready && (now - heartbeat >= 6000 || (missingSince && now - missingSince > 1000))) return end(failed);
     if (now - validated >= 5000) return end(off);
     if (!checking && now - validated >= 3000) {
       checking = true;
       void verify().catch(() => end(off)).finally(() => { checking = false; });
     }
+    if (!ready) return;
     if (inputStarted && now - inputStarted >= 30_000) return end("Try a shorter question or use push to talk.");
     if (now - activity >= 30_000) return end("Live ended after silence. Mic off.");
     if (!warning && now - activity >= 20_000) {
@@ -178,7 +201,7 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
   }, 250);
   phone.once("close", () => end());
   phone.on("message", (data, binary) => {
-    if (signal.aborted) return;
+    if (signal.aborted || finishing) return;
     const now = Date.now();
     if (!ready || now >= deadline || now - heartbeat >= 6000 || now - validated >= 5000) return end(failed);
     if (!binary) {
@@ -194,12 +217,11 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     if (!Buffer.isBuffer(data) || data.length !== 640 || allowance < 1) return end(failed);
     allowance--;
     if (missingSince) return;
-    outstanding = true;
+    unmeteredFrames++;
     upstream(gemini.microphone(data));
   });
 
-  async function read(id: string, args: unknown) {
-    const result = context.read(args);
+  async function read(id: string, result: Extract<ReturnType<typeof context.read>, { data: object }>) {
     await verify();
     if (signal.aborted || lookup !== id) return;
     lookup = undefined;
@@ -219,34 +241,49 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     }
     if (!ready) return end(failed);
     if (msg.cost) {
-      if (!bill.charge(msg.cost)) return end(limited);
-      if (missingSince) { missingSince = 0; outstanding = false; }
+      const funded = bill.charge(msg.cost);
+      unmeteredFrames = 0;
+      if (missingSince) missingSince = 0;
       else metered = true;
+      if (!funded && !finishing) return end(limited);
+    }
+    if (finishing) {
+      if (msg.input) send({ type: "input", text: msg.input, late: true });
+      if (msg.cost) finish();
+      return;
     }
     if (msg.cancelled?.some(id => id === lookup)) lookup = undefined;
     if (msg.interrupted) {
       lookup = undefined;
       interrupted = true;
+      completedAt = 0;
       send({ type: "interrupted" });
     }
-    if (msg.lookup) {
-      const { id, args } = msg.lookup;
-      if (usedTool || calls.has(id) || interrupted) return end(failed);
+    for (const { id, args } of msg.lookups) {
+      if (calls.has(id)) return end(failed);
       calls.add(id);
-      lookup = id;
-      usedTool = true;
-      send({ type: "checking" });
-      void read(id, args).catch(() => end(failed));
+      const result = context.read(args);
+      if ("error" in result) upstream(gemini.toolResult(id, result));
+      else if (usedTool || interrupted) {
+        upstream(gemini.toolResult(id, { error: "Only one lookup per question. Answer from the data you have." }));
+      } else {
+        lookup = id;
+        usedTool = true;
+        send({ type: "checking" });
+        void read(id, result).catch(() => end(failed));
+      }
+    }
+    if (msg.output || msg.audio.length || msg.lookups.length) completedAt = 0;
+    if (msg.input) {
+      if (interrupted) bargeIn += msg.input;
+      else if (!msg.complete && Date.now() - completedAt < 1000) {
+        noise = 0;
+        touch();
+        send({ type: "input", text: msg.input, late: true });
+      } else hear(msg.input);
     }
     if (!interrupted) {
-      if (msg.input) {
-        inputStarted ||= Date.now();
-        inputLength += msg.input.length;
-        if (inputLength > 1200) return end(limited);
-        touch();
-        send({ type: "input", text: msg.input });
-      }
-      if (msg.output || msg.audio.length || msg.lookup) inputStarted = 0;
+      if (msg.output || msg.audio.length || msg.lookups.length) inputStarted = 0;
       if (msg.output) {
         textLength += msg.output.length;
         if (textLength > 4000) return end(limited);
@@ -261,17 +298,24 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     if (msg.complete) {
       if (missingSince || lookup) return end(failed);
       if (!metered) missingSince = Date.now();
-      outstanding = !metered;
       metered = false;
-      noise = inputLength ? 0 : noise + 1;
-      // Let only a normal, fully metered fifth answer finish playing locally.
+      noise = inputLength || bargeIn ? 0 : noise + 1;
+      // Let a normal fifth answer finish playing locally, after its usage report or grace.
       const final = ++turns >= 5;
-      send({ type: "turn", interrupted, finish: final && !interrupted && !outstanding && noise < 2 ? limited : undefined });
+      if (final && !interrupted && noise < 2) {
+        finishing = !!missingSince;
+        if (!finishing) finish();
+        return;
+      }
+      send({ type: "turn", interrupted });
       if (noise >= 2) return end("Too noisy. Mic off. Try push to talk after grinding.");
       if (final) return end(limited);
       touch();
       outputBytes = textLength = inputLength = inputStarted = 0;
+      completedAt = interrupted ? 0 : Date.now();
       usedTool = interrupted = false;
+      if (bargeIn) hear(bargeIn);
+      bargeIn = "";
     }
   }
   async function startSession() {
@@ -284,10 +328,10 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     const socket = provider = connect();
     socket.once("open", () => upstream(gemini.setup(context.initial)));
     socket.on("message", raw => {
-      try { receive(raw.toString()); } catch { end(failed); }
+      try { receive(raw.toString()); } catch { lost(); }
     });
-    socket.once("error", () => end(failed));
-    socket.once("close", () => end(failed));
+    socket.once("error", lost);
+    socket.once("close", lost);
   }
   void startSession().catch(() => end(failed));
 }

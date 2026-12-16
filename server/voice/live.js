@@ -214,6 +214,13 @@ liveVoice = (() => {
       }
       update();
       listening(s);
+    } else if (m.type === "input" && m.late) {
+      question.hidden = false;
+      question.textContent += m.text;
+      if (s.complete) {
+        tastingText = question.textContent.trim();
+        use.hidden = !pinned || !tastingText;
+      }
     } else {
       beginTurn(s);
       if (m.type === "input") {

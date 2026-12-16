@@ -4,7 +4,7 @@ import { type Snapshot, Tag } from "./shots.js";
 export const lookups = ["recent", "previous_same_batch", "shot_detail", "open_coffees"] as const;
 export const Lookup = z.strictObject({
   kind: z.enum(lookups),
-  refs: z.array(z.string().regex(/^S([1-9]|1[0-2])$/)).max(3).default([]),
+  refs: z.array(z.string().regex(/^S([1-9]|1[0-2])$/)).default([]),
 });
 
 const short = (s?: string | null) => s?.slice(0, 80);
@@ -46,6 +46,7 @@ export function liveContext({ shots, beans, activeGrinder }: Snapshot, timeZone:
     initial,
     read(input: unknown) {
       const { kind, refs } = Lookup.parse(input);
+      if (refs.length > 3) return { error: "At most three shot refs. Call again with three or fewer." };
       const selected = refs.map(ref => {
         const shot = shots[rows.findIndex(r => r.ref === ref)];
         if (!shot) throw new Error("Unknown live shot");
@@ -64,7 +65,8 @@ export function liveContext({ shots, beans, activeGrinder }: Snapshot, timeZone:
         id: s.id, timestamp: s.timestamp, coffee: short(s.coffee), grind: rows[shots.indexOf(s)].grind,
         doseG: s.doseG, doseIsTarget: s.doseIsTarget, yieldG: s.yieldG, seconds: s.seconds,
       }));
-      return { data: { records: included }, cards: visible, coffees: [] };
+      const data = { records: included, ...kind === "previous_same_batch" && { batchRecorded: !!batch } };
+      return { data, cards: visible, coffees: [] };
     },
   };
 }
