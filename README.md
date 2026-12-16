@@ -156,7 +156,7 @@ The server is stateless: it answers questions and stores nothing but cached prod
 | `GET` | `/api/config` | provider chain with configured model and effort where available, `voice` (the provider that transcribes, or null), and the Decaid address when `DECAID_URL` is set |
 | `POST` | `/api/identify` | multipart `images[]` (at most 4, 20 MB each), `query`, `description` (with `today`, YYYY-MM-DD), `url`, `offline` → coffee record and product photo result |
 | `GET` | `/voice` | [Ask Crema on a phone](docs/voice-setup.md), with push-to-talk or typed questions |
-| `GET` | `/api/voice/latest` | latest recorded shot and saved review for the tap-to-hear debrief. All voice API routes require a pairing token |
+| `GET` | `/api/voice/latest` | latest recorded shot and saved review for the tap-to-hear debrief. Voice API pairing is optional (`CREMA_VOICE_PAIRING=on`) |
 | `POST` | `/api/voice/turn` | multipart `turn` JSON with a question or a separate WAV `audio` part → transcript, reply, cited shots and optional tasting tags |
 | `POST` | `/api/voice/speech` | optional Gemini WAV for a signed reply or Latest prompt when `CREMA_VOICE_TTS=gemini` |
 | `POST` | `/api/voice/note` | confirmed shot note and tags, with the previous values for conflict detection |

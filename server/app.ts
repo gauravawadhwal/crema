@@ -101,6 +101,9 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
   const { llm } = deps;
   const decaidUrl = deps.decaidUrl?.replace(/\/+$/, "") || null;
   const app = new Hono();
+  // Voice has a stricter origin policy, including for preflight requests.
+  if (deps.includeVoice !== false) app.route("/", createVoiceApp(decaidUrl));
+
   // The tablet skin is served by Decaid from another origin, so cross-origin calls are
   // allowed, but only from the origins originAllowed() names. Other pages are refused
   // outright (not just left unreadable), so they can't spend AI calls either.
@@ -245,6 +248,5 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     }
   });
 
-  if (deps.includeVoice !== false) app.route("/", createVoiceApp(decaidUrl));
   return app;
 }

@@ -14,6 +14,7 @@ async function start(port?: string, only?: string) {
   vi.stubEnv("CREMA_VOICE_ONLY", only);
   vi.stubEnv("LLM_PROVIDERS", "mock");
   vi.stubEnv("GEMINI_API_KEY", key);
+  vi.stubEnv("CREMA_VOICE_PAIRING", "on");
   vi.stubEnv("CREMA_VOICE_TOKEN", token);
   const fake = await fixture();
   vi.stubEnv("DECAID_URL", fake.decaidUrl);

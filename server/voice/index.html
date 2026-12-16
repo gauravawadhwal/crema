@@ -78,19 +78,21 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
 <body>
 <audio id="player" preload="auto" hidden></audio>
 <header><b>crema</b><button id="sound" hidden>Mute</button><button class="plain" id="forget" hidden>Unpair</button></header>
-<main id="setup">
-  <form id="pair" class="stack panel">
+<main id="setup" data-pairing="{{pairing}}">
+  <form id="pair" class="stack panel" hidden>
     <span class="label">Ask Crema</span>
     <h1>Pair this phone</h1>
     <p>Discuss your shots and capture tasting notes. Enter the voice token from your Crema server.</p>
     <label for="token">Pairing token</label>
     <input type="password" autocomplete="off" autocapitalize="none" required id="token">
     <small>Use the pairing token only. Keep your Gemini API key on the server.</small>
-    <p id="privacy">Gemini receives recordings, questions and recent coffee records. With Gemini speech enabled, Google also receives answers for readout and the Latest summary when you tap Hear with Gemini. Google may review free-tier audio.</p>
+    <small id="privacy">Gemini receives recordings, questions and recent coffee records. With Gemini speech enabled, Google also receives answers for readout and the Latest summary when you tap Hear with Gemini. Google may review free-tier audio.</small>
     <p id="insecure" hidden>HTTP is unencrypted. Use typed questions only on a trusted network. The microphone needs HTTPS.</p>
-    <p role="alert" id="pairError" hidden></p>
     <button class="primary" id="connect">Pair for this tab</button>
   </form>
+  <p role="status" id="loading">Loading Ask Crema…</p>
+  <p role="alert" id="pairError" hidden></p>
+  <button id="retry" hidden>Try again</button>
 </main>
 <div id="workspace" hidden>
   <main>

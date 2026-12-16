@@ -25,7 +25,8 @@ function quota(limit: number) {
 /** Also usable in isolation behind Serve, without mounting the machine proxy. */
 export function createVoiceApp(decaidUrl?: string | null) {
   const app = new Hono();
-  const token = process.env.CREMA_VOICE_TOKEN?.trim();
+  const pairing = process.env.CREMA_VOICE_PAIRING === "on";
+  const token = pairing ? process.env.CREMA_VOICE_TOKEN?.trim() : undefined;
   const store = decaidUrl ? shotStore(decaidUrl) : null;
   const key = process.env.GEMINI_API_KEY;
   const gemini = new GeminiApiProvider(key, model, model);
@@ -34,7 +35,8 @@ export function createVoiceApp(decaidUrl?: string | null) {
   const speech = quota(10);
   let speaking = false;
   const reads = quota(30), turns = quota(10), edits = quota(10);
-  const html = asset("index.html"), script = asset("phone.js");
+  const html = asset("index.html").replace("{{pairing}}", pairing ? "on" : "off");
+  const script = asset("phone.js");
 
   app.get("/voice", c => {
     c.header("content-security-policy", "default-src 'none'; script-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self'; media-src blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
@@ -47,13 +49,24 @@ export function createVoiceApp(decaidUrl?: string | null) {
 
   app.use("/api/voice/*", async (c, next) => {
     c.header("cache-control", "no-store");
-    if (!token || token.length < 24 || !store || !gemini.configured) {
-      return c.json({ error: "Voice needs a pairing token, Decaid address and Gemini key on the server. See voice-setup.md." }, 503);
+    const site = c.req.header("sec-fetch-site");
+    const origin = c.req.header("origin");
+    // Serve terminates HTTPS but preserves the external Host, including :8443.
+    const host = (c.req.header("host") ?? new URL(c.req.url).host).toLowerCase();
+    if ((site !== undefined && site !== "same-origin" && site !== "none") ||
+        (origin !== undefined && origin !== "https://" + host && origin !== "http://" + host)) {
+      return c.json({ error: "Open Ask Crema on this server to use voice." }, 403);
     }
-    const expected = Buffer.from("Bearer " + token);
-    const actual = Buffer.from(c.req.header("authorization") ?? "");
-    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-      return c.json({ error: "Check your pairing token." }, 401);
+    if (!store || !gemini.configured) {
+      return c.json({ error: "Voice needs a Decaid address and Gemini key on the server. See voice-setup.md." }, 503);
+    }
+    if (pairing) {
+      if (!token || token.length < 24) return c.json({ error: "Set a voice pairing token of at least 24 characters on the server." }, 503);
+      const expected = Buffer.from("Bearer " + token);
+      const actual = Buffer.from(c.req.header("authorization") ?? "");
+      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+        return c.json({ error: "Check your pairing token." }, 401);
+      }
     }
     const allow = c.req.path.endsWith("/turn") ? turns : c.req.path.endsWith("/note") ? edits :
       c.req.path.endsWith("/speech") ? speech : reads;

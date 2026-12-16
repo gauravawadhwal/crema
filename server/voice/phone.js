@@ -10,7 +10,8 @@ const message = (id, text = "") => {
   byId(id).hidden = !text;
 };
 const storageKey = "crema:voiceToken";
-let token = sessionStorage.getItem(storageKey);
+const pairing = byId("setup").dataset.pairing === "on";
+let token = pairing ? sessionStorage.getItem(storageKey) : null;
 let muted = localStorage.getItem("crema:voiceMuted") === "true";
 let latest = null, tasting = false, busy = false, polling = false, recording = null;
 let tags = [], historyTurns = [], draft = null, speech = null;
@@ -20,6 +21,9 @@ const clock = shot => new Date(shot.timestamp).toLocaleTimeString([], { hour: "2
 const date = shot => new Date(shot.timestamp).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " · " + clock(shot);
 const canRecord = typeof recordVoice === "function" && window.isSecureContext && navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext);
 byId("insecure").hidden = window.isSecureContext;
+byId("pair").hidden = !pairing;
+byId("loading").hidden = pairing;
+if (!pairing) byId("context").after(byId("privacy"), byId("insecure"));
 
 function unpair() {
   sessionStorage.removeItem(storageKey);
@@ -31,7 +35,8 @@ function unpair() {
 byId("forget").onclick = unpair;
 
 async function api(route, body, signal) {
-  const headers = { authorization: "Bearer " + token };
+  const headers = {};
+  if (token) headers.authorization = "Bearer " + token;
   if (typeof body === "string") headers["content-type"] = "application/json";
   let response;
   try {
@@ -403,15 +408,20 @@ async function refresh(initial = false) {
     byId("model").textContent = data.model;
     byId("latest").textContent = latest ? "Latest · " + clock(latest) : "No shots yet";
     if (initial) {
-      sessionStorage.setItem(storageKey, token);
+      if (pairing) sessionStorage.setItem(storageKey, token);
       byId("token").value = "";
       byId("setup").hidden = true;
-      byId("workspace").hidden = byId("sound").hidden = byId("forget").hidden = false;
+      byId("workspace").hidden = byId("sound").hidden = false;
+      byId("forget").hidden = !pairing;
       show(!!latest);
     } else if ((changed && (tasting || !historyTurns.length)) || (updated && tasting)) show(!!latest);
     else controls();
   } catch (err) {
     message(initial ? "pairError" : "offline", err.message);
+    if (initial && !pairing) {
+      byId("loading").hidden = true;
+      byId("retry").hidden = false;
+    }
   } finally { polling = false; }
 }
 byId("pair").onsubmit = async event => {
@@ -421,7 +431,8 @@ byId("pair").onsubmit = async event => {
   await refresh(true);
   byId("connect").disabled = false;
 };
-if (token) {
+byId("retry").onclick = () => location.reload();
+if (!pairing || token) {
   byId("connect").disabled = true;
   refresh(true).finally(() => { byId("connect").disabled = false; });
 }

@@ -4,7 +4,8 @@ import { ProviderChain } from "../server/llm/index.js";
 import { createVoiceApp } from "../server/voice/app.js";
 import { answer, fixture, key, pcm, token, transcript } from "./voice-fixture.js";
 
-const headers = { authorization: "Bearer " + token };
+const headers = { host: "crema.test:8443", origin: "https://crema.test:8443", "sec-fetch-site": "same-origin" };
+const authorization = "Bearer " + token;
 const deps = { llm: new ProviderChain(["mock"]), decaidUrl: "" };
 let app: ReturnType<typeof createApp>, f: Awaited<ReturnType<typeof fixture>>;
 
@@ -14,6 +15,7 @@ beforeEach(async () => {
   vi.stubEnv("CREMA_VOICE_TTS", undefined);
   vi.stubEnv("CREMA_TTS_VOICE", undefined);
   vi.stubEnv("GEMINI_API_KEY", key);
+  vi.stubEnv("CREMA_VOICE_PAIRING", undefined);
   vi.stubEnv("CREMA_VOICE_TOKEN", token);
   vi.stubGlobal("fetch", f.fetch);
   app = createApp(deps);
@@ -66,7 +68,41 @@ it("passes browser fetch metadata through to Decaid and keeps server calls metad
   expect(f.received.flatMap(h => Object.keys(h).filter(k => k.startsWith("sec-fetch-")))).toEqual([]);
 });
 
-it("pairs every data route before reads, writes or spending, and keeps both secrets server-side", async () => {
+it.each(["combined", "voice only"])("blocks other sites before any voice action on the %s listener", async mode => {
+  const listener = mode === "combined" ? createApp({ ...deps, corsOrigins: "*" }) : createVoiceApp(f.decaidUrl);
+  for (const bad of [
+    { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }, { "sec-fetch-site": "" },
+    { origin: "null" }, { origin: "" }, { origin: "https://crema.test" }, { origin: "https://other.test:8443" },
+    { origin: "http://localhost:3000", "x-forwarded-host": "localhost:3000" },
+  ]) {
+    const denied = { ...headers, ...bad };
+    const form = new FormData();
+    form.set("turn", JSON.stringify({ question: "Compare the last two shots", timeZone: "Australia/Sydney" }));
+    for (const [route, init] of [
+      ["latest", {}], ["turn", { method: "POST", body: form }],
+      ["note", { method: "POST", body: JSON.stringify(edit) }],
+      ["speech", { method: "POST", body: "{}" }], ["turn", { method: "OPTIONS" }],
+    ] as const) {
+      const res = await listener.request("/api/voice/" + route, { ...init, headers: denied });
+      expect(res.status).toBe(403);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    }
+  }
+  expect(f.requests).toEqual([]);
+  for (const allowed of [headers, { "sec-fetch-site": "none" }, { origin: "http://localhost" }, {}]) {
+    expect((await listener.request("/api/voice/latest", { headers: allowed })).status).toBe(200);
+  }
+});
+
+it("opens Ask Crema without a token even when a previous token is configured", async () => {
+  expect((await app.request("/api/voice/latest")).status).toBe(200);
+  vi.stubEnv("CREMA_VOICE_TOKEN", undefined);
+  expect((await createApp(deps).request("/api/voice/latest")).status).toBe(200);
+});
+
+it("requires a token on every route only when pairing is enabled and keeps both secrets server-side", async () => {
+  vi.stubEnv("CREMA_VOICE_PAIRING", "on");
+  app = createApp(deps);
   for (const path of ["/voice", "/voice/phone.js", "/voice/audio.js", "/api/config"]) {
     const res = await app.request(path);
     expect(res.status).toBe(200);
@@ -75,13 +111,17 @@ it("pairs every data route before reads, writes or spending, and keeps both secr
     expect(body).not.toContain(token);
   }
   for (const [route, method] of [["latest", "GET"], ["turn", "POST"], ["note", "POST"], ["speech", "POST"]]) {
-    for (const authorization of ["", headers.authorization + "x"]) {
-      expect((await app.request("/api/voice/" + route, { method, headers: { authorization } })).status).toBe(401);
+    for (const wrong of ["", authorization + "x"]) {
+      expect((await app.request("/api/voice/" + route, { method, headers: { authorization: wrong } })).status).toBe(401);
     }
   }
-  vi.stubEnv("CREMA_VOICE_TOKEN", "");
-  expect((await createApp(deps).request("/api/voice/latest", { headers })).status).toBe(503);
+  expect((await app.request("/api/voice/latest", { headers: { authorization, "sec-fetch-site": "cross-site" } })).status).toBe(403);
+  for (const invalid of ["", "too short"]) {
+    vi.stubEnv("CREMA_VOICE_TOKEN", invalid);
+    expect((await createApp(deps).request("/api/voice/latest", { headers })).status).toBe(503);
+  }
   expect(f.requests).toEqual([]);
+  expect((await app.request("/api/voice/latest", { headers: { ...headers, authorization } })).status).toBe(200);
 });
 
 it("serves the optional voice-only app without the proxy, unpaired transcription or skin", async () => {

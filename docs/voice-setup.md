@@ -2,22 +2,26 @@
 
 Open `/voice` on the **Crema server** in a regular Safari tab. The tablet skin and offline demo work independently. No Bluetooth button, background listening or machine controls are involved.
 
-## Before pairing
+## Before you start
 
-- The server needs the existing `GEMINI_API_KEY`, a reachable `DECAID_URL` and a new, separate `CREMA_VOICE_TOKEN`. Keep the Gemini key on the server. The voice routes stay unavailable if any of these are missing or the trimmed token is shorter than 24 characters.
+- The server needs the existing `GEMINI_API_KEY` and a reachable `DECAID_URL`. Keep the Gemini key on the server.
+- **Pairing is off by default, even if a previous installation has `CREMA_VOICE_TOKEN` set.** Anyone who can reach the listener can read recent shots, make billable Gemini calls and save notes. Keep it on a trusted private network or restrict the voice listener to trusted devices with Tailscale. To keep requiring a token after upgrading, set `CREMA_VOICE_PAIRING=on` before restarting.
 - **The key’s billing tier is unverified. Google may review free-tier audio**, other inputs and outputs. Check the key’s project and billing status in Google AI Studio before use. Avoid sensitive information. See [Gemini API terms](https://ai.google.dev/gemini-api/terms) and [pricing](https://ai.google.dev/gemini-api/docs/pricing).
 - The server pins [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) (`gemini-3.1-flash-lite`) for both speech recognition and answers. Each typed question uses one API call. A recording adds one transcription call. There is no CLI fallback or web search. Turning AI off in Crema Settings blocks these calls.
 - Gemini receives short clips with spelling hints, or typed text, and answers from up to 12 recent shots with sampled readings, saved review highlights, tasting notes, open coffee records, active grinder and up to four past turns. By default the browser reads replies aloud using its selected voice. The browser decides whether that voice runs on the device. The Crema server doesn’t save audio or conversations. Confirmed notes live in Decaid.
-- A LAN HTTP page supports typing. **HTTP exposes the pairing token and data in transit**. Use only on a trusted private network. For [microphone access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia), use HTTPS on the phone. Localhost is the development exception on the same device.
+- A LAN HTTP page supports typing. **HTTP exposes data and any pairing token in transit**. Use only on a trusted private network. For [microphone access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia), use HTTPS on the phone. Localhost is the development exception on the same device.
 
 ## Configure the server
 
 1. Use a build containing both the new server and matching skin. Update any read-only skin mount too, including `voice-audio.js`. A skin-only update won’t install the server routes.
-2. Generate a random pairing secret privately on the NAS with `openssl rand -hex 32`. Set `CREMA_VOICE_TOKEN` to the result in the server’s private environment file. Keep it out of URLs, logs, screenshots and version control. Leave the existing Gemini key and Decaid address in place.
-3. For LAN typing, leave `CREMA_VOICE_PORT` and `CREMA_VOICE_ONLY` unset. From the project directory run `docker compose up -d --build crema`. Open `http://<nas>:8787/voice`. For private HTTPS, use the steps below instead.
-4. Enter the **voice token** and tap **Pair for this tab**. The page sends it as a bearer token and keeps it in tab session storage. **Unpair** clears it from that tab. To revoke all pairings, rotate the token and recreate the service.
+2. For LAN typing, leave `CREMA_VOICE_PORT` and `CREMA_VOICE_ONLY` unset. From the project directory run `docker compose up -d --build crema`. Open `http://<nas>:8787/voice`. For private HTTPS, use the steps below instead.
+3. The page opens directly to the latest shot or the question box. The voice API rejects requests when `Sec-Fetch-Site` is present and differs from `same-origin` or `none`, or when `Origin` is present and its host and port differ from the request’s Host. These checks apply even when the main server allows other origins. Clients can omit both headers, so network access still matters.
 
-Pairing protects only `/api/voice/*`. The normal Crema server has other AI routes and a machine-control proxy. Keep it on a trusted network.
+## Optional pairing
+
+For an extra check on `/api/voice/*`, set `CREMA_VOICE_PAIRING=on` and `CREMA_VOICE_TOKEN` in the server’s private environment file and recreate the service. Generate a separate secret privately with `openssl rand -hex 32`. Keep it out of URLs, logs, screenshots and version control. Pairing mode disables the voice API if the trimmed token is missing or shorter than 24 characters.
+
+Enter the **voice token** and tap **Pair for this tab**. The page sends a bearer token and keeps it in tab session storage. **Unpair** clears it from that tab. To revoke all pairings, rotate the token and recreate the service. Pairing covers only the voice API. The normal Crema server also has other AI routes and a machine-control proxy.
 
 ## Optional Gemini speech
 
@@ -25,11 +29,11 @@ Leave `CREMA_VOICE_TTS` unset for browser speech. Before enabling cloud speech, 
 
 - [Gemini 3.8 Flash TTS](https://aistudio.google.com/docs/speech-generation#single-speaker) (`gemini-3.8-flash-tts`) generates a WAV that Safari plays as media. The default voice is Sulafat. Set `CREMA_TTS_VOICE` to another [prebuilt voice](https://aistudio.google.com/docs/speech-generation#voices) such as `Achird` to change it. The delivery style is set once in `server/voice/speech.ts`.
 - Each new reading sends the answer text to Google in an extra, potentially billable call. **Hear with Gemini** sends only the saved headline or measured sentence and “How did it taste?” The speech call expands units and decimals, omits conversation history and uses [`store: false`](https://aistudio.google.com/docs/interactions-overview#data-storage-retention). Check Google’s data policies separately. AI off blocks new Gemini calls.
-- Paired `POST /api/voice/speech` accepts only signed answers and Latest prompts of 1–600 characters without inline voice tags. Signatures expire after 30 minutes or on server restart. Hear with Gemini re-reads the latest shot and takes a fresh approval when you tap, and an expired answer asks you to ask again instead of switching to the browser voice. The tab keeps only the current clip in memory for replay. Text, citations and the tasting editor work while audio loads. If synthesis or decoding fails before playback, Crema tries the browser voice once.
+- `POST /api/voice/speech` accepts only signed answers and Latest prompts of 1–600 characters without inline voice tags. Signatures expire after 30 minutes or on server restart. Hear with Gemini re-reads the latest shot and takes a fresh approval when you tap, and an expired answer asks you to ask again instead of switching to the browser voice. The tab keeps only the current clip in memory for replay. Text, citations and the tasting editor work while audio loads. If synthesis or decoding fails before playback, Crema tries the browser voice once.
 
 ## Optional private HTTPS with Tailscale Serve
 
-One Crema container runs one server process. Setting `CREMA_VOICE_PORT` **moves** the page, its scripts and the paired API off the main port. The second listener serves only Ask Crema. Both listeners use `HOST`. Choose a decimal port from 1 to 65535 different from `PORT` (default 8787). Legacy `CREMA_VOICE_ONLY=1` still serves only voice on `PORT`. Combining it with `CREMA_VOICE_PORT` stops startup.
+One Crema container runs one server process. Setting `CREMA_VOICE_PORT` **moves** the page, its scripts and the voice API off the main port. The second listener serves only Ask Crema. Both listeners use `HOST`. Choose a decimal port from 1 to 65535 different from `PORT` (default 8787). Legacy `CREMA_VOICE_ONLY=1` still serves only voice on `PORT`. Combining it with `CREMA_VOICE_PORT` stops startup.
 
 These are manual owner steps for a NAS running Docker and Tailscale on the same host. Leave voice on the LAN port until ready to switch.
 
@@ -55,7 +59,7 @@ These are manual owner steps for a NAS running Docker and Tailscale on the same 
    done
    ```
 
-   Expect `127.0.0.1:8788`, then **200, 200, 200, 401, 404, 404, 404** on loopback and **200, 404, 404** on the LAN port. From another device on the same LAN, `curl --connect-timeout 5 "http://<nas>:8788/voice"` must fail to connect. Stop if any check differs.
+   Expect `127.0.0.1:8788`, then **200, 200, 200, 200, 404, 404, 404** on loopback and **200, 404, 404** on the LAN port. With pairing enabled, the fourth loopback response (`/api/voice/latest`) should be **401** instead. From another device on the same LAN, `curl --connect-timeout 5 "http://<nas>:8788/voice"` must fail to connect. Stop if any check differs.
 4. Use a current Tailscale client on the NAS ([Serve syntax changed in 1.52](https://tailscale.com/docs/reference/tailscale-cli/serve)). Sign the NAS and iPhone into the same tailnet. Restrict TCP 8443 on the NAS to intended devices or users, checking existing broad grants too. Enable MagicDNS and [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) under **DNS**. The NAS DNS name will appear in public certificate transparency logs.
 5. Check `tailscale serve status` and that 8443 is free. Leave 443 alone. Forward only the loopback voice port. Never forward 8787 or enable Funnel.
 
@@ -64,7 +68,7 @@ These are manual owner steps for a NAS running Docker and Tailscale on the same 
    tailscale serve status
    ```
 
-6. Follow any authorization link. On an allowed device, repeat the loopback route checks using the HTTPS origin printed by Serve, including `:8443`. Expect the same responses and a trusted certificate. Check that a denied peer cannot connect. On the iPhone, connect Tailscale, open `https://<nas>.<tailnet>.ts.net:8443/voice` in Safari and pair again. Tap **Ask Crema** then **Push to talk**. Allow microphone access. If denied, check Safari’s page menu → Website Settings → Microphone and reload.
+6. Follow any authorization link. On an allowed device, repeat the loopback route checks using the HTTPS origin printed by Serve, including `:8443`. Expect the same responses and a trusted certificate. Check that a denied peer cannot connect. On the iPhone, connect Tailscale, open `https://<nas>.<tailnet>.ts.net:8443/voice` in Safari. Pair only if enabled. Tap **Ask Crema** then **Push to talk**. Allow microphone access. If denied, check Safari’s page menu → Website Settings → Microphone and reload.
 7. To undo, turn off this mapping first. Remove the extra port mapping and `CREMA_VOICE_PORT`, then recreate the service to restore LAN typing.
 
    ```sh
