@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { z, ZodError } from "zod";
+import { requestDecaid } from "./decaid.js";
 import { identifyWithProvider, isRoasterSite } from "./identify.js";
 import { cacheImage, fetchProductPhoto, readCachedImage } from "./images.js";
 import type { ProviderChain } from "./llm/index.js";
@@ -225,12 +226,20 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
   /** Same-origin proxy to Decaid's REST API, for the phone app served from here. */
   app.all("/decaid/*", async (c) => {
     if (!decaidUrl) return c.json({ error: "DECAID_URL isn't set on the Crema server" }, 503);
-    const target = new URL(c.req.path.replace(/^\/decaid/, "") + (new URL(c.req.url).search || ""), decaidUrl);
-    const init: RequestInit = { method: c.req.method, headers: { "content-type": c.req.header("content-type") ?? "application/json" } };
-    if (!["GET", "HEAD"].includes(c.req.method)) init.body = await c.req.arrayBuffer();
+    const target = new URL(decaidUrl);
+    target.pathname = c.req.path.slice("/decaid".length);
+    target.search = new URL(c.req.url).search;
+    const headers: Record<string, string> = { "content-type": c.req.header("content-type") ?? "application/json" };
+    // Decaid checks the caller's fetch metadata to reject cross-site requests.
+    for (const [name, value] of c.req.raw.headers) {
+      if (name.startsWith("sec-fetch-")) headers[name] = value;
+    }
+    const method = c.req.method;
+    const body = ["GET", "HEAD"].includes(method) ? undefined : Buffer.from(await c.req.arrayBuffer());
     try {
-      const res = await fetch(target, init);
-      return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json" } });
+      return await requestDecaid(target, {
+        method, headers, body, signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(30_000)]),
+      });
     } catch (e) {
       return c.json({ error: `Couldn't reach the machine: ${(e as Error).message}` }, 502);
     }

@@ -50,41 +50,65 @@ function spokenWords(text: string) {
 }
 
 // Both the recorder and unary Gemini speech use mono little-endian PCM16 WAV.
+function wavProblem(wav: Buffer, rate: number, seconds: number, allowC2pa: boolean) {
+  if (wav.length <= 44 || wav.length > rate * 2 * seconds + 44 || wav.length % 2) return "WAV size";
+  if (wav.toString("latin1", 0, 4) !== "RIFF" || wav.readUInt32LE(4) !== wav.length - 8 ||
+      wav.toString("latin1", 8, 16) !== "WAVEfmt " || wav.readUInt32LE(16) !== 16) return "RIFF header";
+  if (wav.readUInt16LE(20) !== 1 || wav.readUInt16LE(22) !== 1 || wav.readUInt32LE(24) !== rate ||
+      wav.readUInt32LE(28) !== rate * 2 || wav.readUInt16LE(32) !== 2 || wav.readUInt16LE(34) !== 16) return "PCM format";
+  const bytes = wav.readUInt32LE(40);
+  if (wav.toString("latin1", 36, 40) !== "data" || !bytes || bytes % 2 || 44 + bytes > wav.length) return "PCM data";
+  const end = 44 + bytes;
+  if (end === wav.length) return null;
+  // Gemini appends a provenance chunk after the samples. Preserve it verbatim.
+  if (!allowC2pa || end + 8 >= wav.length || wav.toString("latin1", end, end + 4) !== "C2PA") return "trailing chunk";
+  const size = wav.readUInt32LE(end + 4);
+  return end + 8 + size + size % 2 === wav.length ? null : "C2PA size";
+}
+
 export function validWav(wav: Buffer, rate: number, seconds: number) {
-  return wav.length > 44 && wav.length <= rate * 2 * seconds + 44 && wav.length % 2 === 0 &&
-    wav.toString("latin1", 0, 4) === "RIFF" && wav.readUInt32LE(4) === wav.length - 8 &&
-    wav.toString("latin1", 8, 16) === "WAVEfmt " && wav.readUInt32LE(16) === 16 &&
-    wav.readUInt16LE(20) === 1 && wav.readUInt16LE(22) === 1 && wav.readUInt32LE(24) === rate &&
-    wav.readUInt32LE(28) === rate * 2 && wav.readUInt16LE(32) === 2 && wav.readUInt16LE(34) === 16 &&
-    wav.toString("latin1", 36, 40) === "data" && wav.readUInt32LE(40) === wav.length - 44;
+  return wavProblem(wav, rate, seconds, false) === null;
+}
+
+// Only fixed categories reach logs. Provider text, payloads and parser errors can contain private data.
+function rejectSpeech(reason: string): never {
+  console.warn("Gemini speech rejected", reason);
+  throw new Error("Invalid speech");
 }
 
 const Interaction = z.object({
   steps: z.array(z.object({
     type: z.string(),
-    content: z.array(z.object({ type: z.string(), data: z.string().optional() })).optional(),
+    content: z.array(z.object({ type: z.string(), mime_type: z.string().optional(), data: z.string().optional() })).optional(),
   })),
 });
 
 async function readAudio(response: Response) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    throw new Error("Speech unavailable");
+    rejectSpeech("upstream response");
   }
   // Bound the whole decoded HTTP body, including base64 and JSON, even without Content-Length.
   const chunks: Uint8Array[] = [];
   let length = 0;
   for await (const chunk of response.body) {
     length += chunk.length;
-    if (length > 8_000_000) throw new Error("Speech response too large");
+    if (length > 8_000_000) rejectSpeech("response too large");
     chunks.push(chunk);
   }
-  const { steps } = Interaction.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-  const data = steps.filter(s => s.type === "model_output").flatMap(s => s.content ?? [])
-    .findLast(part => part.type === "audio")?.data;
-  if (!data) throw new Error("Missing speech");
-  const wav = Buffer.from(data, "base64");
-  if (!validWav(wav, 24_000, 120) || wav.toString("base64") !== data) throw new Error("Invalid speech");
+  let payload: unknown;
+  try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { rejectSpeech("invalid JSON"); }
+  const parsed = Interaction.safeParse(payload);
+  if (!parsed.success) rejectSpeech("interaction shape");
+  const audio = parsed.data.steps.filter(s => s.type === "model_output").flatMap(s => s.content ?? [])
+    .findLast(part => part.type === "audio");
+  if (!audio?.data) rejectSpeech("missing audio");
+  if (audio.mime_type !== undefined && audio.mime_type !== "audio/wav") rejectSpeech("MIME type");
+  const wav = Buffer.from(audio.data, "base64");
+  if (wav.toString("base64") !== audio.data) rejectSpeech("base64");
+  const problem = wavProblem(wav, 24_000, 120, true);
+  if (problem) rejectSpeech(problem);
   return wav;
 }
 

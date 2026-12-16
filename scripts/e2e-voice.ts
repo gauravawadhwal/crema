@@ -5,13 +5,14 @@ import { serve } from "@hono/node-server";
 import { chromium } from "playwright";
 import { createApp } from "../server/app.js";
 import { ProviderChain } from "../server/llm/index.js";
-import { answer, decaidUrl, fixture, key, token, transcript } from "../test/voice-fixture.js";
+import { answer, fixture, key, token, transcript } from "../test/voice-fixture.js";
 
 const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
 process.env.GEMINI_API_KEY = key;
 process.env.CREMA_VOICE_TOKEN = token;
-const f = fixture();
+const f = await fixture();
+const { decaidUrl } = f;
 globalThis.fetch = f.fetch as typeof fetch;
 delete process.env.CREMA_VOICE_TTS;
 let app = createApp({ llm: new ProviderChain(["mock"]), decaidUrl });
@@ -457,4 +458,5 @@ try {
 } finally {
   await browser.close();
   server.close();
+  f.close();
 }

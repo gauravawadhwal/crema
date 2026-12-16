@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { requestDecaid } from "../decaid.js";
 import type { AppSettings } from "../shared/defaults.js";
 import { formatReviewSource } from "../control/review-source.js";
 import { isEspresso } from "../control/shot.js";
@@ -101,9 +102,12 @@ export function shotStore(url: string) {
   const base = url.replace(/\/+$/, "") + "/api/v1";
   async function get(path: string, optional = false, signal?: AbortSignal) {
     const timeout = AbortSignal.timeout(8000);
-    const res = await fetch(base + path, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error" });
-    if (optional && res.status === 404) return null;
-    if (!res.ok) throw new Error("Decaid read failed");
+    const res = await requestDecaid(new URL(base + path), { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    if (!res.ok) {
+      await res.body?.cancel();
+      if (optional && res.status === 404) return null;
+      throw new Error("Decaid read failed");
+    }
     return res.json();
   }
   async function shot(id: string) {
@@ -138,8 +142,8 @@ export function shotStore(url: string) {
       espressoNotes: after.text,
       extras: { ...extras, crema: { ...extras.crema, tasteTags: after.tags } },
     };
-    const res = await fetch(base + "/shots/" + encodeURIComponent(id), {
-      method: "PUT", redirect: "error", signal: AbortSignal.timeout(8000),
+    const res = await requestDecaid(new URL(base + "/shots/" + encodeURIComponent(id)), {
+      method: "PUT", signal: AbortSignal.timeout(8000),
       headers: { "content-type": "application/json" }, body: JSON.stringify({ annotations }),
     });
     await res.body?.cancel();
