@@ -268,7 +268,7 @@ it.each([6500, 121_000])("stops on a missing heartbeat or the absolute time cap 
   expect(fromServer.at(-1).reason).toContain(elapsed > 120_000 ? "limit" : "connection");
 });
 
-it.each([undefined, "tail"])("ends on silence despite pings, empty audio and an earlier caption (%s)", async text => {
+it.each([undefined, "tail"])("ends on silence despite pings, stale keeps, empty audio and a caption (%s)", async text => {
   const now = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   const ws = await begin();
@@ -280,6 +280,7 @@ it.each([undefined, "tail"])("ends on silence despite pings, empty audio and an 
   for (let n = 1; n <= 10; n++) {
     clock.mockReturnValue(now + n * 3100);
     if (n === 10) break;
+    if (n < 7) ws.send("keep");
     ws.send("ping");
     ws.send(Buffer.alloc(640));
     await vi.waitFor(() => expect(fromServer.filter(m => m.type === "pong")).toHaveLength(n), { interval: 10 });
@@ -289,6 +290,15 @@ it.each([undefined, "tail"])("ends on silence despite pings, empty audio and an 
   await closed;
   expect(fromServer.some(m => m.type === "idle")).toBe(true);
   expect(fromServer.at(-1).reason).toContain("silence");
+});
+
+it("reports the time cap when a microphone frame reaches it first", async () => {
+  const advance = skewedClock();
+  const ws = await begin();
+  advance(121_000);
+  ws.send(Buffer.alloc(640));
+  await once(ws, "close");
+  expect(fromServer.at(-1).reason).toContain("limit");
 });
 
 it("closes the provider connection on invalid audio format", async () => {

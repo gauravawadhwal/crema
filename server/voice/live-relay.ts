@@ -197,12 +197,13 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
   phone.on("message", (data, binary) => {
     if (signal.aborted || finishing) return;
     const now = Date.now();
-    if (!ready || now >= deadline || now - heartbeat >= 6000 || now - validated >= 5000) return end(failed);
+    if (ready && now >= deadline) return end(limited);
+    if (!ready || now - heartbeat >= 6000 || now - validated >= 5000) return end(failed);
     if (!binary) {
       const control = data.toString();
       if (control === "ping") { heartbeat = now; send({ type: "pong" }); }
-      else if (control === "keep" && warning) touch();
-      else end(failed);
+      else if (control !== "keep") end(failed);
+      else if (warning) touch();
       return;
     }
     // One 20 ms 16 kHz PCM16 mono packet. Permit short scheduling bursts only.
