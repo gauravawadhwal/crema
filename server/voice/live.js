@@ -4,9 +4,10 @@ liveVoice = (() => {
   const panel = byId("live-panel"), status = byId("live-status"), meter = byId("live-meter");
   const start = byId("start-live"), pause = byId("live-pause"), end = byId("live-end");
   const use = byId("live-note"), keep = byId("live-keep"), stop = byId("live-stop"), replay = byId("live-replay");
-  const question = byId("live-input"), answer = byId("live-output"), records = byId("live-records");
+  const log = byId("live-log"), records = byId("live-records");
   const lost = "Live connection lost. Check the connection and try again.";
   let current = null, pinned = null, replaying = null, refreshLatest = false;
+  let lastReply = null, drafted = "", heard = "";
   function stopReplay() {
     if (!replaying) return;
     const audio = replaying;
@@ -14,7 +15,12 @@ liveVoice = (() => {
     audio.pause();
     URL.revokeObjectURL(audio.src);
     audioSession("auto");
-    replay.hidden = true;
+    offerReplay();
+  }
+  function offerReplay() {
+    replay.hidden = muted || !lastReply;
+    replay.textContent = replaying ? "Stop audio" : !current ? "Play answer" :
+      quiet() ? "End and play answer" : "Can’t hear? End and play answer";
   }
   function flush(s) {
     for (const node of s.sources) {
@@ -34,14 +40,13 @@ liveVoice = (() => {
       if (!eligible(false)) close(s.finish);
       return;
     }
+    offerReplay();
     if (!s?.ready) return;
     audioSession("play-and-record");
     if ((muted || quiet()) && s.sources.size) {
       flush(s);
       s.silent = true;
     }
-    replay.textContent = quiet() ? "End and play answer" : "Can’t hear? End and play answer";
-    replay.hidden = muted || !s.clip;
     byId("live-hint").textContent = muted ? "Replies muted · captions on" :
       quiet() ? "Quiet hours · captions on" : "Speak to interrupt. Pause the mic before grinding.";
   }
@@ -64,12 +69,11 @@ liveVoice = (() => {
     flush(s);
     releaseMic(s);
     s.context?.close().catch(() => {});
-    s.chunks = [];
-    s.clip = null;
     audioSession("auto");
     status.textContent = reason;
     byId("live-hint").textContent = "Mic off. A new conversation starts fresh.";
-    meter.hidden = stop.hidden = replay.hidden = keep.hidden = true;
+    meter.hidden = stop.hidden = keep.hidden = true;
+    offerReplay();
     pause.hidden = !retry;
     pause.textContent = retry;
     end.textContent = "Back to push to talk";
@@ -107,19 +111,31 @@ liveVoice = (() => {
     if (s.finish) return close(s.finish);
     if (keep.hidden) status.textContent = "Listening · mic on";
   }
+  function words() { return [drafted, heard].map(t => t.trim()).filter(Boolean).join(" "); }
   function offerNote() {
-    use.textContent = question.textContent.trim() ? "Use as tasting" : "Type a tasting note";
+    use.textContent = words() ? "Use as tasting" : "Type a tasting note";
     use.hidden = !pinned;
   }
-  function beginTurn(s) {
+  function beginReply(s) {
     if (!s.complete) return;
-    if (s.sources.size) flush(s);
     s.complete = s.silent = false;
-    s.chunks = [];
-    s.clip = null;
-    replay.hidden = use.hidden = true;
-    question.hidden = byId("live-answer").hidden = byId("live-cut").hidden = true;
-    question.textContent = answer.textContent = "";
+    use.hidden = true;
+  }
+  function caption(from, text) {
+    let entry = log.lastElementChild;
+    if (entry?.dataset.from !== from) {
+      entry = element(from === "you" ? "p" : "section");
+      entry.dataset.from = from;
+      entry.className = from === "you" ? "said" : "reply panel stack";
+      if (from === "crema") {
+        const label = element("span", "Crema · Gemini Live");
+        label.className = "label";
+        entry.append(label, element("p"));
+      }
+      log.append(entry);
+    }
+    (from === "you" ? entry : entry.querySelector("p")).textContent += text;
+    entry.scrollIntoView({ block: "nearest" });
   }
   function play(s, data) {
     if (!data.byteLength || data.byteLength % 2) return close(lost);
@@ -149,7 +165,7 @@ liveVoice = (() => {
   }
   function incoming(s, data) {
     if (data instanceof ArrayBuffer) {
-      beginTurn(s);
+      beginReply(s);
       play(s, data);
       return;
     }
@@ -183,20 +199,28 @@ liveVoice = (() => {
     keep.hidden = true;
     if (m.type === "interrupted") {
       flush(s);
-      s.clip = null;
-      replay.hidden = true;
       s.chunks = [];
-      byId("live-cut").hidden = false;
+      heard = "";
+      const cut = [...log.children].findLast(e => e.dataset.from === "crema" && !e.dataset.done);
+      if (cut) {
+        cut.append(element("small", "Reply interrupted"));
+        cut.dataset.from = "cut";
+      }
       listening(s);
     } else if (m.type === "turn") {
       s.complete = true;
+      const last = log.lastElementChild;
+      if (last?.dataset.from === "you") last.dataset.from = "asked";
+      for (const entry of log.children) entry.dataset.done = "true";
       if (!m.interrupted) {
+        drafted = heard;
+        heard = "";
         offerNote();
         if (s.chunks.length) {
           const full = new Float32Array(s.chunks.reduce((n, a) => n + a.length, 0));
           let at = 0;
           for (const chunk of s.chunks) { full.set(chunk, at); at += chunk.length; }
-          s.clip = encodeWav(full, 24000);
+          lastReply = encodeWav(full, 24000);
           s.chunks = [];
         }
       }
@@ -211,23 +235,17 @@ liveVoice = (() => {
       }
       update();
       listening(s);
-    } else if (m.late) {
-      const input = m.type === "input";
-      (input ? question : byId("live-answer")).hidden = false;
-      (input ? question : answer).textContent += m.text;
-      if (input && s.complete) offerNote();
+    } else if (m.type === "input") {
+      heard += m.text;
+      caption("you", m.text);
+      if (!use.hidden) offerNote();
+      listening(s);
+    } else if (m.type === "output") {
+      caption("crema", m.text);
     } else {
-      beginTurn(s);
-      if (m.type === "input") {
-        question.hidden = false;
-        question.textContent += m.text;
-        status.textContent = "Listening · mic on";
-      } else if (m.type === "output") {
-        byId("live-answer").hidden = false;
-        answer.textContent += m.text;
-      } else if (m.type === "checking") {
-        status.textContent = "Checking records · mic on";
-      } else if (m.type === "records") cards(m.cards, m.coffees);
+      beginReply(s);
+      if (m.type === "checking") status.textContent = "Checking records · mic on";
+      else if (m.type === "records") cards(m.cards, m.coffees);
     }
   }
   function microphone(s, data) {
@@ -253,6 +271,8 @@ liveVoice = (() => {
     releaseClip();
     const s = current = { abort: new AbortController(), sources: new Set(), chunks: [], loud: 0, complete: true };
     pinned = latest;
+    lastReply = null;
+    drafted = heard = "";
     controls(true);
     byId("workspace").classList.add("live");
     panel.hidden = false;
@@ -260,8 +280,7 @@ liveVoice = (() => {
     status.textContent = "Connecting · audio stays here";
     byId("live-hint").textContent = "Allow microphone access in Safari to speak.";
     pause.hidden = meter.hidden = use.hidden = keep.hidden = stop.hidden = replay.hidden = true;
-    question.hidden = byId("live-answer").hidden = true;
-    question.textContent = answer.textContent = "";
+    log.replaceChildren();
     end.textContent = "Cancel";
     meter.value = 0;
     cards();
@@ -339,21 +358,25 @@ liveVoice = (() => {
   };
   use.onclick = () => {
     if (!pinned) return;
-    const text = question.textContent.trim();
+    const text = words();
     back();
     confirmNote(pinned, text, []);
   };
   replay.onclick = () => {
     if (replaying) { stopReplay(); return; }
-    if (!current?.clip || !eligible(true)) return;
-    const audio = replaying = new Audio(URL.createObjectURL(current.clip));
+    if (!lastReply || !eligible(true)) return;
     close("Live ended. Check volume, Silent Mode and audio output.");
-    replay.hidden = false;
-    replay.textContent = "Stop audio";
+    const audio = replaying = new Audio(URL.createObjectURL(lastReply));
+    offerReplay();
     audioSession("playback");
     audio.onended = audio.onerror = () => { if (audio === replaying) stopReplay(); };
     audio.play().catch(() => { if (audio === replaying) stopReplay(); });
   };
   update();
-  return { update, suspend() { stopReplay(); close("Live ended. Start again when ready.", "Start again"); } };
+  return { update, suspend() {
+    lastReply = null;
+    stopReplay();
+    close("Live ended. Start again when ready.", "Start again");
+    offerReplay();
+  } };
 })();

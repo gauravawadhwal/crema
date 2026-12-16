@@ -268,11 +268,15 @@ it.each([6500, 121_000])("stops on a missing heartbeat or the absolute time cap 
   expect(fromServer.at(-1).reason).toContain(elapsed > 120_000 ? "limit" : "connection");
 });
 
-it("does not count automatic pings or empty audio as user activity", async () => {
+it.each([undefined, "tail"])("ends on silence despite pings, empty audio and an earlier caption (%s)", async text => {
   const now = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   const ws = await begin();
   const closed = once(ws, "close");
+  if (text) {
+    send({ serverContent: { inputTranscription: { text } } });
+    await vi.waitFor(() => expect(fromServer.some(m => m.type === "input")).toBe(true));
+  }
   for (let n = 1; n <= 10; n++) {
     clock.mockReturnValue(now + n * 3100);
     if (n === 10) break;
@@ -344,37 +348,27 @@ it("says whether the pinned shot has a recorded batch", () => {
   expect(read("b1")).toMatchObject({ data: { records: [], batchRecorded: true } });
 });
 
-it("keeps barge-in words for the next turn and attributes trailing captions by what the phone heard", async () => {
-  const advance = skewedClock();
+it("forwards every caption in order and credits barge-in words to the next turn", async () => {
   const ws = await begin();
   const said = (text: string) => ({ serverContent: { inputTranscription: { text } } });
   const replied = (text: string) => ({ serverContent: { outputTranscription: { text } } });
-  const seen = () => fromServer.filter(m => ["input", "output", "turn"].includes(m.type))
-    .map(m => m.type === "turn" ? "turn" : (m.late ? "late " : "") + m.type + ":" + m.text);
-  async function stream(level: number) {
-    const frame = Buffer.alloc(640), heard = fromPhone.length;
-    for (let i = 0; i < 640; i += 2) frame.writeInt16LE(i % 4 ? -level : level, i);
-    for (let i = 0; i < 5; i++) ws.send(frame);
-    await vi.waitFor(() => expect(fromPhone.length).toBe(heard + 5));
-  }
+  const done = { serverContent: { turnComplete: true }, usageMetadata: usage };
   send({ serverContent: { inputTranscription: { text: "Compare" }, modelTurn } });
   send({ serverContent: { interrupted: true } });
-  send(said("not bitter, "));
-  send({ serverContent: { turnComplete: true }, usageMetadata: usage });
-  send(said("quite sweet"));
-  send({ serverContent: { turnComplete: true }, usageMetadata: usage });
-  await stream(20);
-  advance(1500);
-  send(said(" indeed"));
+  send(said("not bitter"));
+  send(done);
+  send(done);
   send(replied("Noted."));
-  await vi.waitFor(() => expect(seen()).toEqual([
-    "input:Compare", "turn", "input:not bitter, ", "input:quite sweet", "turn",
-    "late input: indeed", "late output:Noted.",
-  ]));
-  await stream(3000);
-  send(said("not sour"));
+  send(said("no"));
   send(replied("Right."));
-  await vi.waitFor(() => expect(seen().slice(-2)).toEqual(["input:not sour", "output:Right."]));
+  send(done);
+  await vi.waitFor(() => expect(fromServer.filter(m => m.type === "turn")).toHaveLength(3));
+  expect(fromServer.filter(m => ["input", "output", "turn"].includes(m.type))
+    .map(m => m.type === "turn" ? "turn" : m.type + ":" + m.text)).toEqual([
+    "input:Compare", "input:not bitter", "turn", "turn", "output:Noted.", "input:no", "output:Right.", "turn",
+  ]);
+  send(done);
+  await new Promise(resolve => setTimeout(resolve, 100));
   expect(ws.readyState).toBe(WebSocket.OPEN);
 });
 
@@ -390,7 +384,7 @@ it.each([true, false])("keeps fifth-turn trailing captions and finishes after th
   send({ serverContent: { inputTranscription: { text: "tail" }, outputTranscription: { text: "end" } } });
   await closed;
   expect(fromServer.slice(-4, -2)).toEqual([
-    { type: "input", text: "tail", late: true }, { type: "output", text: "end", late: true },
+    { type: "input", text: "tail" }, { type: "output", text: "end" },
   ]);
   expect(fromServer.at(-2)).toMatchObject({ type: "turn", finish: expect.stringContaining("limit") });
   expect(fromServer.at(-1)).toMatchObject({ type: "end" });

@@ -18,6 +18,9 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     timezoneId: "Australia/Sydney", colorScheme: "dark" });
   page.setDefaultTimeout(6000);
   const errors: string[] = [];
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
   page.on("pageerror", e => errors.push(e.message));
   const click = (id: string) => page.locator("#" + id).tap();
   const visible = (id: string) => page.locator("#" + id).waitFor();
@@ -27,9 +30,19 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
       [...document.querySelectorAll("button")].every(b => !b.offsetWidth || b.offsetHeight >= 44)), name);
     if (shots) await page.screenshot({ path: shots + "/" + name + ".png" });
   };
+  const again = async () => {
+    skew += 61_000; // Past the relay's three starts per minute.
+    await click("live-pause");
+    await state("Listening");
+  };
   let socket: WebSocketRoute, observed!: () => void;
   const microphone = new Promise<void>(resolve => { observed = resolve; });
   const emit = (type: string, extra: object = {}) => socket.send(JSON.stringify({ type, ...extra }));
+  const captions = () => page.locator("#live-log .said, #live-log .reply p").allTextContents();
+  const label = (id: string, text: string) => page.waitForFunction(([i, t]) => {
+    const e = document.getElementById(i)!;
+    return !e.hidden && e.textContent === t;
+  }, [id, text]);
   try {
     await page.route("**/*", async route => {
       const req = route.request(), url = new URL(req.url());
@@ -108,7 +121,7 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     await capture("live-speaking");
     emit("interrupted");
     emit("turn", { interrupted: true });
-    await visible("live-cut");
+    await page.locator("#live-log small").waitFor();
     assert(await page.evaluate(() => (window as any).stops > 0));
     assert(await page.isHidden("#live-note"));
     emit("input", { text: "Sweet peach, no bitterness." });
@@ -120,6 +133,9 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     assert(await released());
     await state("Live limit reached");
     assert.equal(await page.evaluate(() => (window as any).stops), 1, "Last answer should finish playing");
+    await label("live-replay", "Play answer");
+    assert.deepEqual(await captions(), ["How did those compare?", "The yield was the same…",
+      "Sweet peach, no bitterness.", "How was the finish?"]);
     await visible("live-note");
     await click("live-note");
     await visible("sheet");
@@ -142,37 +158,73 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     await click("start-live");
     await state("Listening");
     emit("output", { text: "Quiet test" });
-    socket!.send(Buffer.alloc(4800));
+    socket!.send(Buffer.alloc(96_000));
     emit("turn");
-    await visible("live-replay");
+    await label("live-replay", "End and play answer");
     assert(await page.isHidden("#live-stop"));
-    await visible("live-note");
-    assert.equal(await page.textContent("#live-note"), "Type a tasting note");
-    emit("input", { text: "Trailing words", late: true });
-    emit("output", { text: " continued", late: true });
-    await page.waitForFunction(() => document.getElementById("live-output")?.textContent === "Quiet test continued");
-    assert.equal(await page.textContent("#live-note"), "Use as tasting");
-    assert.equal(await page.textContent("#live-input"), "Trailing words");
-    assert(await page.isVisible("#live-replay"));
+    await label("live-note", "Type a tasting note");
+    emit("output", { text: " continued" });
+    emit("input", { text: "no" });
+    await label("live-note", "Use as tasting");
+    emit("output", { text: "Before audio" });
+    await page.waitForFunction(() => document.getElementById("live-log")?.textContent?.includes("Before audio"));
+    assert.deepEqual(await captions(), ["Quiet test continued", "no", "Before audio"]);
+    socket!.send(Buffer.alloc(4800));
+    emit("interrupted");
+    emit("turn", { interrupted: true });
+    await page.locator("#live-log small").waitFor();
+    socket!.send(Buffer.alloc(4800));
+    emit("interrupted");
+    emit("turn", { interrupted: true });
+    emit("input", { text: "still here" });
+    await page.waitForFunction(() => document.getElementById("live-log")?.textContent?.includes("still here"));
+    assert.equal(await page.locator("#live-log small").count(), 1, "A captionless cut marks no earlier reply");
     await click("sound");
     assert(await page.isHidden("#live-replay"));
     await click("sound");
     await click("live-pause");
     await state("paused");
     assert(await released());
-    await click("live-pause");
-    await state("Listening");
+    await label("live-replay", "Play answer");
+    await click("live-replay");
+    await label("live-replay", "Stop audio");
+    await click("live-replay");
+    await label("live-replay", "Play answer");
+    await again();
+    assert(await page.isHidden("#live-replay"), "A new start drops the earlier reply");
     assert(await page.isHidden("#live-note"), "No note button before a completed turn");
+    assert.deepEqual(await captions(), []);
+    socket!.send(Buffer.alloc(4800));
+    emit("interrupted");
+    emit("turn", { interrupted: true });
+    await click("live-pause");
+    await state("paused");
+    assert(await page.isHidden("#live-replay"), "A cut reply is never replayed");
+    await again();
+    socket!.send(Buffer.alloc(4800));
+    emit("turn");
+    await visible("live-replay");
     await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
     await state("Live ended");
     assert(await released());
-    assert(await page.isHidden("#live-note"), "No note button after an unfinished call ends");
-    await click("live-end");
+    assert(await page.isHidden("#live-replay"), "Leaving the page drops the reply");
+    await again();
+    emit("input", { text: "Sweet, but" });
+    emit("turn");
+    emit("input", { text: "not bitter" });
+    await page.waitForFunction(() => document.getElementById("live-log")?.textContent?.includes("not bitter"));
+    await click("live-note");
+    await visible("sheet");
+    assert.match(await page.inputValue("#note"), /Sweet, but not bitter$/);
+    await click("discard");
+    assert(await released());
     await visible("talk");
+    assert.equal(f.writes.length, 1);
     assert.equal(f.calls.length, 0);
     assert.deepEqual(errors, []);
     console.log("Live phone OK: mic frames, barge-in, two records, final playback, tap-only save, quiet hours, mute, pause, resume, pagehide, fallback.");
   } finally {
+    Date.now = realNow;
     await page.close();
     f.close();
   }
