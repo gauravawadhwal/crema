@@ -74,21 +74,19 @@ it("passes browser fetch metadata through to Decaid and keeps server calls metad
 
 it("keeps other websites off the machine proxy, including a no-preflight POST", async () => {
   const path = "/decaid/api/v1/shots/kenya2";
-  const open = createApp({ ...deps, corsOrigins: "https://panel.example.org" });
+  const open = createApp({ ...deps, corsOrigins: "*" });
   const post = (origin: string) => open.request(path, {
     method: "PUT", headers: { host: "192.168.1.20:8787", origin, "content-type": "text/plain" },
     body: JSON.stringify({ annotations: { espressoNotes: origin } }),
   });
-  for (const origin of ["http://evil.example", "http://192.168.1.99:3000", "http://localhost:3000", "null"]) {
+  for (const origin of ["http://evil.example", "http://192.168.1.99:3000", "http://localhost:3000", "https://panel.example.org", "null"]) {
     expect((await post(origin)).status).toBe(403);
   }
   expect(f.requests).toEqual([]);
-  for (const origin of ["http://192.168.1.20:8787", "https://panel.example.org"]) {
-    const res = await post(origin);
-    expect(res.status).toBe(200);
-    await res.text();
-  }
-  expect(f.writes.map(w => w.annotations.espressoNotes)).toEqual(["http://192.168.1.20:8787", "https://panel.example.org"]);
+  const res = await post("http://192.168.1.20:8787");
+  expect(res.status).toBe(200);
+  await res.text();
+  expect(f.writes.map(w => w.annotations.espressoNotes)).toEqual(["http://192.168.1.20:8787"]);
 });
 
 it("refuses a rebound Host name and serves local and listed names", async () => {

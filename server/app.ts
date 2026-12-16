@@ -117,11 +117,9 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     await next();
   });
   app.use("/api/*", cors({ origin: (origin) => origin }));
-  // The machine proxy is for the app served from here. Unlike /api/*, only CORS_ORIGINS widens it.
+  // The machine proxy is only for the app served from here; CORS_ORIGINS doesn't widen it.
   app.use("/decaid/*", knownHost, async (c, next) => {
-    const origin = c.req.header("origin");
-    const listed = !!origin && (extraOrigins.includes("*") || extraOrigins.includes(origin));
-    if (!listed && crossSite(c)) return c.json({ error: "this page isn't allowed to use the machine through the Crema server (see CORS_ORIGINS)" }, 403);
+    if (crossSite(c)) return c.json({ error: "this page isn't allowed to use the machine through the Crema server (open the app from this server)" }, 403);
     await next();
   });
 
