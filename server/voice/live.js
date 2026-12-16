@@ -6,7 +6,7 @@ liveVoice = (() => {
   const use = byId("live-note"), keep = byId("live-keep"), stop = byId("live-stop"), replay = byId("live-replay");
   const question = byId("live-input"), answer = byId("live-output"), records = byId("live-records");
   const lost = "Live connection lost. Check the connection and try again.";
-  let current = null, pinned = null, tastingText = "", replaying = null, refreshLatest = false;
+  let current = null, pinned = null, replaying = null, refreshLatest = false;
   function stopReplay() {
     if (!replaying) return;
     const audio = replaying;
@@ -69,11 +69,6 @@ liveVoice = (() => {
     audioSession("auto");
     status.textContent = reason;
     byId("live-hint").textContent = "Mic off. A new conversation starts fresh.";
-    if (use.hidden && pinned) {
-      tastingText = "";
-      use.hidden = false;
-      use.textContent = "Type a tasting note";
-    }
     meter.hidden = stop.hidden = replay.hidden = keep.hidden = true;
     pause.hidden = !retry;
     pause.textContent = retry;
@@ -112,6 +107,10 @@ liveVoice = (() => {
     if (s.finish) return close(s.finish);
     if (keep.hidden) status.textContent = "Listening · mic on";
   }
+  function offerNote() {
+    use.textContent = question.textContent.trim() ? "Use as tasting" : "Type a tasting note";
+    use.hidden = !pinned;
+  }
   function beginTurn(s) {
     if (!s.complete) return;
     if (s.sources.size) flush(s);
@@ -119,7 +118,6 @@ liveVoice = (() => {
     s.chunks = [];
     s.clip = null;
     replay.hidden = use.hidden = true;
-    tastingText = "";
     question.hidden = byId("live-answer").hidden = byId("live-cut").hidden = true;
     question.textContent = answer.textContent = "";
   }
@@ -193,8 +191,7 @@ liveVoice = (() => {
     } else if (m.type === "turn") {
       s.complete = true;
       if (!m.interrupted) {
-        tastingText = question.textContent.trim();
-        use.hidden = !pinned || !tastingText;
+        offerNote();
         if (s.chunks.length) {
           const full = new Float32Array(s.chunks.reduce((n, a) => n + a.length, 0));
           let at = 0;
@@ -214,13 +211,11 @@ liveVoice = (() => {
       }
       update();
       listening(s);
-    } else if (m.type === "input" && m.late) {
-      question.hidden = false;
-      question.textContent += m.text;
-      if (s.complete) {
-        tastingText = question.textContent.trim();
-        use.hidden = !pinned || !tastingText;
-      }
+    } else if (m.late) {
+      const input = m.type === "input";
+      (input ? question : byId("live-answer")).hidden = false;
+      (input ? question : answer).textContent += m.text;
+      if (input && s.complete) offerNote();
     } else {
       beginTurn(s);
       if (m.type === "input") {
@@ -258,7 +253,6 @@ liveVoice = (() => {
     releaseClip();
     const s = current = { abort: new AbortController(), sources: new Set(), chunks: [], loud: 0, complete: true };
     pinned = latest;
-    tastingText = "";
     controls(true);
     byId("workspace").classList.add("live");
     panel.hidden = false;
@@ -266,7 +260,6 @@ liveVoice = (() => {
     status.textContent = "Connecting · audio stays here";
     byId("live-hint").textContent = "Allow microphone access in Safari to speak.";
     pause.hidden = meter.hidden = use.hidden = keep.hidden = stop.hidden = replay.hidden = true;
-    use.textContent = "Use as tasting";
     question.hidden = byId("live-answer").hidden = true;
     question.textContent = answer.textContent = "";
     end.textContent = "Cancel";
@@ -346,7 +339,7 @@ liveVoice = (() => {
   };
   use.onclick = () => {
     if (!pinned) return;
-    const text = tastingText;
+    const text = question.textContent.trim();
     back();
     confirmNote(pinned, text, []);
   };

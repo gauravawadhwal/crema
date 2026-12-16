@@ -89,6 +89,7 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     await click("start-live");
     await state("Live unavailable");
     assert(await released());
+    assert(await page.isHidden("#live-note"), "No note button after a denied microphone");
     await click("live-end");
     await visible("talk");
     await page.evaluate(() => { (window as any).denied = false; });
@@ -145,10 +146,13 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     emit("turn");
     await visible("live-replay");
     assert(await page.isHidden("#live-stop"));
-    emit("input", { text: "Trailing words", late: true });
     await visible("live-note");
+    assert.equal(await page.textContent("#live-note"), "Type a tasting note");
+    emit("input", { text: "Trailing words", late: true });
+    emit("output", { text: " continued", late: true });
+    await page.waitForFunction(() => document.getElementById("live-output")?.textContent === "Quiet test continued");
+    assert.equal(await page.textContent("#live-note"), "Use as tasting");
     assert.equal(await page.textContent("#live-input"), "Trailing words");
-    assert.equal(await page.textContent("#live-output"), "Quiet test");
     assert(await page.isVisible("#live-replay"));
     await click("sound");
     assert(await page.isHidden("#live-replay"));
@@ -158,9 +162,11 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     assert(await released());
     await click("live-pause");
     await state("Listening");
+    assert(await page.isHidden("#live-note"), "No note button before a completed turn");
     await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
     await state("Live ended");
     assert(await released());
+    assert(await page.isHidden("#live-note"), "No note button after an unfinished call ends");
     await click("live-end");
     await visible("talk");
     assert.equal(f.calls.length, 0);

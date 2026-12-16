@@ -15,6 +15,7 @@ type Start = z.infer<typeof Start>;
 type Reader = Pick<ReturnType<typeof shotStore>, "snapshot" | "liveSettings">;
 const sessionLimit = 80_000, dayLimit = 800_000; // USD millionths, one process
 const unmeteredFrameCost = 20; // US$0.001 per streamed second
+const speechRms = 650, speechFrames = 5; // PCM16 level heard for 100 ms in total
 const failed = "Live connection lost. Reconnect or use push to talk.";
 const limited = "Live limit reached. Use push to talk or try later.";
 const off = "Can’t verify AI is on. Check Crema Settings and Decaid.";
@@ -126,9 +127,9 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
   let provider: WebSocket | undefined, context: ReturnType<typeof liveContext>;
   let ready = false, heartbeat = Date.now(), deadline = heartbeat + 10_000, activity = heartbeat;
   let validated = 0, checking = false, warning = false, turns = 0, noise = 0;
-  let metered = false, missingSince = 0, unmeteredFrames = 0, finishing = false;
+  let metered = false, missingSince = 0, unmeteredFrames = 0, finishing = 0;
   let outputBytes = 0, textLength = 0, inputLength = 0, inputStarted = 0, interrupted = false;
-  let completedAt = 0, bargeIn = "";
+  let completed = false, loudFrames = 0, bargeIn = "";
   let lookup: string | undefined, usedTool = false;
   let allowance = 25, lastFrame = heartbeat;
   const calls = new Set<string>();
@@ -166,6 +167,7 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     else end(failed);
   }
   function hear(text: string) {
+    completed = false;
     inputStarted ||= Date.now();
     inputLength += text.length;
     if (inputLength > 1200) return end(limited);
@@ -180,7 +182,7 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
   const clock = setInterval(() => {
     const now = Date.now();
     if (finishing) {
-      if (now - missingSince > 1000) finish();
+      if (now - finishing >= 1000) finish();
       return;
     }
     if (now >= deadline) return end(ready ? limited : failed);
@@ -218,6 +220,9 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     allowance--;
     if (missingSince) return;
     unmeteredFrames++;
+    let power = 0;
+    for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
+    if (Math.sqrt(power / (data.length / 2)) > speechRms) loudFrames++;
     upstream(gemini.microphone(data));
   });
 
@@ -249,14 +254,14 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     }
     if (finishing) {
       if (msg.input) send({ type: "input", text: msg.input, late: true });
-      if (msg.cost) finish();
+      if (msg.output) send({ type: "output", text: msg.output, late: true });
       return;
     }
     if (msg.cancelled?.some(id => id === lookup)) lookup = undefined;
     if (msg.interrupted) {
       lookup = undefined;
       interrupted = true;
-      completedAt = 0;
+      completed = false;
       send({ type: "interrupted" });
     }
     for (const { id, args } of msg.lookups) {
@@ -273,10 +278,10 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
         void read(id, result).catch(() => end(failed));
       }
     }
-    if (msg.output || msg.audio.length || msg.lookups.length) completedAt = 0;
+    if (msg.audio.length || msg.lookups.length) completed = false;
     if (msg.input) {
       if (interrupted) bargeIn += msg.input;
-      else if (!msg.complete && Date.now() - completedAt < 1000) {
+      else if (!msg.complete && completed && loudFrames < speechFrames) {
         noise = 0;
         touch();
         send({ type: "input", text: msg.input, late: true });
@@ -284,7 +289,8 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
     }
     if (!interrupted) {
       if (msg.output || msg.audio.length || msg.lookups.length) inputStarted = 0;
-      if (msg.output) {
+      if (msg.output && completed) send({ type: "output", text: msg.output, late: true });
+      else if (msg.output) {
         textLength += msg.output.length;
         if (textLength > 4000) return end(limited);
         send({ type: "output", text: msg.output });
@@ -300,11 +306,10 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
       if (!metered) missingSince = Date.now();
       metered = false;
       noise = inputLength || bargeIn ? 0 : noise + 1;
-      // Let a normal fifth answer finish playing locally, after its usage report or grace.
+      // Give a fifth answer's usage report and trailing captions one second to arrive.
       const final = ++turns >= 5;
       if (final && !interrupted && noise < 2) {
-        finishing = !!missingSince;
-        if (!finishing) finish();
+        finishing = Date.now();
         return;
       }
       send({ type: "turn", interrupted });
@@ -312,7 +317,8 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
       if (final) return end(limited);
       touch();
       outputBytes = textLength = inputLength = inputStarted = 0;
-      completedAt = interrupted ? 0 : Date.now();
+      completed = !interrupted;
+      loudFrames = 0;
       usedTool = interrupted = false;
       if (bargeIn) hear(bargeIn);
       bargeIn = "";
