@@ -26,6 +26,7 @@ const pcm = Buffer.alloc(960);
 const modelTurn = { parts: [{ inlineData: { mimeType: "audio/pcm;rate=24000", data: pcm.toString("base64") } }] };
 let relay: NonNullable<ReturnType<typeof createLiveRelay>>;
 let autoReady: boolean;
+let relaySocket: WebSocket;
 
 beforeEach(async () => {
   vi.stubEnv("GEMINI_API_KEY", key);
@@ -44,7 +45,7 @@ beforeEach(async () => {
     });
   });
   relay = createLiveRelay(f.decaidUrl, origin, key, () =>
-    new WebSocket("ws://127.0.0.1:" + (provider.address() as AddressInfo).port))!;
+    relaySocket = new WebSocket("ws://127.0.0.1:" + (provider.address() as AddressInfo).port))!;
   app = createVoiceApp(f.decaidUrl, relay);
   server = serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
   relay.attach(server);
@@ -333,6 +334,24 @@ it("drops a short microphone burst but ends on sustained overflow", async () => 
   await closed;
   expect(fromServer.at(-1).reason).toContain("connection lost");
   expect(fromPhone.filter(m => m.realtimeInput)).toHaveLength(25);
+});
+
+it("sends tool results through a short uplink backlog but ends on a large one", async () => {
+  const ws = await begin();
+  let backlog = 40_000;
+  Object.defineProperty(relaySocket, "bufferedAmount", { get: () => backlog });
+  ws.send(Buffer.alloc(640));
+  send(calls(["four", { kind: "shot_detail", refs: ["S1", "S2", "S3", "S4"] }]));
+  send(calls(["first", { kind: "recent" }], ["second", { kind: "open_coffees" }]));
+  await vi.waitFor(() => expect(toolResponses()).toHaveLength(3));
+  expect(fromPhone.some(m => m.realtimeInput)).toBe(false);
+  expect(ws.readyState).toBe(WebSocket.OPEN);
+  backlog = 1_000_000;
+  const closed = once(ws, "close");
+  send(calls(["third", { kind: "recent" }]));
+  await closed;
+  expect(fromServer.at(-1).reason).toContain("connection lost");
+  expect(toolResponses()).toHaveLength(3);
 });
 
 it("closes the provider connection on invalid audio format", async () => {

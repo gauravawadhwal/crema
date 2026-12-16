@@ -153,7 +153,7 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
   }
   function upstream(event: object) {
     if (signal.aborted) return;
-    if (provider?.readyState !== WebSocket.OPEN || provider.bufferedAmount > 32_000) return end(failed);
+    if (provider?.readyState !== WebSocket.OPEN || provider.bufferedAmount > 256_000) return end(failed);
     provider.send(JSON.stringify(event));
   }
   function touch() { activity = Date.now(); warning = false; }
