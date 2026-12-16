@@ -7,6 +7,7 @@ import { formatModelName } from "../control/review-source.js";
 import { GeminiApiProvider } from "../llm/gemini-api.js";
 import { Edit, shotStore, Tag, VoiceError } from "./shots.js";
 import { approveSpeech, latestWords, synthesize, validWav, verifiedSpeech } from "./speech.js";
+import type { LiveRelay } from "./live-relay.js";
 import { discuss, Turn } from "./turn.js";
 
 const model = "gemini-3.1-flash-lite";
@@ -24,7 +25,7 @@ function quota(limit: number) {
 }
 
 /** Also usable in isolation behind Serve, without mounting the machine proxy. */
-export function createVoiceApp(decaidUrl?: string | null) {
+export function createVoiceApp(decaidUrl?: string | null, live?: LiveRelay) {
   const app = new Hono();
   const pairing = process.env.CREMA_VOICE_PAIRING === "on";
   const token = pairing ? process.env.CREMA_VOICE_TOKEN?.trim() : undefined;
@@ -38,11 +39,16 @@ export function createVoiceApp(decaidUrl?: string | null) {
   const reads = quota(30), turns = quota(10), edits = quota(10);
   const html = asset("index.html").replace("{{pairing}}", pairing ? "on" : "off");
   const script = asset("phone.js");
+  const connect = live ? " wss://" + live.host : "";
+  if (live) {
+    app.get("/voice/live.js", c => c.body(asset("live.js"), 200, { "content-type": "text/javascript" }));
+    app.get("/voice/live-audio.js", c => c.body(asset("live-audio.js"), 200, { "content-type": "text/javascript" }));
+  }
 
   app.get("/voice", c => {
-    c.header("content-security-policy", "default-src 'none'; script-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self'; media-src blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
+    c.header("content-security-policy", "default-src 'none'; script-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self'" + connect + "; media-src blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
     c.header("cache-control", "no-store");
-    return c.html(html);
+    return c.html(live ? html.replace("</head>", '<script defer src="/voice/live.js"></script></head>') : html);
   });
   // The skin may be bind-mounted separately. An older mount must not break server startup.
   app.get("/voice/audio.js", c => c.body(asset("../../skin/voice-audio.js"), 200, { "content-type": "text/javascript" }));
@@ -74,10 +80,22 @@ export function createVoiceApp(decaidUrl?: string | null) {
     // Never echo upstream request bodies, provider errors, audio or private notes.
     return c.json({ error: "Couldn’t reach Decaid or Gemini. Check the connection and try again." }, 502);
   });
+  if (live) {
+    app.post("/api/voice/live/ticket", bodyLimit({ maxSize: 1024 }), async c => {
+      if (!live.allowed(c.req.header("host"), c.req.header("origin"), c.req.header("sec-fetch-site")) ||
+        c.req.header("content-type") !== "application/json" || c.req.header("x-crema-live") !== "1" ||
+        new URL(c.req.url).search) return c.json({ error: "Open live on the private voice page." }, 403);
+      const result = await live.issue(await c.req.json().catch(() => null), c.req.raw.signal);
+      if (result === null) return c.json({ error: "Live is busy or at its limit. Try push to talk." }, 429);
+      if (!result) return c.json({ error: "Refresh the shot and try again." }, 400);
+      return c.json(result);
+    });
+  }
   app.get("/api/voice/latest", async c => {
-    const [shot] = await store!.recent(1);
+    const [shot] = await store!.recent(1, undefined, !!live);
     const words = shot ? latestWords(shot) : "";
     return c.json({
+      live: !!live && c.req.header("host") === live.host && await live.ready(c.req.raw.signal),
       shot: shot ?? null, tags: Tag.options, model: formatModelName(gemini.id, model),
       cloudSpeech, words, speech: cloudSpeech ? approveSpeech(words, "latest") : null,
     });

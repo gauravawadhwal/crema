@@ -6,11 +6,13 @@ import { fixture, key, token } from "./voice-fixture.js";
 // Capture the listeners at the network boundary and exercise their real request handlers.
 vi.mock("@hono/node-server", () => ({ serve: vi.fn() }));
 let close: () => void;
-async function start(port?: string, only?: string) {
+async function start(port?: string, only?: string, live = false) {
   vi.resetModules();
   vi.stubEnv("HOST", "127.0.0.1");
   vi.stubEnv("PORT", "9010");
   vi.stubEnv("CREMA_VOICE_PORT", port);
+  vi.stubEnv("CREMA_VOICE_LIVE", live ? "gemini" : undefined);
+  vi.stubEnv("CREMA_VOICE_ORIGIN", "https://crema.test.ts.net:8443");
   vi.stubEnv("CREMA_VOICE_ONLY", only);
   vi.stubEnv("LLM_PROVIDERS", "mock");
   vi.stubEnv("GEMINI_API_KEY", key);
@@ -54,6 +56,28 @@ it("moves all Ask Crema routes to a voice-only listener, keeping the skin and re
   }
   const latest = await voice.request("/api/voice/latest", { headers: { authorization: "Bearer " + token } });
   expect(await latest.json()).toMatchObject({ shot: { id: "kenya2" } });
+});
+
+it("attaches a Live upgrade only to the split voice port when opted in", async () => {
+  const on = vi.fn();
+  vi.mocked(serve).mockReturnValue({ on } as unknown as ReturnType<typeof serve>);
+  const [main, voice] = await start("9011", undefined, true);
+  expect(on).toHaveBeenCalledExactlyOnceWith("upgrade", expect.any(Function));
+  for (const asset of ["/voice/live.js", "/voice/live-audio.js"]) {
+    expect((await main.request(asset)).status).toBe(404);
+    expect((await voice.request(asset)).status).toBe(200);
+  }
+  const path = "/api/voice/live/ticket";
+  expect((await main.request(path, { method: "POST" })).status).toBe(404);
+  expect((await voice.request(path, { method: "POST" })).status).toBe(401);
+});
+
+it.each([undefined, "1"])("ignores the Live flag without split listeners (voice-only %s)", async only => {
+  const on = vi.fn();
+  vi.mocked(serve).mockReturnValue({ on } as unknown as ReturnType<typeof serve>);
+  const [server] = await start(undefined, only, true);
+  expect(on).not.toHaveBeenCalled();
+  expect((await server.request("/voice/live.js")).status).toBe(404);
 });
 
 it.each([undefined, "1"])("keeps the single listener with CREMA_VOICE_ONLY=%s", async only => {

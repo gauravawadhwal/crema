@@ -14,8 +14,9 @@ const pairing = byId("setup").dataset.pairing === "on";
 let token = pairing ? sessionStorage.getItem(storageKey) : null;
 let muted = localStorage.getItem("crema:voiceMuted") === "true";
 let latest = null, tasting = false, busy = false, polling = false, recording = null;
-let tags = [], historyTurns = [], draft = null, speech = null;
+let tags = [], historyTurns = [], draft = null, draftAnswer = null, speech = null;
 let cloudSpeech = false, debrief = null, clip = null, primed = false, audioRevision = 0;
+let liveReady = false, liveVoice = null;
 const player = byId("player");
 const clock = shot => new Date(shot.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const date = shot => new Date(shot.timestamp).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " · " + clock(shot);
@@ -26,6 +27,7 @@ byId("loading").hidden = pairing;
 if (!pairing) byId("context").after(byId("privacy"), byId("insecure"));
 
 function unpair() {
+  liveVoice?.suspend();
   sessionStorage.removeItem(storageKey);
   stopAudio();
   releaseClip();
@@ -36,6 +38,7 @@ byId("forget").onclick = unpair;
 
 async function api(route, body, signal) {
   const headers = {};
+  if (route === "live/ticket") headers["x-crema-live"] = "1";
   if (token) headers.authorization = "Bearer " + token;
   if (typeof body === "string") headers["content-type"] = "application/json";
   let response;
@@ -70,9 +73,10 @@ function canSpeak() {
 function refreshSound() {
   byId("sound").textContent = muted ? "Unmute" : "Mute";
   byId("sound").setAttribute("aria-pressed", String(muted));
-  const unavailable = !cloudSpeech && !canSpeak();
+  const unavailable = !liveReady && !cloudSpeech && !canSpeak();
   byId("sound").disabled = unavailable;
   byId("play").disabled = byId("hear").disabled = byId("hush").disabled = busy;
+  liveVoice?.update();
   const mic = canRecord ? "" : "Microphone needs HTTPS and browser access. ";
   byId("hint").textContent = mic + (unavailable ? "Speech unavailable." : muted ? "Replies muted." :
     quiet() ? "Quiet hours · 22:00–07:00 · tap to play" : "Spoken replies · quiet hours 22:00–07:00");
@@ -135,13 +139,13 @@ function stopAudio() {
   audioSession("auto");
   byId("play").textContent = byId("hush").textContent = "Play answer";
   byId("hear").textContent = cloudSpeech ? "Hear with Gemini" : "Tap to hear";
-  byId("hush").hidden = !cloudSpeech || !byId("sheet").open;
+  byId("hush").hidden = !draftAnswer || !cloudSpeech || !byId("sheet").open;
   playbackMessage("");
 }
 const soundHint = "Turn off Silent Mode and raise media volume.";
 function label(button, action) {
   byId(button).textContent = byId("hush").textContent = action;
-  byId("hush").hidden = !byId("sheet").open;
+  byId("hush").hidden = !draftAnswer || !byId("sheet").open;
 }
 async function speak(button, text, signed, manual = true) {
   const playing = speech?.button === button;
@@ -283,8 +287,8 @@ byId("hear").onclick = async () => {
   } catch (error) { playbackMessage(error.message); } finally { hearing = false; }
 };
 byId("play").onclick = byId("hush").onclick = () => {
-  const turn = historyTurns.at(-1);
-  speak("play", turn.answer, turn.speech);
+  const turn = byId("sheet").open ? draftAnswer : historyTurns.at(-1);
+  if (turn) speak("play", turn.answer, turn.speech);
 };
 byId("words").oninput = byId("note").oninput = () => { if (speech) stopAudio(); };
 
@@ -357,7 +361,7 @@ function controls(pending = busy) {
   byId("talk").hidden = !canRecord;
   byId("talk").disabled = busy && !recording;
   byId("cancel").hidden = byId("meter").hidden = !recording;
-  byId("talkLabel").textContent = recording ? "Finish" : tasting ? "Answer by voice" : historyTurns.length ? "Ask follow-up" : "Push to talk";
+  byId("talkLabel").textContent = recording ? "Finish" : liveReady && !historyTurns.length ? "Push to talk" : tasting ? "Answer by voice" : historyTurns.length ? "Ask follow-up" : "Push to talk";
   byId("words").placeholder = tasting ? "Taste · " + clock(latest) + " shot" : "Type a question";
   byId("ask").setAttribute("aria-pressed", String(!tasting));
   byId("latest").setAttribute("aria-pressed", String(tasting));
@@ -386,12 +390,13 @@ byId("latest").onclick = () => { byId("words").value = ""; show(true); };
 byId("ask").onclick = () => { byId("words").value = ""; show(false); };
 byId("example").onclick = () => { byId("words").value = byId("example").textContent; byId("words").focus(); };
 
-async function refresh(initial = false) {
-  if (polling || busy || (!initial && (document.hidden || byId("workspace").hidden || byId("sheet").open || byId("words").value))) return;
+async function refresh(initial = false, forceLatest = false) {
+  const editing = () => byId("sheet").open || (!forceLatest && byId("words").value);
+  if (polling || busy || (!initial && (document.hidden || byId("workspace").hidden || editing()))) return;
   polling = true;
   try {
     const data = await api("latest");
-    if (!initial && (busy || byId("sheet").open || byId("words").value)) return;
+    if (!initial && (busy || editing())) return;
     message("offline");
     const changed = data.shot?.id !== latest?.id;
     const updated = data.shot?.review !== latest?.review || data.shot?.note.text !== latest?.note.text ||
@@ -403,6 +408,7 @@ async function refresh(initial = false) {
     }
     debrief = { words: data.words, speech: data.speech };
     byId("sharing").hidden = !cloudSpeech;
+    liveReady = !!(data.live && canRecord && window.AudioWorkletNode && window.WebSocket && location.protocol === "https:");
     latest = data.shot;
     tags = data.tags;
     byId("model").textContent = data.model;
@@ -417,6 +423,10 @@ async function refresh(initial = false) {
     } else if ((changed && (tasting || !historyTurns.length)) || (updated && tasting)) show(!!latest);
     else controls();
   } catch (err) {
+    if (!busy) {
+      liveReady = false;
+      liveVoice?.update();
+    }
     message(initial ? "pairError" : "offline", err.message);
     if (initial && !pairing) {
       byId("loading").hidden = true;
@@ -467,7 +477,7 @@ async function send(wav) {
     show(false);
     window.scrollTo(0, 0);
     if (tastingShot && turn.cards[0]?.id === tastingShot) {
-      confirmNote(turn.cards[0], turn.question, turn.tasteTags);
+      confirmNote(turn.cards[0], turn.question, turn.tasteTags, turn);
     }
     if (autoplay) speak("play", turn.answer, turn.speech, false);
   } catch (err) {
@@ -510,6 +520,7 @@ function cancelRecording() {
 }
 byId("cancel").onclick = cancelRecording;
 function suspend() {
+  liveVoice?.suspend();
   stopAudio();
   cancelRecording();
 }
@@ -519,7 +530,8 @@ document.addEventListener("visibilitychange", () => {
   else { refreshSound(); refresh(); }
 });
 
-function confirmNote(shot, transcript, suggestions) {
+function confirmNote(shot, transcript, suggestions, answer = null) {
+  draftAnswer = answer;
   draft = { id: shot.id, before: shot.note, after: { tags: [...new Set([...shot.note.tags, ...suggestions])] } };
   byId("target").textContent = [shot.coffee, date(shot)].filter(Boolean).join(" · ");
   byId("target").dataset.when = date(shot);
@@ -540,7 +552,7 @@ function confirmNote(shot, transcript, suggestions) {
     return button;
   }));
   byId("sheet").showModal();
-  byId("hush").hidden = !cloudSpeech;
+  byId("hush").hidden = !draftAnswer || !cloudSpeech;
 }
 byId("sheet").oncancel = event => { if (busy) event.preventDefault(); };
 byId("discard").onclick = () => byId("sheet").close();

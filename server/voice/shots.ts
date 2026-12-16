@@ -60,7 +60,7 @@ const Beans = z.array(z.object({ name: text, roaster: text, country: text, proce
   .catch({ name: undefined, roaster: undefined, country: undefined, processing: undefined }));
 const Settings = z.looseObject({ aiEnabled: z.boolean().optional() });
 
-function describe(s: z.infer<typeof Shot>) {
+function describe(s: z.infer<typeof Shot>, live = false) {
   const ctx = s.workflow?.context;
   const a = s.annotations;
   const crema = a?.extras?.crema;
@@ -81,7 +81,8 @@ function describe(s: z.infer<typeof Shot>) {
   return {
     id: s.id, timestamp: s.timestamp, coffee: ctx?.coffeeName, roaster: ctx?.coffeeRoaster, batch: ctx?.beanBatchId,
     profile: s.workflow?.profile?.title ?? s.workflow?.name, grinder: ctx?.grinderModel, grind: ctx?.grinderSetting,
-    doseG: a?.actualDoseWeight ?? ctx?.targetDoseWeight, yieldG: a?.actualYield ?? last?.weight,
+    doseG: a?.actualDoseWeight ?? ctx?.targetDoseWeight, ...(live ? { doseIsTarget: a?.actualDoseWeight == null } : {}),
+    yieldG: a?.actualYield ?? last?.weight,
     targetYieldG: ctx?.targetYield ?? s.workflow?.profile?.target_weight, seconds: last?.t, peakBar,
     stop: s.stopReason ?? a?.stopReason,
     curve: points.filter((p, i) => i % Math.ceil(points.length / 64) === 0 || p === last),
@@ -110,21 +111,21 @@ export function shotStore(url: string) {
     }
     return res.json();
   }
-  async function shot(id: string) {
-    const raw = await get("/shots/" + encodeURIComponent(id));
+  async function shot(id: string, signal?: AbortSignal, live = false) {
+    const raw = await get("/shots/" + encodeURIComponent(id), false, signal);
     const s = Shot.parse(raw);
     if (s.id !== id) throw new Error("Wrong shot");
-    return { raw, view: describe(s) };
+    return { raw, view: describe(s, live) };
   }
-  async function recent(limit: number) {
+  async function recent(limit: number, signal?: AbortSignal, live = false) {
     const ids: string[] = [];
     for (let offset = 0; ids.length < limit && offset < 1000;) {
-      const { items, total } = Summaries.parse(await get("/shots?limit=50&offset=" + offset));
+      const { items, total } = Summaries.parse(await get("/shots?limit=50&offset=" + offset, false, signal));
       ids.push(...items.filter(s => isEspresso(s.workflow?.profile?.title ?? s.workflow?.name)).map(s => s.id));
       offset += items.length;
       if (!items.length || offset >= (total ?? 0)) break;
     }
-    return Promise.all(ids.slice(0, limit).map(async id => (await shot(id)).view));
+    return Promise.all(ids.slice(0, limit).map(async id => (await shot(id, signal, live)).view));
   }
 
   // Serialize voice saves, including the fresh read. Other Decaid clients
@@ -154,16 +155,23 @@ export function shotStore(url: string) {
     if (settings.aiEnabled === false) throw new VoiceError(403, "AI is off in Crema Settings.");
     return settings;
   }
+  // A persistent microphone needs an explicit, fresh opt-in. Keep the existing
+  // default for one-shot voice calls on older installations.
+  async function liveSettings(signal: AbortSignal) {
+    const settings = Settings.parse(await get("/store/crema/settings", false, signal));
+    if (settings.aiEnabled !== true) throw new VoiceError(403, "Turn AI on in Crema Settings to use live voice.");
+    return settings;
+  }
   return {
-    recent, requireAI,
+    recent, requireAI, liveSettings,
     edit(edit: z.infer<typeof Edit>) {
       const pending = writes.then(() => save(edit));
       writes = pending.catch(() => {});
       return pending;
     },
-    async snapshot() {
-      const settings = await requireAI();
-      const [shots, beans] = await Promise.all([recent(12), get("/beans?includeArchived=false")]);
+    async snapshot(liveSignal?: AbortSignal) {
+      const settings = liveSignal ? await liveSettings(liveSignal) : await requireAI();
+      const [shots, beans] = await Promise.all([recent(12, liveSignal, !!liveSignal), get("/beans?includeArchived=false", false, liveSignal)]);
       return { shots, beans: Beans.parse(beans).slice(0, 30), activeGrinder: resolveGrinder(settings as Partial<AppSettings>) };
     },
   };
