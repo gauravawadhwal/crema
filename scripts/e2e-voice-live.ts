@@ -243,6 +243,28 @@ export async function checkLiveVoice(browser: Browser, shots?: string) {
     await click("discard");
     assert(await released());
     await visible("talk");
+    const draftAfter = async (events: [string, object?][]) => {
+      skew += 61_000;
+      await click("start-live");
+      await state("Listening");
+      for (const [type, extra] of events) {
+        if (type === "audio") socket!.send(Buffer.alloc(4800));
+        else emit(type, extra);
+      }
+      emit("output", { text: "Last event" });
+      await page.waitForFunction(() => document.getElementById("live-log")?.textContent?.includes("Last event"));
+      await label("live-note", "Use as tasting");
+      await click("live-note");
+      await visible("sheet");
+      const note = await page.inputValue("#note");
+      await click("discard");
+      return note.split("\n").at(-1);
+    };
+    assert.equal(await draftAfter([["input", { text: "it was not" }], ["audio"], ["turn"],
+      ["input", { text: " bitter" }], ["turn"]]), "it was not bitter");
+    assert.equal(await draftAfter([["input", { text: "it was not" }], ["audio"], ["turn"],
+      ["input", { text: " bitter", late: true }], ["input", { text: "What grind?" }], ["audio"], ["turn"]]),
+      "What grind?");
     assert.equal(f.writes.length, 1);
     assert.equal(f.calls.length, 0);
     assert.deepEqual(errors, []);

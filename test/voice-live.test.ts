@@ -301,6 +301,40 @@ it("reports the time cap when a microphone frame reaches it first", async () => 
   expect(fromServer.at(-1).reason).toContain("limit");
 });
 
+it("marks input as late only while a completed, uninterrupted turn awaits usage", async () => {
+  const ws = await begin();
+  const said = (text: string) => ({ serverContent: { inputTranscription: { text } } });
+  const complete = { serverContent: { turnComplete: true } };
+  const inputs = () => fromServer.filter(m => m.type === "input");
+  send({ serverContent: { inputTranscription: { text: "it was not" }, turnComplete: true } });
+  send(said(" bitter"));
+  send({ usageMetadata: usage });
+  send(said("next"));
+  send({ serverContent: { interrupted: true, turnComplete: true } });
+  send(said("barge"));
+  await vi.waitFor(() => expect(inputs()).toHaveLength(4));
+  expect(inputs()).toEqual([
+    { type: "input", text: "it was not" }, { type: "input", text: " bitter", late: true },
+    { type: "input", text: "next" }, { type: "input", text: "barge" },
+  ]);
+  expect(ws.readyState).toBe(WebSocket.OPEN);
+});
+
+it("drops a short microphone burst but ends on sustained overflow", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  const ws = await begin();
+  for (let i = 0; i < 60; i++) ws.send(Buffer.alloc(640));
+  ws.send("ping");
+  await vi.waitFor(() => expect(fromServer.some(m => m.type === "pong")).toBe(true));
+  await vi.waitFor(() => expect(fromPhone.filter(m => m.realtimeInput)).toHaveLength(25));
+  expect(ws.readyState).toBe(WebSocket.OPEN);
+  const closed = once(ws, "close");
+  for (let i = 0; i < 340; i++) ws.send(Buffer.alloc(640));
+  await closed;
+  expect(fromServer.at(-1).reason).toContain("connection lost");
+  expect(fromPhone.filter(m => m.realtimeInput)).toHaveLength(25);
+});
+
 it("closes the provider connection on invalid audio format", async () => {
   const ws = await begin();
   send({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: "audio/wav", data: "AA==" } }] } } });

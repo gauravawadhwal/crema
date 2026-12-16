@@ -208,13 +208,14 @@ liveVoice = (() => {
       }
       listening(s);
     } else if (m.type === "turn") {
+      const replied = !s.complete;
       s.complete = true;
       const last = log.lastElementChild;
       if (last?.dataset.from === "you") last.dataset.from = "asked";
       for (const entry of log.children) entry.dataset.done = "true";
       if (!m.interrupted) {
         if (heard.trim()) {
-          drafted = heard;
+          drafted = replied ? heard : words();
           heard = "";
         }
         offerNote();
@@ -238,7 +239,8 @@ liveVoice = (() => {
       update();
       listening(s);
     } else if (m.type === "input") {
-      heard += m.text;
+      if (m.late) drafted += m.text;
+      else heard += m.text;
       caption("you", m.text);
       if (!use.hidden) offerNote();
       listening(s);
@@ -254,8 +256,9 @@ liveVoice = (() => {
     if (current !== s || !s.ready) return;
     const now = performance.now();
     if ((quiet() || muted) && s.sources.size) update();
+    s.stalled = s.socket.bufferedAmount > 16000 ? s.stalled + 1 : 0;
     if (document.hidden || now - s.heartbeat > 6000 || s.socket.readyState !== WebSocket.OPEN ||
-      s.socket.bufferedAmount > 16000) return close(lost);
+      s.stalled > 300) return close(lost);
     s.lastMic = now;
     const samples = new Int16Array(data);
     let power = 0;
@@ -264,14 +267,14 @@ liveVoice = (() => {
     meter.value = Math.min(1, level * 8);
     s.loud = level > .65 ? s.loud + 1 : 0;
     if (s.loud >= 50) return close("Too noisy. Try push to talk after grinding.");
-    s.socket.send(data);
+    if (!s.stalled) s.socket.send(data);
   }
   async function begin() {
     if (current || document.hidden || !liveReady || recording || byId("sheet").open) return;
     stopReplay();
     stopAudio();
     releaseClip();
-    const s = current = { abort: new AbortController(), sources: new Set(), chunks: [], loud: 0, complete: true };
+    const s = current = { abort: new AbortController(), sources: new Set(), chunks: [], loud: 0, stalled: 0, complete: true };
     pinned = latest;
     lastReply = null;
     drafted = heard = "";

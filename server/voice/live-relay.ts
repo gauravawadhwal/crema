@@ -128,7 +128,7 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
   let validated = 0, checking = false, warning = false, turns = 0, noise = 0;
   let metered = false, missingSince = 0, unmeteredFrames = 0, finishing = 0;
   let outputBytes = 0, textLength = 0, inputLength = 0, inputStarted = 0, interrupted = false;
-  let bargeIn = 0;
+  let bargeIn = 0, answered = false, overflow = 0;
   let lookup: string | undefined, usedTool = false;
   let allowance = 25, lastFrame = heartbeat;
   const calls = new Set<string>();
@@ -207,9 +207,15 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
       return;
     }
     // One 20 ms 16 kHz PCM16 mono packet. Permit short scheduling bursts only.
-    allowance = Math.min(25, allowance + (now - lastFrame) / 20);
+    const elapsed = now - lastFrame;
+    allowance = Math.min(25, allowance + elapsed / 20);
+    overflow = Math.max(0, overflow - elapsed / 100);
     lastFrame = now;
-    if (!Buffer.isBuffer(data) || data.length !== 640 || allowance < 1) return end(failed);
+    if (!Buffer.isBuffer(data) || data.length !== 640) return end(failed);
+    if (allowance < 1 || (provider?.bufferedAmount ?? 0) > 32_000) {
+      if (++overflow > 300) end(failed);
+      return;
+    }
     allowance--;
     if (missingSince) return;
     unmeteredFrames++;
@@ -235,6 +241,7 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
       send({ type: "ready" });
     }
     if (!ready) return end(failed);
+    const late = answered && !!missingSince;
     if (msg.cost) {
       const funded = bill.charge(msg.cost);
       unmeteredFrames = 0;
@@ -268,14 +275,15 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
       }
     }
     if (msg.input) {
-      if (interrupted) bargeIn += msg.input.length;
+      if (late) noise = 0;
+      else if (interrupted) bargeIn += msg.input.length;
       else {
         inputStarted ||= Date.now();
         inputLength += msg.input.length;
       }
       if (inputLength > 1200 || bargeIn > 1200) return end(limited);
       touch();
-      send({ type: "input", text: msg.input });
+      send({ type: "input", text: msg.input, late: late || undefined });
     }
     if (!interrupted) {
       if (msg.output || msg.audio.length || msg.lookups.length) inputStarted = 0;
@@ -309,6 +317,7 @@ function session(phone: WebSocket, start: Start, store: Reader, connect: () => W
       inputLength = bargeIn;
       inputStarted = bargeIn ? Date.now() : 0;
       bargeIn = 0;
+      answered = !interrupted;
       usedTool = interrupted = false;
     }
   }
