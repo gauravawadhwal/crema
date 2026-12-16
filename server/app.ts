@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { z, ZodError } from "zod";
+import { crossSite, knownHost } from "./browser-access.js";
 import { requestDecaid } from "./decaid.js";
 import { identifyWithProvider, isRoasterSite } from "./identify.js";
 import { cacheImage, fetchProductPhoto, readCachedImage } from "./images.js";
@@ -108,7 +109,7 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
   // allowed, but only from the origins originAllowed() names. Other pages are refused
   // outright (not just left unreadable), so they can't spend AI calls either.
   const extraOrigins = parseOrigins(deps.corsOrigins ?? process.env.CORS_ORIGINS);
-  app.use("/api/*", async (c, next) => {
+  app.use("/api/*", knownHost, async (c, next) => {
     const origin = c.req.header("origin");
     if (origin && !originAllowed(origin, c.req.header("host"), extraOrigins)) {
       return c.json({ error: "this page isn't allowed to use the Crema server (see CORS_ORIGINS)" }, 403);
@@ -116,6 +117,13 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     await next();
   });
   app.use("/api/*", cors({ origin: (origin) => origin }));
+  // The machine proxy is for the app served from here. Unlike /api/*, only CORS_ORIGINS widens it.
+  app.use("/decaid/*", knownHost, async (c, next) => {
+    const origin = c.req.header("origin");
+    const listed = !!origin && (extraOrigins.includes("*") || extraOrigins.includes(origin));
+    if (!listed && crossSite(c)) return c.json({ error: "this page isn't allowed to use the machine through the Crema server (see CORS_ORIGINS)" }, 403);
+    await next();
+  });
 
   app.onError((err, c) => {
     if (err instanceof ZodError) return c.json({ error: "invalid request", issues: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`) }, 400);

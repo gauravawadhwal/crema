@@ -34,7 +34,7 @@ try {
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin === base) return route.continue();
-    if (url.hostname === "phone.invalid") {
+    if (url.hostname === "phone.lan") {
       const request = route.request();
       const response = await app.request(url.pathname, {
         method: request.method(), headers: { ...request.headers(), host: url.host }, body: request.postDataBuffer(),
@@ -246,7 +246,7 @@ try {
   await Promise.all([page.waitForEvent("load"), click("forget")]);
   await visible("pair");
   await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("http://phone.invalid/voice");
+  await page.goto("http://phone.lan/voice");
   assert.equal(await page.evaluate(() => window.isSecureContext), false);
   await pair();
   assert.equal(await page.isVisible("#talk"), false);

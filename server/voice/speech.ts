@@ -79,7 +79,7 @@ function rejectSpeech(reason: string): never {
 const Interaction = z.object({
   steps: z.array(z.object({
     type: z.string(),
-    content: z.array(z.object({ type: z.string(), mime_type: z.string().optional(), data: z.string().optional() })).optional(),
+    content: z.array(z.object({ type: z.string(), data: z.string().optional() })).optional(),
   })),
 });
 
@@ -104,7 +104,6 @@ async function readAudio(response: Response) {
   const audio = parsed.data.steps.filter(s => s.type === "model_output").flatMap(s => s.content ?? [])
     .findLast(part => part.type === "audio");
   if (!audio?.data) rejectSpeech("missing audio");
-  if (audio.mime_type !== undefined && audio.mime_type !== "audio/wav") rejectSpeech("MIME type");
   const wav = Buffer.from(audio.data, "base64");
   if (wav.toString("base64") !== audio.data) rejectSpeech("base64");
   const problem = wavProblem(wav, 24_000, 120, true);

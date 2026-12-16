@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { crossSite, knownHost } from "../browser-access.js";
 import { formatModelName } from "../control/review-source.js";
 import { GeminiApiProvider } from "../llm/gemini-api.js";
 import { Edit, shotStore, Tag, VoiceError } from "./shots.js";
@@ -49,14 +50,9 @@ export function createVoiceApp(decaidUrl?: string | null) {
 
   app.use("/api/voice/*", async (c, next) => {
     c.header("cache-control", "no-store");
-    const site = c.req.header("sec-fetch-site");
-    const origin = c.req.header("origin");
-    // Serve terminates HTTPS but preserves the external Host, including :8443.
-    const host = (c.req.header("host") ?? new URL(c.req.url).host).toLowerCase();
-    if ((site !== undefined && site !== "same-origin" && site !== "none") ||
-        (origin !== undefined && origin !== "https://" + host && origin !== "http://" + host)) {
-      return c.json({ error: "Open Ask Crema on this server to use voice." }, 403);
-    }
+    await next();
+  }, knownHost, async (c, next) => {
+    if (crossSite(c)) return c.json({ error: "Open Ask Crema on this server to use voice." }, 403);
     if (!store || !gemini.configured) {
       return c.json({ error: "Voice needs a Decaid address and Gemini key on the server. See voice-setup.md." }, 503);
     }
