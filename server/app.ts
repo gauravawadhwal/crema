@@ -3,6 +3,8 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { z, ZodError } from "zod";
+import { crossSite, knownHost } from "./browser-access.js";
+import { requestDecaid } from "./decaid.js";
 import { identifyWithProvider, isRoasterSite } from "./identify.js";
 import { cacheImage, fetchProductPhoto, readCachedImage } from "./images.js";
 import type { ProviderChain } from "./llm/index.js";
@@ -100,11 +102,14 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
   const { llm } = deps;
   const decaidUrl = deps.decaidUrl?.replace(/\/+$/, "") || null;
   const app = new Hono();
+  // Voice has a stricter origin policy, including for preflight requests.
+  if (deps.includeVoice !== false) app.route("/", createVoiceApp(decaidUrl));
+
   // The tablet skin is served by Decaid from another origin, so cross-origin calls are
   // allowed, but only from the origins originAllowed() names. Other pages are refused
   // outright (not just left unreadable), so they can't spend AI calls either.
   const extraOrigins = parseOrigins(deps.corsOrigins ?? process.env.CORS_ORIGINS);
-  app.use("/api/*", async (c, next) => {
+  app.use("/api/*", knownHost, async (c, next) => {
     const origin = c.req.header("origin");
     if (origin && !originAllowed(origin, c.req.header("host"), extraOrigins)) {
       return c.json({ error: "this page isn't allowed to use the Crema server (see CORS_ORIGINS)" }, 403);
@@ -112,6 +117,11 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     await next();
   });
   app.use("/api/*", cors({ origin: (origin) => origin }));
+  // The machine proxy is only for the app served from here; CORS_ORIGINS doesn't widen it.
+  app.use("/decaid/*", knownHost, async (c, next) => {
+    if (crossSite(c)) return c.json({ error: "this page isn't allowed to use the machine through the Crema server (open the app from this server)" }, 403);
+    await next();
+  });
 
   app.onError((err, c) => {
     if (err instanceof ZodError) return c.json({ error: "invalid request", issues: err.issues.map((i) => `${i.path.join(".")}: ${i.message}`) }, 400);
@@ -225,17 +235,24 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
   /** Same-origin proxy to Decaid's REST API, for the phone app served from here. */
   app.all("/decaid/*", async (c) => {
     if (!decaidUrl) return c.json({ error: "DECAID_URL isn't set on the Crema server" }, 503);
-    const target = new URL(c.req.path.replace(/^\/decaid/, "") + (new URL(c.req.url).search || ""), decaidUrl);
-    const init: RequestInit = { method: c.req.method, headers: { "content-type": c.req.header("content-type") ?? "application/json" } };
-    if (!["GET", "HEAD"].includes(c.req.method)) init.body = await c.req.arrayBuffer();
+    const target = new URL(decaidUrl);
+    target.pathname = c.req.path.slice("/decaid".length);
+    target.search = new URL(c.req.url).search;
+    const headers: Record<string, string> = { "content-type": c.req.header("content-type") ?? "application/json" };
+    // Decaid checks the caller's fetch metadata to reject cross-site requests.
+    for (const [name, value] of c.req.raw.headers) {
+      if (name.startsWith("sec-fetch-")) headers[name] = value;
+    }
+    const method = c.req.method;
+    const body = ["GET", "HEAD"].includes(method) ? undefined : Buffer.from(await c.req.arrayBuffer());
     try {
-      const res = await fetch(target, init);
-      return new Response(res.body, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json" } });
+      return await requestDecaid(target, {
+        method, headers, body, signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(30_000)]),
+      });
     } catch (e) {
       return c.json({ error: `Couldn't reach the machine: ${(e as Error).message}` }, 502);
     }
   });
 
-  if (deps.includeVoice !== false) app.route("/", createVoiceApp(decaidUrl));
   return app;
 }

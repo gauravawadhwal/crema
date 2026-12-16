@@ -5,13 +5,15 @@ import { serve } from "@hono/node-server";
 import { chromium } from "playwright";
 import { createApp } from "../server/app.js";
 import { ProviderChain } from "../server/llm/index.js";
-import { answer, decaidUrl, fixture, key, token, transcript } from "../test/voice-fixture.js";
+import { answer, fixture, key, token, transcript } from "../test/voice-fixture.js";
 
 const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
 process.env.GEMINI_API_KEY = key;
+delete process.env.CREMA_VOICE_PAIRING;
 process.env.CREMA_VOICE_TOKEN = token;
-const f = fixture();
+const f = await fixture();
+const { decaidUrl } = f;
 globalThis.fetch = f.fetch as typeof fetch;
 delete process.env.CREMA_VOICE_TTS;
 let app = createApp({ llm: new ProviderChain(["mock"]), decaidUrl });
@@ -32,7 +34,7 @@ try {
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin === base) return route.continue();
-    if (url.hostname === "phone.invalid") {
+    if (url.hostname === "phone.lan") {
       const request = route.request();
       const response = await app.request(url.pathname, {
         method: request.method(), headers: { ...request.headers(), host: url.host }, body: request.postDataBuffer(),
@@ -104,6 +106,20 @@ try {
   };
 
   await now(9);
+  await page.goto(base + "/voice");
+  await visible("debrief");
+  assert(await page.isHidden("#pair") && await page.isHidden("#forget"));
+  assert(await page.isVisible("#privacy"));
+  await page.evaluate(() => sessionStorage.setItem("crema:voiceToken", "stale"));
+  const reload = page.waitForRequest(r => r.url().endsWith("/api/voice/latest"));
+  await page.reload();
+  assert.equal((await reload).headers().authorization, undefined);
+  await visible("debrief");
+  assert(await page.isHidden("#pair"));
+  await page.evaluate(() => sessionStorage.removeItem("crema:voiceToken"));
+  f.requests.length = 0;
+  process.env.CREMA_VOICE_PAIRING = "on";
+  app = createApp({ llm: new ProviderChain(["mock"]), decaidUrl });
   await page.goto(base + "/voice");
   await capture("pair");
   await page.fill("#token", "wrong");
@@ -230,7 +246,7 @@ try {
   await Promise.all([page.waitForEvent("load"), click("forget")]);
   await visible("pair");
   await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("http://phone.invalid/voice");
+  await page.goto("http://phone.lan/voice");
   assert.equal(await page.evaluate(() => window.isSecureContext), false);
   await pair();
   assert.equal(await page.isVisible("#talk"), false);
@@ -457,4 +473,5 @@ try {
 } finally {
   await browser.close();
   server.close();
+  f.close();
 }

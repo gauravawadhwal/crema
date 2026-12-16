@@ -2,22 +2,31 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApp } from "../server/app.js";
 import { ProviderChain } from "../server/llm/index.js";
 import { createVoiceApp } from "../server/voice/app.js";
-import { answer, decaidUrl, fixture, key, pcm, token, transcript } from "./voice-fixture.js";
+import { answer, fixture, key, pcm, token, transcript } from "./voice-fixture.js";
 
-const headers = { authorization: "Bearer " + token };
-const deps = { llm: new ProviderChain(["mock"]), decaidUrl };
-let app: ReturnType<typeof createApp>, f: ReturnType<typeof fixture>;
+const headers = { host: "crema.lan:8443", origin: "https://crema.lan:8443", "sec-fetch-site": "same-origin" };
+const authorization = "Bearer " + token;
+const deps = { llm: new ProviderChain(["mock"]), decaidUrl: "" };
+let app: ReturnType<typeof createApp>, f: Awaited<ReturnType<typeof fixture>>;
 
-beforeEach(() => {
-  f = fixture();
+beforeEach(async () => {
+  f = await fixture();
+  deps.decaidUrl = f.decaidUrl;
   vi.stubEnv("CREMA_VOICE_TTS", undefined);
   vi.stubEnv("CREMA_TTS_VOICE", undefined);
   vi.stubEnv("GEMINI_API_KEY", key);
+  vi.stubEnv("CREMA_VOICE_PAIRING", undefined);
   vi.stubEnv("CREMA_VOICE_TOKEN", token);
   vi.stubGlobal("fetch", f.fetch);
   app = createApp(deps);
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); });
+afterEach(() => {
+  f.close();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
 
 const turn = (input: object, audio?: Blob) => {
   const body = new FormData();
@@ -34,7 +43,107 @@ function wav() {
   return new Blob([data], { type: "audio/wav" });
 }
 
-it("pairs every data route before reads, writes or spending, and keeps both secrets server-side", async () => {
+it("passes browser fetch metadata through to Decaid and keeps server calls metadata-free", async () => {
+  const path = "/decaid/api/v1/shots/kenya2";
+  for (const site of ["cross-site", "same-site", "", "same-origin", "none"]) {
+    const metadata: Record<string, string> = { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
+    if (site) metadata["sec-fetch-site"] = site;
+    const res = await app.request(path, {
+      method: "PUT", headers: { ...metadata, authorization: "private", cookie: "private" },
+      body: JSON.stringify({ annotations: { espressoNotes: site } }),
+    });
+    expect(res.status).toBe(["same-origin", "none"].includes(site) ? 200 : 403);
+    if (["cross-site", "same-site"].includes(site)) {
+      expect(f.received).toEqual([]);
+    } else {
+      expect(f.received.at(-1)).toMatchObject(metadata);
+      expect(f.received.at(-1)).not.toHaveProperty("authorization");
+      expect(f.received.at(-1)).not.toHaveProperty("cookie");
+    }
+    await res.text();
+  }
+  const crossSite = await app.request(path, { headers: { "sec-fetch-site": "cross-site" } });
+  expect(crossSite.status).toBe(403);
+  await crossSite.text();
+  expect(f.writes.map(w => w.annotations.espressoNotes)).toEqual(["same-origin", "none"]);
+  f.received.length = 0;
+  expect((await (await app.request(path)).json()).id).toBe("kenya2");
+  expect((await latest()).shot.id).toBe("kenya2");
+  expect(f.received.flatMap(h => Object.keys(h).filter(k => k.startsWith("sec-fetch-")))).toEqual([]);
+});
+
+it("keeps other websites off the machine proxy, including a no-preflight POST", async () => {
+  const path = "/decaid/api/v1/shots/kenya2";
+  const open = createApp({ ...deps, corsOrigins: "*" });
+  const post = (origin: string) => open.request(path, {
+    method: "PUT", headers: { host: "192.168.1.20:8787", origin, "content-type": "text/plain" },
+    body: JSON.stringify({ annotations: { espressoNotes: origin } }),
+  });
+  for (const origin of ["http://evil.example", "http://192.168.1.99:3000", "http://localhost:3000", "https://panel.example.org", "null"]) {
+    expect((await post(origin)).status).toBe(403);
+  }
+  expect(f.requests).toEqual([]);
+  const res = await post("http://192.168.1.20:8787");
+  expect(res.status).toBe(200);
+  await res.text();
+  expect(f.writes.map(w => w.annotations.espressoNotes)).toEqual(["http://192.168.1.20:8787"]);
+});
+
+it("refuses a rebound Host name and serves local and listed names", async () => {
+  vi.stubEnv("CREMA_HOSTS", "crema.example.org");
+  const paths = ["/api/config", "/api/voice/latest", "/decaid/api/v1/shots/kenya2"];
+  const get = async (path: string, host: string) => {
+    const res = await app.request(path, { headers: { host, origin: "http://" + host } });
+    await res.text();
+    return res.status;
+  };
+  for (const host of ["evil.example:8787", "nas.local.evil.example", "192.168.1.20.evil.example"]) {
+    for (const path of paths) expect(await get(path, host)).toBe(403);
+  }
+  expect(f.requests).toEqual([]);
+  for (const host of [
+    "192.168.1.20:8787", "[fd00::20]:8787", "localhost:8787", "nas:8787", "nas.local", "nas.home",
+    "nas.home.arpa", "nas.lan", "nas.tail1234.ts.net:8443", "crema.example.org",
+  ]) {
+    for (const path of paths) expect(await get(path, host)).toBe(200);
+  }
+});
+
+it.each(["combined", "voice only"])("blocks other sites before any voice action on the %s listener", async mode => {
+  const listener = mode === "combined" ? createApp({ ...deps, corsOrigins: "*" }) : createVoiceApp(f.decaidUrl);
+  for (const bad of [
+    { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }, { "sec-fetch-site": "" },
+    { origin: "null" }, { origin: "" }, { origin: "https://crema.lan" }, { origin: "https://other.test:8443" },
+    { origin: "http://localhost:3000", "x-forwarded-host": "localhost:3000" },
+  ]) {
+    const denied = { ...headers, ...bad };
+    const form = new FormData();
+    form.set("turn", JSON.stringify({ question: "Compare the last two shots", timeZone: "Australia/Sydney" }));
+    for (const [route, init] of [
+      ["latest", {}], ["turn", { method: "POST", body: form }],
+      ["note", { method: "POST", body: JSON.stringify(edit) }],
+      ["speech", { method: "POST", body: "{}" }], ["turn", { method: "OPTIONS" }],
+    ] as const) {
+      const res = await listener.request("/api/voice/" + route, { ...init, headers: denied });
+      expect(res.status).toBe(403);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    }
+  }
+  expect(f.requests).toEqual([]);
+  for (const allowed of [headers, { "sec-fetch-site": "none" }, { origin: "http://localhost" }, {}]) {
+    expect((await listener.request("/api/voice/latest", { headers: allowed })).status).toBe(200);
+  }
+});
+
+it("opens Ask Crema without a token even when a previous token is configured", async () => {
+  expect((await app.request("/api/voice/latest")).status).toBe(200);
+  vi.stubEnv("CREMA_VOICE_TOKEN", undefined);
+  expect((await createApp(deps).request("/api/voice/latest")).status).toBe(200);
+});
+
+it("requires a token on every route only when pairing is enabled and keeps both secrets server-side", async () => {
+  vi.stubEnv("CREMA_VOICE_PAIRING", "on");
+  app = createApp(deps);
   for (const path of ["/voice", "/voice/phone.js", "/voice/audio.js", "/api/config"]) {
     const res = await app.request(path);
     expect(res.status).toBe(200);
@@ -43,17 +152,21 @@ it("pairs every data route before reads, writes or spending, and keeps both secr
     expect(body).not.toContain(token);
   }
   for (const [route, method] of [["latest", "GET"], ["turn", "POST"], ["note", "POST"], ["speech", "POST"]]) {
-    for (const authorization of ["", headers.authorization + "x"]) {
-      expect((await app.request("/api/voice/" + route, { method, headers: { authorization } })).status).toBe(401);
+    for (const wrong of ["", authorization + "x"]) {
+      expect((await app.request("/api/voice/" + route, { method, headers: { authorization: wrong } })).status).toBe(401);
     }
   }
-  vi.stubEnv("CREMA_VOICE_TOKEN", "");
-  expect((await createApp(deps).request("/api/voice/latest", { headers })).status).toBe(503);
+  expect((await app.request("/api/voice/latest", { headers: { authorization, "sec-fetch-site": "cross-site" } })).status).toBe(403);
+  for (const invalid of ["", "too short"]) {
+    vi.stubEnv("CREMA_VOICE_TOKEN", invalid);
+    expect((await createApp(deps).request("/api/voice/latest", { headers })).status).toBe(503);
+  }
   expect(f.requests).toEqual([]);
+  expect((await app.request("/api/voice/latest", { headers: { ...headers, authorization } })).status).toBe(200);
 });
 
 it("serves the optional voice-only app without the proxy, unpaired transcription or skin", async () => {
-  const isolated = createVoiceApp(decaidUrl);
+  const isolated = createVoiceApp(f.decaidUrl);
   for (const path of ["/", "/api/config", "/decaid/api/v1/workflow", "/api/transcribe"]) {
     expect((await isolated.request(path)).status).toBe(404);
   }
@@ -82,7 +195,7 @@ it("grounds typed turns and follow-ups in local-time history, beans, reviews and
   expect(prompt.recentShots[0].when).toContain("Thursday");
   expect(prompt.recentShots[0].review).toContain("Pressure held");
   expect(JSON.stringify(prompt)).not.toContain("not sent to the model");
-  expect(f.requests.filter(r => r.includes(decaidUrl)).every(r => r.startsWith("GET ") && !r.includes("machine"))).toBe(true);
+  expect(f.requests.filter(r => r.includes(f.decaidUrl)).every(r => r.startsWith("GET ") && !r.includes("machine"))).toBe(true);
 });
 
 it("pins both Gemini calls, anchors a debrief to the chosen shot and only proposes a note", async () => {
@@ -119,7 +232,8 @@ it("serializes stale saves and preserves the full review, unrelated extras and r
   original.espressoNotes = transcript;
   original.extras.crema.tasteTags = after.tags;
   expect(f.shots[0].annotations).toEqual(original);
-  expect(f.requests.filter(r => r.startsWith("PUT"))).toEqual(["PUT " + decaidUrl + "/api/v1/shots/kenya2"]);
+  expect(f.received.flatMap(h => Object.keys(h).filter(k => k.startsWith("sec-fetch-")))).toEqual([]);
+  expect(f.requests.filter(r => r.startsWith("PUT"))).toEqual(["PUT " + f.decaidUrl + "/api/v1/shots/kenya2"]);
 });
 
 it("reads string numbers and drops unreadable optional fields instead of failing every voice route", async () => {
@@ -270,6 +384,48 @@ it("issues a fresh approval each time Latest is read, so a tap after a long wait
   const fresh = (await latest()).speech;
   expect(fresh.expires).toBeGreaterThan(stale.expires);
   expect((await speech(fresh)).status).toBe(200);
+});
+
+it("accepts plain WAV and intact Gemini provenance, rejecting malformed chunks with masked reasons", async () => {
+  const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+  enableSpeech();
+  const signed = (await latest()).speech;
+  const original = f.audio;
+  // The captured format has 320640 bytes of samples followed by a 7708-byte C2PA payload.
+  for (const audio of [pcm(), original]) {
+    f.audio = audio;
+    const reply = await speech(signed);
+    expect(reply.status).toBe(200);
+    expect(Buffer.from(await reply.arrayBuffer()).equals(audio)).toBe(true);
+  }
+  for (const [offset, value, reason] of [
+    [4, 320_676, "RIFF header"], [40, 0, "PCM data"], [40, 320_639, "PCM data"],
+    [40, 400_000, "PCM data"], [320_684, 0, "trailing chunk"], [320_688, 7710, "C2PA size"],
+  ] as const) {
+    f.audio = Buffer.from(original);
+    f.audio.writeUInt32LE(value, offset);
+    const failed = await speech(signed);
+    expect(failed.status).toBe(502);
+    expect(await failed.text()).not.toContain(reason);
+    expect(log).toHaveBeenLastCalledWith("Gemini speech rejected", reason);
+  }
+  expect(log).toHaveBeenCalledTimes(6);
+  const upload = Buffer.from(original);
+  upload.writeUInt32LE(16000, 24);
+  upload.writeUInt32LE(32000, 28);
+  expect((await turn({}, new Blob([upload], { type: "audio/wav" }))).status).toBe(400);
+});
+
+it("rejects noncanonical base64 without logging provider content", async () => {
+  const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+  enableSpeech();
+  const signed = (await latest()).speech;
+  const data = pcm().toString("base64") + " ";
+  vi.stubGlobal("fetch", async () => Response.json({
+    steps: [{ type: "model_output", content: [{ type: "audio", data }] }],
+  }));
+  expect((await speech(signed)).status).toBe(502);
+  expect(log.mock.calls).toEqual([["Gemini speech rejected", "base64"]]);
 });
 
 it("masks provider errors, malformed WAV and oversized streamed responses", async () => {

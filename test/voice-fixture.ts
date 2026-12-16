@@ -1,8 +1,9 @@
 // Fictional Decaid records and Gemini HTTP boundary, shared by Vitest and Playwright.
-// All fetches in the server process terminate here, including unexpected requests.
+import { once } from "node:events";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import { text } from "node:stream/consumers";
 export const token = "test-only-pairing-token-for-voice";
 export const key = "fictional-google-key";
-export const decaidUrl = "http://decaid.invalid";
 export const transcript = "Sweet berry and dark chocolate, not sour. A little thin.";
 export const answer = "You used 1.40 on the P80. The same 40 g took four seconds longer than Tuesday’s shot at 1.45.";
 
@@ -45,13 +46,45 @@ export function pcm(rate = 24000) {
   return data;
 }
 
-export function fixture() {
+// Synthetic silence and placeholder metadata with the chunk sizes from a live Gemini response.
+export function geminiWav() {
+  const wav = Buffer.alloc(328_400);
+  Buffer.from("52494646c802050057415645666d74201000000001000100c05d000080bb0000020010006461746180e40400", "hex").copy(wav);
+  wav.write("C2PA", 320_684);
+  wav.writeUInt32LE(7708, 320_688);
+  return wav;
+}
+
+export async function fixture() {
   const shots = [shot("kenya2", "2026-12-09T21:42:00Z", "1.40", 27), shot("kenya1", "2026-12-07T21:10:00Z", "1.45", 23)];
   const requests: string[] = [];
   const calls: { url: string; body: any; headers: Headers }[] = [];
   const writes: any[] = [];
+  const received: IncomingHttpHeaders[] = [];
+  const server = createServer(async (req, res) => {
+    received.push(req.headers);
+    requests.push(req.method + " " + decaidUrl + req.url);
+    // Decaid 0.9.5 treats even a lone Sec-Fetch-Mode as browser metadata.
+    if (Object.keys(req.headers).some(name => name.startsWith("sec-fetch-")) &&
+        !["same-origin", "none"].includes(req.headers["sec-fetch-site"] as string)) {
+      res.writeHead(403).end();
+      return;
+    }
+    try {
+      const reply = decaid(new URL(req.url!, decaidUrl), req.method!, await text(req));
+      res.writeHead(reply.status, { "content-type": "application/json" }).end(await reply.text());
+    } catch {
+      res.writeHead(500).end();
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("Missing Decaid address");
+  const decaidUrl = "http://127.0.0.1:" + addr.port;
   const state = {
-    shots, requests, calls, writes, answer, audio: pcm(), aiEnabled: true, transcript, fail: false,
+    decaidUrl, received, close: () => server.close(),
+    shots, requests, calls, writes, answer, audio: geminiWav(), aiEnabled: true, transcript, fail: false,
     fetch: async (url: string, init: RequestInit = {}) => {
       requests.push((init.method ?? "GET") + " " + url);
       if (url.startsWith("https://generativelanguage.googleapis.com/")) {
@@ -59,7 +92,7 @@ export function fixture() {
         calls.push({ url, body, headers: new Headers(init.headers) });
         if (state.fail) return new Response(key, { status: 503 });
         if (url.endsWith("/interactions")) {
-          return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", data: state.audio.toString("base64") }] }] });
+          return Response.json({ steps: [{ type: "model_output", content: [{ type: "audio", mime_type: "audio/wav", data: state.audio.toString("base64") }] }] });
         }
         const part = body.contents[0].parts[0];
         const reply = part.inline_data ? { text: state.transcript } : JSON.parse(part.text).tastingShot ?
@@ -67,24 +100,27 @@ export function fixture() {
           { answer: state.answer, shotIds: ["../../machine", "kenya2", "kenya1", "kenya2"], tasteTags: ["Sour"] };
         return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] });
       }
-      if (!url.startsWith(decaidUrl + "/api/v1/")) throw new Error("Unexpected request");
-      const path = new URL(url).pathname;
-      if (path === "/api/v1/store/crema/settings") return Response.json({ aiEnabled: state.aiEnabled, grinderId: "lagom-p80" });
-      if (path === "/api/v1/beans") return Response.json([{ name: "Cloudline Ethiopia", roaster: "Copper Kettle" }]);
-      if (path === "/api/v1/shots") {
-        const query = new URL(url).searchParams, offset = Number(query.get("offset"));
-        const page = shots.slice(offset, offset + Math.min(Number(query.get("limit")), 20));
-        return Response.json({ items: page.map(({ measurements, ...s }) => s), total: shots.length });
-      }
-      const s = shots.find(s => path === "/api/v1/shots/" + s.id);
-      if (!s) throw new Error("Unexpected path");
-      if (init.method === "PUT") {
-        const patch = JSON.parse(String(init.body));
-        writes.push(patch);
-        Object.assign(s.annotations, patch.annotations);
-      }
-      return Response.json(s);
+      throw new Error("Unexpected request");
     },
   };
   return state;
+
+  function decaid(url: URL, method: string, body: string) {
+    const path = url.pathname;
+    if (path === "/api/v1/store/crema/settings") return Response.json({ aiEnabled: state.aiEnabled, grinderId: "lagom-p80" });
+    if (path === "/api/v1/beans") return Response.json([{ name: "Cloudline Ethiopia", roaster: "Copper Kettle" }]);
+    if (path === "/api/v1/shots") {
+      const query = url.searchParams, offset = Number(query.get("offset"));
+      const page = shots.slice(offset, offset + Math.min(Number(query.get("limit")), 20));
+      return Response.json({ items: page.map(({ measurements, ...s }) => s), total: shots.length });
+    }
+    const s = shots.find(s => path === "/api/v1/shots/" + s.id);
+    if (!s) throw new Error("Unexpected path");
+    if (method === "PUT") {
+      const patch = JSON.parse(body);
+      writes.push(patch);
+      Object.assign(s.annotations, patch.annotations);
+    }
+    return Response.json(s);
+  }
 }

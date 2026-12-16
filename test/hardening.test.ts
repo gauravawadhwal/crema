@@ -39,7 +39,7 @@ describe("upload limits on /api/identify", () => {
 });
 
 describe("who may call /api/*", () => {
-  const call = (origin: string | null, a = app(), host = "crema.test:8787") =>
+  const call = (origin: string | null, a = app(), host = "crema.lan:8787") =>
     a.request("/api/config", { headers: { ...(origin ? { origin } : {}), host } });
 
   it("allows requests with no Origin (curl, same-origin GET)", async () => {
@@ -50,7 +50,7 @@ describe("who may call /api/*", () => {
     "http://decaid.local:3000",
     "http://localhost:19001", // development and scripts/e2e-live.cjs
     "http://127.0.0.1:5173",
-    "http://crema.test:8787", // the server's own origin
+    "http://crema.lan:8787", // the server's own origin
   ])("allows %s", async (origin) => {
     const res = await call(origin);
     expect(res.status).toBe(200);

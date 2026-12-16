@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Hono } from "hono";
 import { serve } from "@hono/node-server";
-import { decaidUrl, fixture, key, token } from "./voice-fixture.js";
+import { fixture, key, token } from "./voice-fixture.js";
 
 // Capture the listeners at the network boundary and exercise their real request handlers.
 vi.mock("@hono/node-server", () => ({ serve: vi.fn() }));
+let close: () => void;
 async function start(port?: string, only?: string) {
   vi.resetModules();
   vi.stubEnv("HOST", "127.0.0.1");
@@ -13,9 +14,11 @@ async function start(port?: string, only?: string) {
   vi.stubEnv("CREMA_VOICE_ONLY", only);
   vi.stubEnv("LLM_PROVIDERS", "mock");
   vi.stubEnv("GEMINI_API_KEY", key);
+  vi.stubEnv("CREMA_VOICE_PAIRING", "on");
   vi.stubEnv("CREMA_VOICE_TOKEN", token);
-  vi.stubEnv("DECAID_URL", decaidUrl);
-  const fake = fixture();
+  const fake = await fixture();
+  vi.stubEnv("DECAID_URL", fake.decaidUrl);
+  close = fake.close;
   vi.stubGlobal("fetch", (url: URL | string, init?: RequestInit) => fake.fetch(String(url), init));
   await import("../server/main.js");
   return vi.mocked(serve).mock.calls.map(([options]) => ({
@@ -23,7 +26,7 @@ async function start(port?: string, only?: string) {
     request: (path: string, init?: RequestInit) => (options.fetch as Hono["fetch"])(new Request("http://localhost" + path, init)),
   }));
 }
-afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => { close(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it("moves all Ask Crema routes to a voice-only listener, keeping the skin and regular API on PORT", async () => {
   const listeners = await start("9011");
