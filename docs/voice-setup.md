@@ -2,7 +2,7 @@
 
 Open **/** on the private HTTPS server in Safari for voice, bag photos, history and machine controls together. The **Ask** tab starts in **Question** mode with the latest espresso. Choose **Tasting note** to dictate a note and review it before saving. Leaving Ask stops recording and playback. The dedicated `/voice` page still opens directly to Latest when available. Voice cannot operate the machine.
 
-**Upgrade notice.** With both `CREMA_VOICE_PORT` and a valid `CREMA_VOICE_ORIGIN` set, the formerly voice-only address now serves the full app. Anyone allowed through can read and edit coffee records, use the configured AI providers and operate the machine through the Decaid proxy. Restrict tailnet access **before upgrading**, even with pairing on. To keep the second port voice-only, unset the origin and Live settings.
+**Upgrade notice.** With both `CREMA_VOICE_PORT` and a valid `CREMA_VOICE_ORIGIN` set, the formerly voice-only address now serves the full app. It reaches the whole app, including the machine controls (Espresso and Stop), coffee records and the configured AI providers. The tailnet is the access boundary. Voice pairing covers only the voice API, not the rest of the app. The server checks browser headers, but other clients can forge them, and per-route identity checks aren't implemented. To narrow access, add a Tailscale access rule that limits this address and port to your own devices, and check your policy for broader grants. Do this **before upgrading**. To keep the second port voice-only, unset the origin and Live settings.
 
 ## Before you start
 

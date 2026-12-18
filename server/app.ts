@@ -256,10 +256,10 @@ export function createApp(deps: {
 
   /** Same-origin proxy to Decaid's REST API, for the phone app served from here. */
   app.all("/decaid/*", async (c) => {
-    if (c.req.path.startsWith("/decaid/ws/")) return c.notFound();
     if (!decaidUrl) return c.json({ error: "DECAID_URL isn't set on the Crema server" }, 503);
     const target = new URL(decaidUrl);
     target.pathname = c.req.path.slice("/decaid".length);
+    if (!target.pathname.startsWith("/api/v1/")) return c.notFound();
     target.search = new URL(c.req.url).search;
     const headers: Record<string, string> = { "content-type": c.req.header("content-type") ?? "application/json" };
     // Decaid checks the caller's fetch metadata to reject cross-site requests.
