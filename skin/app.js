@@ -915,7 +915,8 @@ function makeLiveApi(conn) {
       skipStep: () => j(D("/machine/state/skipStep"), { method: "PUT" }),
       tare: () => j(D("/scale/tare"), { method: "PUT" }),
       reconnectScale() {
-        const ws = devicesSlot?.ws;
+        // The server relay is read-only. Use Decaid's existing REST scan there.
+        const ws = conn.decaid === "/decaid" ? null : devicesSlot?.ws;
         if (ws && ws.readyState === WebSocket.OPEN) {
           try {
             ws.send(JSON.stringify({ command: "scan", connect: true, connectPreferredScaleEarly: true }));
@@ -2275,7 +2276,7 @@ async function skipStep() {
 }
 function renderControls() {
   syncExitButton();
-  const pouring = shotRunning() && location.hash !== "#shelf" && location.hash !== "#add" && location.hash !== "#profiles" && location.hash !== "#shots" && location.hash !== "#settings";
+  const pouring = shotRunning() && document.body.classList.contains("on-brew");
   document.body.classList.toggle("pouring", pouring);
   $("#pourTop").hidden = !pouring;
   $("#pourLeft").hidden = !pouring;
@@ -3080,7 +3081,7 @@ function opOverlay() {
   const st = S.snap?.state?.state, o = $("#opOverlay");
   const kind = ["steam", "hotWater", "flush"].includes(st) ? st : null;
   if (!kind) { o.hidden = true; S.opKind = null; return; }
-  if (S.opKind !== kind) { S.opKind = kind; S.opStart = Date.now(); }
+  if (S.opKind !== kind) { S.opKind = kind; S.opStart = Date.now(); suspendAsk(); }
   const p = S.presets, sel = p?.selected || {};
   const t = (Date.now() - S.opStart) / 1000; // steam/water/flush run in real time
   const total = kind === "steam" ? p?.steam[sel.steam]?.seconds || 0 : kind === "hotWater" ? (p?.water[sel.water]?.ml || 120) / 6 : p?.flush[sel.flush]?.seconds || 5;
@@ -3097,7 +3098,7 @@ function opOverlay() {
 function updateSaver() {
   const asleep = S.snap?.state?.state === "sleeping";
   clearTimeout(updateSaver._t);
-  if (asleep && S.saver) updateSaver._t = setTimeout(() => { $("#saver").hidden = false; tickSaver(); }, 4000);
+  if (asleep && S.saver) updateSaver._t = setTimeout(() => { suspendAsk(); $("#saver").hidden = false; tickSaver(); }, 4000);
   else $("#saver").hidden = true;
 }
 function tickSaver() {
@@ -4831,9 +4832,11 @@ async function discoverConnections() {
   }
 
   const savedDecaid = local.get("decaid", "");
-  if (conn.crema === "" && conn.cremaInfo?.decaidUrl && !savedDecaid) {
+  // A stale local tablet address must not bypass the configured proxy on HTTPS.
+  if (conn.crema === "" && conn.cremaInfo?.decaidUrl &&
+      (!savedDecaid || savedDecaid === conn.cremaInfo.decaidUrl || (location.protocol === "https:" && conn.cremaInfo.decaidWs))) {
     conn.decaid = "/decaid";
-    conn.decaidWs = wsFrom(conn.cremaInfo.decaidUrl);
+    conn.decaidWs = wsFrom(location.origin) + "/decaid";
   } else {
     conn.decaid = savedDecaid || defaultDecaid();
     conn.decaidWs = wsFrom(conn.decaid);
@@ -4882,15 +4885,64 @@ function connectSheet(message = "") {
 }
 
 /* ================= routing + boot ================= */
-const VIEWS = ["brew", "shelf", "add", "profiles", "shots", "settings"];
+const VIEWS = ["brew", "shelf", "add", "profiles", "shots", "settings", "ask"];
+let phoneSize, companion = null;
+
+// Keep the conversation, editor and playback in their original document. A
+// hidden iframe doesn't receive visibilitychange when the app changes tabs.
+function suspendAsk() {
+  $("#askFrame")?.contentWindow?.dispatchEvent(new Event("crema:leave"));
+}
+function showAsk() {
+  if (companion.assistant) {
+    const existing = $("#askFrame");
+    if (existing) return existing.contentWindow.dispatchEvent(new Event("crema:enter"));
+    const frame = document.createElement("iframe");
+    frame.id = "askFrame";
+    frame.title = "Ask Crema";
+    frame.src = "/voice/home";
+    $("#view-ask").append(frame);
+    return;
+  }
+  // In split mode the LAN listener never receives pairing secrets or audio.
+  $("#askLocal").hidden = false;
+  const link = $("#openVoice");
+  link.hidden = !companion.voiceOrigin;
+  if (!link.hidden) link.href = companion.voiceOrigin + "/";
+  $("#voiceHintHome").textContent = link.hidden ? "Voice isn’t configured on this server. You can still add coffee and check your shots."
+    : "For push to talk, live conversation and tasting notes, open the private address with Tailscale connected.";
+  const card = $("#localShot");
+  card.textContent = "Checking the latest shot…";
+  S.api.latestShot().then(shot => {
+    if (!shot) { card.textContent = "No shots yet."; return; }
+    const when = new Date(shot.timestamp).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+    card.innerHTML = `<span class="label">Latest shot · ${esc(when)}</span>
+      <div><h2>${esc(shotCoffee(shot))}</h2><span class="muted">${esc(shot.profileTitle || "")}</span></div>
+      <div class="num">${fmtC(shot.doseG)} g → ${fmtC(shot.yieldG)} g · ${fmtC(shot.timeS)} s</div>`;
+    if (shot.points.length) {
+      const canvas = document.createElement("canvas");
+      card.append(canvas);
+      drawChart(canvas, shot.points, { compact: true });
+    }
+  }).catch(() => { card.textContent = "Couldn’t read the latest shot. Try Shots again."; });
+}
+
 function route(scroll = true) {
   if (activeScrubCanvas) clearChartScrub(activeScrubCanvas);
-  const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "brew";
+  const phone = !!companion && phoneSize.matches;
+  const link = location.hash.slice(1);
+  const v = VIEWS.includes(link) && (link !== "ask" || phone) ? link : phone ? "ask" : "brew";
+  document.body.classList.toggle("companion", phone);
+  $(".tab[data-view=ask]").hidden = !phone;
+  $("#addBag").hidden = v !== "ask";
+  document.body.classList.toggle("on-ask", v === "ask");
+  if (v !== "ask" && !$("#view-ask").hidden) suspendAsk();
   VIEWS.forEach((n) => ($(`#view-${n}`).hidden = n !== v));
   document.body.classList.toggle("on-brew", v === "brew");
   document.body.classList.toggle("on-shots", v === "shots");
   document.body.classList.toggle("pouring", v === "brew" && shotRunning());
   $$(".tab[data-view]").forEach((t) => (t.dataset.view === v || (v === "add" && t.dataset.view === "shelf") ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current")));
+  if (v === "ask") showAsk();
   if (v === "brew") { renderNextShot(); renderFavs(); renderControls(); renderReadouts(); requestAnimationFrame(renderLive); }
   if (v === "shelf") renderShelf();
   if (v === "add") renderAddModes();
@@ -4911,6 +4963,18 @@ async function boot() {
   if (conn?.decaid) S.api = makeLiveApi(conn);
   else if (wantsDeviceFrame() && !local.get("decaid", "")) return showDeviceFrame();
   else S.api = makeDemoApi();
+  if (conn?.decaid === "/decaid" && !inDecaid()) {
+    phoneSize = matchMedia("(max-width: 760px)");
+    companion = conn.cremaInfo;
+    // A sleeping DE1 should not take over a phone used away from the bar.
+    S.saver = local.get("saver", !phoneSize.matches);
+    phoneSize.addEventListener("change", () => {
+      S.saver = local.get("saver", !phoneSize.matches);
+      updateSaver();
+      route();
+    });
+    $("#addBag").onclick = () => setMode(S.api.ai.on ? "photo" : "manual");
+  }
   // Machine streams first: readings and Stop mustn't wait for settings, the shelf or
   // a recipe (which can mean an AI call).
   S.streams = S.api.subscribe({
@@ -4927,7 +4991,7 @@ async function boot() {
   setInterval(checkStaleReadings, 5000);
   document.addEventListener("visibilitychange", () => { checkStaleReadings(); syncScaleReconnect(); });
   // Show the Brew screen (readings, Stop) now; the rest of it fills in as data arrives.
-  if (!location.hash || location.hash === "#brew") route(false);
+  if (!location.hash || location.hash === "#brew" || location.hash === "#ask") route(false);
   S.appSettings = await S.api.settings.get().catch(() => null);
   S.machineInfo = await S.api.machine.info().catch(() => null);
   $("#demoBanner").hidden = !S.api.demo;

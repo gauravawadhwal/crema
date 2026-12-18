@@ -26,6 +26,35 @@ byId("pair").hidden = !pairing;
 byId("loading").hidden = pairing;
 if (!pairing) byId("context").after(byId("privacy"), byId("insecure"));
 
+const home = location.pathname === "/voice/home" && window !== parent;
+const away = () => home && !window.frameElement?.getClientRects().length;
+if (home) {
+  const root = document.documentElement;
+  root.classList.add("home");
+  function theme() {
+    const skin = getComputedStyle(parent.document.documentElement);
+    for (const name of ["bg", "surface", "surface-2", "line", "fg", "muted", "accent", "accent-ink", "pressure", "flow", "weight", "bad", "r", "font-body", "font-display", "font-mono"]) {
+      root.style.setProperty("--" + name, skin.getPropertyValue("--" + name));
+    }
+    root.style.setProperty("--ink", "var(--accent-ink)");
+    root.style.colorScheme = skin.colorScheme;
+  }
+  theme();
+  document.querySelector("header b").textContent = "Ask Crema";
+  byId("ask").textContent = "Question";
+  // Put speech and typing before the record, even on a small phone with a long review.
+  byId("workspace").prepend(byId("dock"));
+  byId("dock").prepend(document.querySelector("nav"));
+  byId("cards").before(byId("debrief"));
+  window.addEventListener("crema:leave", suspend);
+  window.addEventListener("crema:enter", () => {
+    theme();
+    // Existing canvases do not pick up a changed skin from CSS alone.
+    if (!busy && !byId("sheet").open && !byId("workspace").hidden) show(tasting);
+    refresh();
+  });
+}
+
 function unpair() {
   liveVoice?.suspend();
   sessionStorage.removeItem(storageKey);
@@ -108,7 +137,7 @@ function playbackMessage(text) {
   message("sheetPlayback", byId("sheet").open ? text : "");
 }
 function eligible(manual) {
-  return !muted && !document.hidden && (manual || !quiet());
+  return !muted && !document.hidden && !away() && (manual || !quiet());
 }
 function audioSession(type) {
   try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* Optional on Safari. */ }
@@ -361,7 +390,7 @@ function controls(pending = busy) {
   byId("talk").hidden = !canRecord;
   byId("talk").disabled = busy && !recording;
   byId("cancel").hidden = byId("meter").hidden = !recording;
-  byId("talkLabel").textContent = recording ? "Finish" : liveReady && !historyTurns.length ? "Push to talk" : tasting ? "Answer by voice" : historyTurns.length ? "Ask follow-up" : "Push to talk";
+  byId("talkLabel").textContent = recording ? "Finish" : home || liveReady && !historyTurns.length ? "Push to talk" : tasting ? "Answer by voice" : historyTurns.length ? "Ask follow-up" : "Push to talk";
   byId("words").placeholder = tasting ? "Taste · " + clock(latest) + " shot" : "Type a question";
   byId("ask").setAttribute("aria-pressed", String(!tasting));
   byId("latest").setAttribute("aria-pressed", String(tasting));
@@ -373,17 +402,17 @@ function show(taste) {
   tasting = taste;
   message("error");
   byId("debrief").hidden = !taste;
-  byId("intro").hidden = taste || !!historyTurns.length;
+  byId("intro").hidden = taste || !!historyTurns.length || (home && !!latest);
   byId("result").hidden = taste || !historyTurns.length;
   byId("cards").replaceChildren();
-  if (taste) byId("cards").append(card(latest, "Latest shot"));
+  if (taste || (home && latest && !historyTurns.length)) byId("cards").append(card(latest, "Latest shot"));
   else if (historyTurns.length) {
     const turn = historyTurns.at(-1);
     byId("question").textContent = turn.question;
     byId("reply").textContent = turn.answer;
     for (const s of turn.cards) byId("cards").append(card(s, "Cited shot"));
   }
-  byId("context").textContent = taste ? "" : "Uses up to 12 recent shots. Advice only. Crema can’t run the machine.";
+  byId("context").textContent = taste ? "" : "Uses up to 12 recent shots. Voice can’t run the machine.";
   controls();
 }
 byId("latest").onclick = () => { byId("words").value = ""; show(true); };
@@ -392,7 +421,7 @@ byId("example").onclick = () => { byId("words").value = byId("example").textCont
 
 async function refresh(initial = false, forceLatest = false) {
   const editing = () => byId("sheet").open || (!forceLatest && byId("words").value);
-  if (polling || busy || (!initial && (document.hidden || byId("workspace").hidden || editing()))) return;
+  if (polling || busy || (!initial && (away() || document.hidden || byId("workspace").hidden || editing()))) return;
   polling = true;
   try {
     const data = await api("latest");
@@ -412,16 +441,17 @@ async function refresh(initial = false, forceLatest = false) {
     latest = data.shot;
     tags = data.tags;
     byId("model").textContent = data.model;
-    byId("latest").textContent = latest ? "Latest · " + clock(latest) : "No shots yet";
+    byId("latest").textContent = latest ? home ? "Tasting note" : "Latest · " + clock(latest) : "No shots yet";
     if (initial) {
       if (pairing) sessionStorage.setItem(storageKey, token);
       byId("token").value = "";
       byId("setup").hidden = true;
       byId("workspace").hidden = byId("sound").hidden = false;
       byId("forget").hidden = !pairing;
-      show(!!latest);
-    } else if ((changed && (tasting || !historyTurns.length)) || (updated && tasting)) show(!!latest);
-    else controls();
+      show(!home && !!latest);
+    } else if ((changed && (tasting || !historyTurns.length)) || (updated && (tasting || home && !historyTurns.length))) {
+      show((!home || tasting) && !!latest);
+    } else controls();
   } catch (err) {
     if (!busy) {
       liveReady = false;
@@ -475,7 +505,8 @@ async function send(wav) {
     const autoplay = revision === audioRevision && eligible(false);
     releaseClip();
     show(false);
-    window.scrollTo(0, 0);
+    if (home) byId("result").scrollIntoView();
+    else window.scrollTo(0, 0);
     if (tastingShot && turn.cards[0]?.id === tastingShot) {
       confirmNote(turn.cards[0], turn.question, turn.tasteTags, turn);
     }
@@ -512,7 +543,7 @@ byId("talk").onclick = async () => {
     message("status");
     controls(false);
   }
-  if (wav && !ctl.cancelled && !document.hidden) send(wav);
+  if (wav && !ctl.cancelled && !document.hidden && !away()) send(wav);
 };
 function cancelRecording() {
   if (recording) { recording.cancelled = true; recording.stop(false); }

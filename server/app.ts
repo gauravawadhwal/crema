@@ -1,3 +1,4 @@
+import type { LiveRelay } from "./voice/live-relay.js";
 import { createVoiceApp } from "./voice/app.js";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -98,12 +99,36 @@ const DialInBody = z.object({
   history: z.array(PastShot).max(50).optional(),
 });
 
-export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null; corsOrigins?: string; includeVoice?: boolean }) {
+export function createApp(deps: {
+  llm: ProviderChain; decaidUrl?: string | null; corsOrigins?: string;
+  includeVoice?: boolean; live?: LiveRelay; external?: URL; voiceOrigin?: URL;
+}) {
   const { llm } = deps;
   const decaidUrl = deps.decaidUrl?.replace(/\/+$/, "") || null;
   const app = new Hono();
+  const { external } = deps;
+  // On the private port, apply the Serve boundary before every route (including
+  // static files, CORS preflights and the proxy). A bookmark or LAN link can
+  // navigate to the home document. Same-origin GETs often omit Origin.
+  if (external) app.use("*", async (c, next) => {
+    const site = c.req.header("sec-fetch-site"), origin = c.req.header("origin");
+    const read = c.req.method === "GET" || c.req.method === "HEAD";
+    const navigation = read && ["/", "/voice"].includes(c.req.path) && c.req.header("sec-fetch-mode") === "navigate";
+    if (c.req.header("host") !== external.host || ((origin !== undefined || !read) && origin !== external.origin) ||
+        (site !== undefined && site !== "same-origin" && site !== "none" && !navigation)) {
+      return c.json({ error: "Open Crema on the configured private HTTPS address." }, 403);
+    }
+    if (c.req.path.startsWith("/decaid/") && !c.req.path.startsWith("/decaid/api/v1/")) return c.notFound();
+    await next();
+  });
+  app.use("*", async (c, next) => {
+    await next();
+    if (c.res.headers.get("content-type")?.startsWith("text/html") && !c.res.headers.has("content-security-policy")) {
+      c.header("content-security-policy", "frame-ancestors 'self'; base-uri 'none'; object-src 'none'");
+    }
+  });
   // Voice has a stricter origin policy, including for preflight requests.
-  if (deps.includeVoice !== false) app.route("/", createVoiceApp(decaidUrl));
+  if (deps.includeVoice !== false) app.route("/", createVoiceApp(decaidUrl, deps.live));
 
   // The tablet skin is served by Decaid from another origin, so cross-origin calls are
   // allowed, but only from the origins originAllowed() names. Other pages are refused
@@ -131,12 +156,6 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
 
   /** What this server offers. The app reads it to decide what to switch on. */
   app.get("/api/config", (c) => {
-    let decaidWs: string | null = null;
-    if (decaidUrl) {
-      const ws = new URL(decaidUrl);
-      ws.protocol = ws.protocol === "https:" ? "wss:" : "ws:";
-      decaidWs = `${ws.origin}/ws/v1/machine/snapshot`;
-    }
     return c.json({
       crema: true,
       ai: true,
@@ -144,8 +163,11 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
       providers: llm.providers.map((p) => ({ id: p.id, billing: p.billing, model: p.model, reasoningEffort: p.reasoningEffort })),
       // Which provider turns speech into text, or null when none can (no GEMINI_API_KEY).
       voice: llm.transcribers[0]?.id ?? null,
-      decaidUrl,
-      decaidWs,
+      // Never send configured credentials, query strings or paths to a browser.
+      decaidUrl: decaidUrl ? new URL(decaidUrl).origin : null,
+      decaidWs: decaidUrl ? "/decaid/ws/v1/machine/snapshot" : null,
+      assistant: deps.includeVoice !== false && !!process.env.GEMINI_API_KEY?.trim(),
+      voiceOrigin: deps.voiceOrigin?.origin ?? null,
     });
   });
 
@@ -237,6 +259,7 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
     if (!decaidUrl) return c.json({ error: "DECAID_URL isn't set on the Crema server" }, 503);
     const target = new URL(decaidUrl);
     target.pathname = c.req.path.slice("/decaid".length);
+    if (!target.pathname.startsWith("/api/v1/")) return c.notFound();
     target.search = new URL(c.req.url).search;
     const headers: Record<string, string> = { "content-type": c.req.header("content-type") ?? "application/json" };
     // Decaid checks the caller's fetch metadata to reject cross-site requests.
@@ -249,8 +272,8 @@ export function createApp(deps: { llm: ProviderChain; decaidUrl?: string | null;
       return await requestDecaid(target, {
         method, headers, body, signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(30_000)]),
       });
-    } catch (e) {
-      return c.json({ error: `Couldn't reach the machine: ${(e as Error).message}` }, 502);
+    } catch {
+      return c.json({ error: "Couldn't reach the machine." }, 502);
     }
   });
 

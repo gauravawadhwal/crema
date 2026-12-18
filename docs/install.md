@@ -34,7 +34,9 @@ Give the tablet a fixed IP address in your router so phones and the server can a
 
 ## 2. Phones
 
-For the separate **Ask Crema** page, see [Voice setup](voice-setup.md). It runs on the optional server at `/voice` and opens without a token by default. Use only on a trusted private network.
+Open the connected Crema server at `/` on a phone to start on **Ask**. Use **Add coffee** for bag photos, **Shots** for history and **Brew** for machine controls. **Shelf**, **Profiles** and **Settings** are also in the bottom bar. The dedicated `/voice` bookmark still works on the voice listener.
+
+For microphone access, use the [private HTTPS setup](voice-setup.md#optional-private-https-with-tailscale-serve). When the split port has a configured HTTPS origin, it serves **the entire app, including machine control**. Restrict access to trusted devices before upgrading. Pairing covers only voice calls. The LAN home links to the secure address when voice is on the private port.
 
 Open `http://<tablet-ip>:3000` in the phone's browser. It opens Decaid's default skin, which is Crema once you selected it on the tablet. Add it to the home screen (Safari: Share → Add to Home Screen). The phone talks to Decaid on the tablet directly and shares the tablet's coffees and settings.
 
@@ -198,9 +200,9 @@ Everything is set with environment variables on the server.
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | none, `claude-opus-5-5` | For `anthropic-api`, billed per token |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | none, `gemini-2.5-flash` | For `gemini-api`, billed per token. A key also switches on speaking into "Describe it" (Gemini writes down your voice note), even when `LLM_PROVIDERS` doesn't list `gemini-api` |
 | `GEMINI_VOICE_MODEL` | `GEMINI_MODEL` | The Gemini model that transcribes “Describe it” voice notes. The separate assistant pins its own model. Each tablet or phone can switch to its own speech recognition instead, in Settings → AI features |
-| `DECAID_URL` | none | Decaid on the tablet, such as `http://<tablet-ip>:8080`. Needed to open the connected app or voice assistant from the server. Use an address phones can reach: they connect to its live streams directly |
+| `DECAID_URL` | none | Decaid on the tablet, such as `http://<tablet-ip>:8080`. Needed to open the connected app or voice assistant from the server. The server must reach this address. It relays the live streams to phones |
 | `CREMA_VOICE_PAIRING`, `CREMA_VOICE_TOKEN`, `CREMA_VOICE_PORT`, `CREMA_VOICE_ONLY` | none | Pairing (`on` requires the secret), pairing secret, optional separate port for Ask Crema, or legacy mode (`1`) to serve only Ask Crema on `PORT`. See [Voice setup](voice-setup.md) |
-| `CREMA_VOICE_LIVE`, `CREMA_VOICE_ORIGIN` | none | Opt in to live conversations (`gemini`) and name the exact private HTTPS origin of the voice page. See [Optional Gemini Live](voice-setup.md#optional-gemini-live) |
+| `CREMA_VOICE_LIVE`, `CREMA_VOICE_ORIGIN` | none | The exact private HTTPS origin enables the full app on the split port. Set the Live option to `gemini` to add live conversations. See [Optional Gemini Live](voice-setup.md#optional-gemini-live) |
 | `CORS_ORIGINS` | none | Extra web pages allowed to call `/api/*`, as exact origins separated by commas (`http://nas.local:9000,https://crema.example.org`). Always allowed without setting it: the server's own address, any `http://` page on port 3000 (Decaid serving the skin on the tablet) and `localhost`/`127.0.0.1` on any port. Other pages get 403, so a website open on your network can't spend your AI calls. `*` allows every page. This setting doesn't apply to `/api/voice/*` or the `/decaid/*` machine proxy, which refuse other websites even when they're listed here or `*` is set |
 | `CREMA_HOSTS` | none | Extra names the server answers to on `/api/*` (including Ask Crema) and `/decaid/*`, without ports, separated by commas (`crema.example.org`). IP addresses, names without a dot and names ending `.local`, `.home`, `.home.arpa`, `.lan` or `.ts.net` always work. Other names get 403, so another website can't point its own name at your server |
 | `PORT`, `HOST` | `8787`, `0.0.0.0` | Where the server listens |

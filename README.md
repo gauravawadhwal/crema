@@ -149,6 +149,9 @@ The tablet and phones are configured in the app (Settings → Connections and AI
 
 ## Server API
 
+On a phone, open the connected server at `/` for Ask Crema and the full app.
+**Private HTTPS upgrade:** a split listener with `CREMA_VOICE_ORIGIN` set to a valid HTTPS origin now includes the ordinary AI routes, all coffee records and machine control. Restrict access before upgrading. Voice pairing protects only the voice API. See [private setup and rollback](docs/voice-setup.md#full-app-at-the-private-address).
+
 The server is stateless: it answers questions and stores nothing but cached product photos.
 
 | Method | Path | Does |
@@ -169,6 +172,7 @@ The server is stateless: it answers questions and stores nothing but cached prod
 | `POST` | `/api/images/cache` | `{url}` → a cached copy of a roaster's product photo |
 | `POST` | `/api/images/refetch` | `{url}` with a roaster's product page → `found` with the cached image path and source URL, `missing`, or `failed` |
 | `GET` | `/api/images/:file` | cached product photos |
+| WS / WSS | `/decaid/ws/v1/*` | same-origin, read-only machine, water, scale, device and time-to-ready streams |
 | any | `/decaid/*` | proxy to Decaid's REST API when `DECAID_URL` is set, for the app opened from the server |
 
 ## Development

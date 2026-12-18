@@ -1,3 +1,4 @@
+import { attachStreams } from "../server/streams.js";
 import { serve } from "@hono/node-server";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
@@ -48,7 +49,7 @@ beforeEach(async () => {
     relaySocket = new WebSocket("ws://127.0.0.1:" + (provider.address() as AddressInfo).port))!;
   app = createVoiceApp(f.decaidUrl, relay);
   server = serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
-  relay.attach(server);
+  attachStreams(server, f.decaidUrl, new URL(origin), relay);
   await once(server, "listening");
   address = "ws://127.0.0.1:" + (server.address() as AddressInfo).port + "/api/voice/live";
 });

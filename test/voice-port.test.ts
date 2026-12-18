@@ -4,15 +4,16 @@ import { serve } from "@hono/node-server";
 import { fixture, key, token } from "./voice-fixture.js";
 
 // Capture the listeners at the network boundary and exercise their real request handlers.
-vi.mock("@hono/node-server", () => ({ serve: vi.fn() }));
+vi.mock("@hono/node-server", () => ({ serve: vi.fn(() => ({ on: vi.fn() })) }));
 let close: () => void;
-async function start(port?: string, only?: string, live = false) {
+const host = "crema.test.ts.net:8443", origin = "https://" + host;
+async function start(port?: string, only?: string, live = false, configured = origin) {
   vi.resetModules();
   vi.stubEnv("HOST", "127.0.0.1");
   vi.stubEnv("PORT", "9010");
   vi.stubEnv("CREMA_VOICE_PORT", port);
   vi.stubEnv("CREMA_VOICE_LIVE", live ? "gemini" : undefined);
-  vi.stubEnv("CREMA_VOICE_ORIGIN", "https://crema.test.ts.net:8443");
+  vi.stubEnv("CREMA_VOICE_ORIGIN", configured);
   vi.stubEnv("CREMA_VOICE_ONLY", only);
   vi.stubEnv("LLM_PROVIDERS", "mock");
   vi.stubEnv("GEMINI_API_KEY", key);
@@ -25,13 +26,15 @@ async function start(port?: string, only?: string, live = false) {
   await import("../server/main.js");
   return vi.mocked(serve).mock.calls.map(([options]) => ({
     port: options.port, host: options.hostname,
-    request: (path: string, init?: RequestInit) => (options.fetch as Hono["fetch"])(new Request("http://localhost" + path, init)),
+    request: (path: string, init?: RequestInit) => (options.fetch as Hono["fetch"])(new Request("http://localhost" + path, {
+      ...init, headers: { ...(options.port === 9011 ? { host, origin } : {}), ...init?.headers },
+    })),
   }));
 }
 afterEach(() => { close(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-it("moves all Ask Crema routes to a voice-only listener, keeping the skin and regular API on PORT", async () => {
-  const listeners = await start("9011");
+it.each(["", "http://crema.lan", origin + "/voice"])("keeps an unconfigured split listener voice-only (%s)", async configured => {
+  const listeners = await start("9011", undefined, false, configured);
   expect(listeners).toHaveLength(2);
   expect(listeners.every(l => l.host === "127.0.0.1")).toBe(true);
   const main = listeners.find(l => l.port === 9010)!;
@@ -58,11 +61,35 @@ it("moves all Ask Crema routes to a voice-only listener, keeping the skin and re
   expect(await latest.json()).toMatchObject({ shot: { id: "kenya2" } });
 });
 
+it("serves the whole app behind the exact private origin, independently of Live and voice pairing", async () => {
+  vi.stubEnv("CORS_ORIGINS", "*");
+  const [main, voice] = await start("9011");
+  expect(await (await main.request("/api/config")).json()).toMatchObject({ assistant: false, voiceOrigin: origin });
+  expect((await main.request("/api/voice/latest")).status).toBe(404);
+  expect((await voice.request("/api/voice/latest")).status).toBe(401);
+  expect((await voice.request("/voice/live.js")).status).toBe(404);
+  for (const path of ["/", "/app.js", "/voice", "/api/config", "/decaid/api/v1/shots?limit=1", "/decaid/api/v1/beans"]) {
+    expect((await voice.request(path)).status).toBe(200);
+    for (const headers of [{ host: "other.ts.net:8443" }, { origin: "http://" + host }, { origin: "https://localhost" },
+      { origin: "https://crema.test.ts.net" }, { "sec-fetch-site": "cross-site" }]) {
+      expect((await voice.request(path, { headers })).status).toBe(403);
+    }
+  }
+  for (const path of ["/api/identify", "/decaid/api/v1/machine/state/idle", "/api/voice/turn"]) {
+    expect((await voice.request(path, { method: "POST", headers: { origin: "https://localhost" } })).status).toBe(403);
+  }
+  expect((await voice.request("/decaid/ws/v1/devices")).status).toBe(404);
+  const form = new FormData();
+  form.set("images", new File(["photo"], "bag.jpg", { type: "image/jpeg" }));
+  form.set("offline", "true");
+  expect((await voice.request("/api/identify", { method: "POST", body: form })).status).toBe(200);
+});
+
 it("attaches a Live upgrade only to the split voice port when opted in", async () => {
   const on = vi.fn();
   vi.mocked(serve).mockReturnValue({ on } as unknown as ReturnType<typeof serve>);
   const [main, voice] = await start("9011", undefined, true);
-  expect(on).toHaveBeenCalledExactlyOnceWith("upgrade", expect.any(Function));
+  expect(on).toHaveBeenCalledTimes(2); // One dispatcher per full listener.
   for (const asset of ["/voice/live.js", "/voice/live-audio.js"]) {
     expect((await main.request(asset)).status).toBe(404);
     expect((await voice.request(asset)).status).toBe(200);
@@ -76,7 +103,7 @@ it.each([undefined, "1"])("ignores the Live flag without split listeners (voice-
   const on = vi.fn();
   vi.mocked(serve).mockReturnValue({ on } as unknown as ReturnType<typeof serve>);
   const [server] = await start(undefined, only, true);
-  expect(on).not.toHaveBeenCalled();
+  expect(on).toHaveBeenCalledTimes(only ? 0 : 1);
   expect((await server.request("/voice/live.js")).status).toBe(404);
 });
 

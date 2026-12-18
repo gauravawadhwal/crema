@@ -31,7 +31,7 @@ const server = http.createServer((req, res) => {
   if (pathname === "/api/config") {
     if (configFails) { res.writeHead(503, { "content-type": "application/json" }); return res.end('{"error":"unavailable"}'); }
     res.writeHead(200, { "content-type": "application/json" });
-    return res.end(JSON.stringify({ crema: true, shotReviewVersion: supportsCurveReview ? engine.SHOT_REVIEW_VERSION : 3, providers: configProviders, decaidUrl: `http://localhost:${MOCK}` }));
+    return res.end(JSON.stringify({ crema: true, shotReviewVersion: supportsCurveReview ? engine.SHOT_REVIEW_VERSION : 3, providers: configProviders }));
   }
   if (pathname === "/api/review" && req.method === "POST") {
     let raw = ""; req.on("data", (x) => raw += x); req.on("end", () => {

@@ -2,7 +2,7 @@
   "name": "Crema",
   "short_name": "Crema",
   "description": "Coffee shelf, recipes and live shots for a Decent DE1",
-  "start_url": "/#brew",
+  "start_url": "/",
   "display": "standalone",
   "background_color": "#0e1a15",
   "theme_color": "#0e1a15",

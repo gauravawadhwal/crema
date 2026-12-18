@@ -7,7 +7,7 @@ const LOCAL_SUFFIXES = [".local", ".home", ".home.arpa", ".lan", ".ts.net"];
 const requestHost = (c: Context) => (c.req.header("host") ?? new URL(c.req.url).host).toLowerCase();
 const bareName = (name: string) => name.trim().toLowerCase().replace(/\.$/, "");
 
-function knownName(host: string) {
+export function knownName(host: string) {
   let name: string;
   try { name = bareName(new URL("http://" + host).hostname); } catch { return false; }
   return name.startsWith("[") || isIP(name) > 0 || !name.includes(".") || LOCAL_SUFFIXES.some(s => name.endsWith(s)) ||
@@ -27,4 +27,12 @@ export function crossSite(c: Context) {
   const host = requestHost(c);
   return (site !== undefined && site !== "same-origin" && site !== "none") ||
     (origin !== undefined && origin !== "https://" + host && origin !== "http://" + host);
+}
+
+export function privateOrigin(raw?: string) {
+  if (!raw) return;
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "https:" && url.origin === raw && !url.hostname.includes("*")) return url;
+  } catch { /* Missing or invalid origin keeps the split port voice-only. */ }
 }

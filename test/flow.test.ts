@@ -33,7 +33,7 @@ describe("Crema server (AI add-on)", () => {
     const cfg = await (await app.request("/api/config")).json();
     expect(cfg.ai).toBe(true);
     expect(cfg.providers[0].id).toBe("mock");
-    expect(cfg.decaidWs).toBe(`ws://localhost:${PORT}/ws/v1/machine/snapshot`);
+    expect(cfg.decaidWs).toBe("/decaid/ws/v1/machine/snapshot");
   });
 
   it("identifies, recommends and dials in without storing anything", async () => {

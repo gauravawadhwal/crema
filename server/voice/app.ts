@@ -45,8 +45,11 @@ export function createVoiceApp(decaidUrl?: string | null, live?: LiveRelay) {
     app.get("/voice/live-audio.js", c => c.body(asset("live-audio.js"), 200, { "content-type": "text/javascript" }));
   }
 
-  app.get("/voice", c => {
-    c.header("content-security-policy", "default-src 'none'; script-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self'" + connect + "; media-src blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
+  // The dedicated page still cannot be framed. Only the companion panel can
+  // be embedded, and only by the same Crema origin.
+  app.on("GET", ["/voice", "/voice/home"], c => {
+    const ancestors = c.req.path === "/voice/home" ? "'self'" : "'none'";
+    c.header("content-security-policy", "default-src 'none'; script-src 'self' blob:; style-src 'unsafe-inline'; connect-src 'self'" + connect + "; media-src blob:; frame-ancestors " + ancestors + "; form-action 'none'; base-uri 'none'");
     c.header("cache-control", "no-store");
     return c.html(live ? html.replace("</head>", '<script defer src="/voice/live.js"></script></head>') : html);
   });
