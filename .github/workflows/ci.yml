@@ -90,6 +90,9 @@ jobs:
       - name: Voice on a phone with synthetic shots and mocked Gemini
         if: matrix.group == 'live'
         run: npx tsx scripts/e2e-voice.ts ui-shots/voice
+      - name: Phone home on private HTTPS with simulator and synthetic voice
+        if: matrix.group == 'live'
+        run: npx tsx scripts/e2e-companion.ts ui-shots/companion
       - name: Scale states, reconnect and pour ETA
         if: matrix.group == 'live'
         run: node scripts/e2e-scale.cjs

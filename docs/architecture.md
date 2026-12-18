@@ -1,23 +1,24 @@
 # Architecture
 
 ```
- DE1 tablet (Crema skin in Decaid) ──┐
-                                     ├── REST + WebSocket ──► Decaid :8080 on the tablet ──BLE/USB──► DE1 + scale
- Phone (home-screen web app) ────────┘                          beans, profiles, workflow, shots,
-          │                                                     key-value store (namespace "crema")
-          │  optional: AI, when switched on
-          └──► Crema server :8787 ──► LLM provider chain: claude-cli → codex-cli → anthropic-api → gemini-api
-                  /api/*, and /decaid/* (proxy) when DECAID_URL is set
+ Tablet skin ────────── REST + WebSocket ────► Decaid :8080 ──► DE1 + scale
+                                                 ▲
+ Phone ── LAN or private HTTPS ──► Crema server ──┘
+                                  /decaid/*    REST proxy and five read-only streams
+                                  /api/*       AI and coffee photos
+                                  /api/voice/* Ask Crema on the voice listener
 ```
 
 - **Decaid** owns the machine and scale connection. It stores beans, batches, grinders, profiles, the current workflow and shots, keeps a key-value store for skins, and serves REST and WebSocket APIs. Its docs: `doc/Skins.md` in [decentespresso/decaid](https://github.com/decentespresso/decaid). Its 74 bundled default profiles (`assets/defaultProfiles`) are the source of the profile catalog.
-- **Web app** (`skin/`) is the UI on the tablet and phones. It talks to Decaid for everything, and to the Crema server only for AI.
+- **Web app** (`skin/`) is the UI on the tablet and phones. Decaid owns the data. The tablet talks to Decaid directly. Phones can use the same-origin Crema server for both machine access and AI.
 - **Crema server** (`server/`) is optional and stateless. It identifies coffees, makes the AI profile choice and gives AI dial-in advice. When `DECAID_URL` is set, it also serves the app and proxies Decaid's REST API at `/decaid/*`, so a phone can open the app from the server.
 
 ## Connections (`discoverConnections` in app.js)
 
 - **Crema server:** this page's own origin if `/api/config` answers with `crema: true`, otherwise the address saved on this device (`?server=…` or Settings → Connections), otherwise none.
-- **Decaid:** through `/decaid` when the page came from a Crema server with `DECAID_URL` set; otherwise the saved address, or the page's own host on port 8080 (right for the skin served by Decaid). WebSockets always go to Decaid directly.
+- **Decaid:** through `/decaid` when the page came from a Crema server with `DECAID_URL` set; otherwise the saved address, or the page's own host on port 8080 (right for the skin served by Decaid). When using the proxy the browser connects to the same host and port under `/decaid/ws/v1/`, using WSS on HTTPS. A tablet-served skin keeps direct WebSockets.
+- **Streams** (`server/streams.ts`) dispatch Live and the five Decaid paths on one upgrade handler per full server. The relay requires matching Host and Origin and same-origin fetch metadata when present. It accepts only the five exact paths listed below, with no query. A fresh upstream handshake uses the configured address with no browser metadata or redirects. Client messages close the connection. Upstream loss closes the browser socket to trigger the existing retry loop. Proxied scale reconnect uses the REST scan endpoint.
+- **Split port** with a canonical HTTPS `CREMA_VOICE_ORIGIN` serves the full app including the Decaid REST proxy (`/decaid/api/v1/*`) and relay. Host must match the configured origin including port. Writes and upgrades require the exact Origin. A same-origin GET can omit it. The general LAN CORS allowances cannot widen this boundary. Without that origin the split listener remains voice-only.
 - If Decaid doesn't answer, the page runs the demo, with a Connect button when it's served over http. On a wide desktop window the demo opens in the device frame.
 - On an https page (such as the hosted demo) with nothing saved, Decaid isn't probed, since a browser blocks http calls from https pages.
 
@@ -177,7 +178,7 @@ Snapshots carry `state.state` and `state.substate`, pressure, flow, targets, tem
 ## Crema server
 
 - **Routes** (`server/app.ts`) are listed in the README. Every body is validated with Zod; a validation error is a 400. `/api/*` answers cross-origin calls only from the server's own origin, `http://` pages on port 3000 (Decaid serving the skin on the tablet), `localhost`, and anything in `CORS_ORIGINS`; other browser origins get 403. `/api/voice/*` and `/decaid/*` refuse other origins and cross-site browser requests, whatever `CORS_ORIGINS` says. All of `/api/*` and `/decaid/*` refuse Host names that aren't IP addresses, local names or listed in `CREMA_HOSTS` (`server/browser-access.ts`), which blocks DNS rebinding. `/api/identify` accepts at most four photos of 20 MB each (413 or 400 beyond that), and `/api/transcribe` has a body limit. Results say which provider answered. Unexpected errors return a generic 500 and the detail goes to the server log.
-- **[Ask Crema](voice-setup.md)** is a separate server page. It shares the skin’s WAV recorder. Its routes check browser fetch site and origin, optionally require pairing, read Decaid directly, call only the Gemini API and can write only a shot’s tasting text and tags. The tab holds follow-up context. The server keeps per-process rate counters and serializes edits. Upstream errors return a generic 502 without logging private notes. Voice-only mode omits the rest of the server, including the proxy.
+- **[Ask Crema](voice-setup.md)** uses the same recorder and conversation code on `/voice` and in the phone home’s same-origin `/voice/home` frame. The dedicated page still forbids framing. A tab change explicitly suspends capture and playback because hiding a frame does not change document visibility. Its routes check browser fetch site and origin, optionally require pairing, read Decaid directly, call only the Gemini API and can write only a shot’s tasting text and tags. The tab holds follow-up context. The server keeps per-process rate counters and serializes edits. Upstream errors return a generic 502 without logging private notes. Voice-only mode omits the rest of the server, including the proxy.
 - **Gemini Live** is optional on the split listener. An exact HTTPS origin and Host gate both ticket issuance and the WebSocket upgrade. Only the ticket POST passes through Hono and optional pairing. The raw socket consumes its single-use ticket before opening Gemini. `server/voice/live-relay.ts` owns per-process limits, fresh AI checks and teardown. `gemini-live.ts` implements the provider wire format and pricing. `live-context.ts` can only project a bounded snapshot. One lookup runs per turn; extra or over-limit calls get an error result. Captions are forwarded in arrival order. Input that arrives while a completed turn still awaits its usage report is marked late, and the phone adds it to the existing draft. Excess or backed-up microphone frames are dropped; sustained overflow or a missed heartbeat ends the call. The phone appends them to an in-memory log for the call, and only an interruption or Stop reply cancels audio. The browser sends mono 16 kHz PCM, receives 24 kHz PCM plus captions and clears queued sound on interruption. The live socket has no write operations. The existing editor and HTTP note route remain the only save path.
 - **Product photos** (`server/images.ts`) are read from the roaster page's Open Graph, JSON-LD or Twitter metadata. Identify caches the photo before offering it in review. Shelf → More → Refetch image runs the same lookup with the saved product page and reports whether the image was found, absent or unavailable. Fetches go through `server/safe-fetch.ts`, which allows only public addresses, checks DNS and every redirect, and shares one 12 s deadline across all hops and a single transport retry. The streaming limit is 8 MB.
 - **LLM chain** (`server/llm/`): each provider implements `structured(req)` and returns Zod-validated output. The chain falls through to the next provider on failure. The CLI providers run the official `claude` and `codex` CLIs headless, so calls bill to whichever account is logged in on the host. That suits a personal installation; shared deployments should use API keys.

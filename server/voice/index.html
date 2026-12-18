@@ -87,6 +87,41 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
 #live-records summary { min-height: 44px; padding: 10px 0; cursor: pointer }
 #live-start-row { flex-wrap: wrap }
 #live-start-row:has(#start-live:not([hidden])) button { min-height: 50px; min-width: 120px }
+/* The same-origin phone panel inherits the active skin's palette in phone.js. */
+.home body { font-family: var(--font-body); max-width: 100%; }
+.home header { padding: 0; border: 0; }
+.home header b { font: 600 24px/1.2 var(--font-display); color: var(--fg); }
+.home #workspace { min-height: calc(100dvh - 44px); }
+.home main { padding: 10px 0 16px; gap: 10px; }
+.home #dock { position: static; margin: 8px 0 0; padding: 0; background: transparent; border: 0; gap: 10px; }
+.home #live-start-row button { min-width: 0; min-height: 56px; padding-inline: 6px; font-size: 15px; }
+.home #start-live { color: var(--accent); border-color: var(--accent); background: var(--surface); }
+.home #live-disclosure { order: 1; }
+.home input { background: var(--surface); }
+.home #live-footer { padding-inline: 0; background: var(--bg); }
+.home nav, .home article, .home .panel, .home button { border-radius: var(--r); }
+.home nav { padding: 3px; }
+.home nav button { font-size: 14px; padding-inline: 4px; }
+.home article { gap: 10px; padding: 14px; }
+.home h2 { font-family: var(--font-display); }
+.home .stats strong { font-family: var(--font-mono); }
+.home #cards article canvas { height: 72px; }
+.home #cards .legend { margin-top: -4px; }
+.home #live-log > * { scroll-margin-bottom: 220px; }
+.home #sound { color: var(--muted); padding-inline: 10px; }
+.home #hint, .home #privacy, .home #context, .home #live-disclosure { font-size: 12.5px; }
+.home #hint { margin-top: -4px; }
+.home #debrief .row, .home #sheet .row { flex-wrap: wrap; }
+.home #debrief h2 { min-width: 120px; }
+.home #sheet { max-height: 96dvh; }
+.home #tags button { border-radius: 24px; }
+@media (max-width: 330px) {
+  .home #live-start-row button { font-size: 14px; gap: 4px; }
+  .home .stats strong { font-size: 13px; }
+  .home .label { letter-spacing: .4px; font-size: 10.5px; }
+  .home header { gap: 4px; }
+  .home header b { font-size: 20px; }
+}
 </style>
 <script defer src="/voice/audio.js"></script>
 <script defer src="/voice/phone.js"></script>
@@ -148,7 +183,7 @@ dialog::backdrop { background: rgb(0 0 0 / .6) }
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg>
         <span id="talkLabel">Ask Crema</span>
       </button>
-      <button id="start-live" hidden>Start live</button>
+      <button id="start-live" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-16v20m5-16v12m4-8v4"/></svg>Start live</button>
       <button id="cancel" hidden>Cancel</button>
     </div>
     <form class="row" id="type">

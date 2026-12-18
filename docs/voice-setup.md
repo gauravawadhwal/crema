@@ -1,6 +1,8 @@
 # Ask Crema on iPhone
 
-Open `/voice` on the **Crema server** in a regular Safari tab. The tablet skin and offline demo work independently. No Bluetooth button, background listening or machine controls are involved.
+Open **/** on the private HTTPS server in Safari for voice, bag photos, history and machine controls together. The **Ask** tab starts in **Question** mode with the latest espresso. Choose **Tasting note** to dictate a note and review it before saving. Leaving Ask stops recording and playback. The dedicated `/voice` page still opens directly to Latest when available. Voice cannot operate the machine.
+
+**Upgrade notice.** With both `CREMA_VOICE_PORT` and a valid `CREMA_VOICE_ORIGIN` set, the formerly voice-only address now serves the full app. Anyone allowed through can read and edit coffee records, use the configured AI providers and operate the machine through the Decaid proxy. Restrict tailnet access **before upgrading**, even with pairing on. To keep the second port voice-only, unset the origin and Live settings.
 
 ## Before you start
 
@@ -33,9 +35,9 @@ Leave `CREMA_VOICE_TTS` unset for browser speech. Before enabling cloud speech, 
 
 ## Optional private HTTPS with Tailscale Serve
 
-One Crema container runs one server process. Setting `CREMA_VOICE_PORT` **moves** the page, its scripts and the voice API off the main port. The second listener serves only Ask Crema. Both listeners use `HOST`. Choose a decimal port from 1 to 65535 different from `PORT` (default 8787). Legacy `CREMA_VOICE_ONLY=1` still serves only voice on `PORT`. Combining it with `CREMA_VOICE_PORT` stops startup.
+One Crema container runs one server process. Setting `CREMA_VOICE_PORT` **moves** the page, its scripts and the voice API off the main port. The second listener serves only Ask Crema until you set an exact private HTTPS origin. With the origin configured, the LAN phone page offers a link to that secure home. Both listeners use `HOST`. Choose a decimal port from 1 to 65535 different from `PORT` (default 8787). Legacy `CREMA_VOICE_ONLY=1` still serves only voice on `PORT`. Combining it with `CREMA_VOICE_PORT` stops startup.
 
-These are manual owner steps for a NAS running Docker and Tailscale on the same host. Leave voice on the LAN port until ready to switch.
+These steps start with the voice-only listener on a NAS running Docker and Tailscale on the same host. Leave `CREMA_VOICE_ORIGIN` unset for steps 1–6. If Serve is already running with an origin configured, go straight to the full app checks below. Direct requests with a loopback Host will return 403 in that configuration.
 
 1. Check `docker version` on the NAS. **Before Docker Engine 28, even ports published to loopback can be reachable by peers on the same network segment.** Upgrade, verify a vendor backport or block external ingress to the voice port with Docker-aware firewall rules before publishing. A failed request to the LAN address alone cannot rule out this older issue. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
 2. Keep the existing Crema service, mounts and LAN binding. In its private environment file add `CREMA_VOICE_PORT=8788` and leave `HOST=0.0.0.0` inside the container. Rotate the pairing token if it was used over HTTP. Add **only the second mapping** to the existing service’s `ports` list in `docker-compose.yml`. The example shows the repository defaults with the extra line.
@@ -78,11 +80,18 @@ These are manual owner steps for a NAS running Docker and Tailscale on the same 
    docker compose up -d crema
    ```
 
+### Full app at the private address
+
+1. Check the tailnet grants and verify that an unintended device cannot reach the listener. Keep the existing loopback mapping. Set `CREMA_VOICE_ORIGIN=https://<nas>.<tailnet>.ts.net:8443` to the exact HTTPS origin printed by Serve, including the port and without a trailing slash. Recreate the service with matching server and skin files. This works with Live off.
+2. Open that address at `/` on an allowed phone. Check the machine state, scale and water, the latest shot, Shelf and **Add coffee**. The original `/voice` bookmark also works. On the LAN, open `http://<nas>:8787/` and check that the voice link leads to the private HTTPS address. The LAN port still excludes the voice page and API.
+3. Through Serve, expect 200 for the home page, `/api/config`, `/decaid/api/v1/shots` and `/voice`. The voice API still requires pairing if configured. Browser connections to the five read-only streams under `/decaid/ws/v1/` must use WSS on that same host and port. Machine commands still use the guarded REST proxy. These checks require no machine operation.
+4. To return to the voice-only listener, unset both `CREMA_VOICE_ORIGIN` and `CREMA_VOICE_LIVE`, recreate the service and repeat the voice-only checks. Disabling Live alone keeps the full app available.
+
 ## Optional Gemini Live
 
 Push to talk and typing remain the default. Live works only on the separate `CREMA_VOICE_PORT` listener behind private HTTPS. It uses the same `GEMINI_API_KEY` and Decaid address. No tablet, proxy, pairing or speech setting changes are needed.
 
-1. Finish the private HTTPS checks above. Limit reachability to trusted devices. Check the billed project’s access to [Gemini 4 Live](https://aistudio.google.com/docs/models/gemini-4-live), quotas, sharing and [terms](https://aistudio.google.com/docs/terms). The Developer API terms limit use to adult professional or business development and exclude consumer use. Paid content can still be retained for [abuse monitoring](https://aistudio.google.com/docs/usage-policies).
+1. Finish the full app checks above. Limit reachability to trusted devices. Check the billed project’s access to [Gemini 4 Live](https://aistudio.google.com/docs/models/gemini-4-live), quotas, sharing and [terms](https://aistudio.google.com/docs/terms). The Developer API terms limit use to adult professional or business development and exclude consumer use. Paid content can still be retained for [abuse monitoring](https://aistudio.google.com/docs/usage-policies).
 2. Set `CREMA_VOICE_LIVE=gemini` and `CREMA_VOICE_ORIGIN=https://<nas>.<tailnet>.ts.net:8443` in the server’s private environment. Substitute the exact Serve origin, including any non-default port, without a slash, path or query. Keep the key server-side. Recreate the service and reload Safari. Remove the Live setting and recreate to disable it.
 3. Turn AI on in Crema Settings. Start live appears only on the configured origin when Crema can read an explicit AI-on setting, has capacity and the phone supports secure microphone capture and AudioWorklet. Provider access and microphone permission are tested when you start. A proxy must pass the external Host, Origin and WebSocket upgrade. A wrong origin, unavailable service or exhausted quota leaves push-to-talk as a separate option.
 
@@ -108,7 +117,7 @@ Push to talk and typing remain the default. Live works only on the separate `CRE
 
 ## Local checks
 
-Run `npm test -- test/voice-live.test.ts` for loopback relay, read-only tool and budget tests. The phone check below also exercises Live with intercepted HTTPS, a simulated socket and synthetic audio. For a single real check after deployment, open the private page in foreground iPhone Safari. Start live, compare two recorded shots, interrupt and ask about the dose. Verify the audible reply, captions, matching records and no stale audio. Speak a fictional tasting, open the editor and cancel. Confirm the mic is off, the note stayed unchanged and push-to-talk is still available. Check the billed usage for that session. This check needs no machine operation.
+Run `npx tsx scripts/e2e-companion.ts /tmp/crema-phone` for the integrated phone home on loopback HTTPS with the Decaid simulator, two themes, generated microphone input and intercepted Gemini traffic. Run `npm test -- test/voice-live.test.ts test/streams.test.ts` for loopback relay, read-only tool and budget tests. The phone check below also exercises Live with intercepted HTTPS, a simulated socket and synthetic audio. For a single real check after deployment, open the private page in foreground iPhone Safari. Start live, compare two recorded shots, interrupt and ask about the dose. Verify the audible reply, captions, matching records and no stale audio. Speak a fictional tasting, open the editor and cancel. Confirm the mic is off, the note stayed unchanged and push-to-talk is still available. Check the billed usage for that session. This check needs no machine operation.
 
 Run `npm test -- test/voice-assistant.test.ts test/voice-port.test.ts` and `npx tsx scripts/e2e-voice.ts /tmp/crema-voice`. Both use fictional shots and intercept the Gemini API. The phone check uses Chromium with synthetic microphone input and a synthetic WAV, simulated playback failures and mocked browser speech. It also runs in CI.
 

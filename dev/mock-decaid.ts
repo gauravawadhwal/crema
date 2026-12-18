@@ -665,6 +665,8 @@ const server = createServer(async (req, res) => {
     // dev helper: add `count` older shots (for paging tests), optionally for one bag
     if (m === "POST" && p === "/dev/shots/seed") {
       const b = await body(req);
+      // Allow the phone and voice checks to share the same fictional records.
+      if (Array.isArray(b.shots)) shots.unshift(...b.shots);
       const oldest = shots.length ? Date.parse(shots[shots.length - 1].timestamp) : Date.now();
       for (let i = 1; i <= Number(b.count ?? 0); i++) {
         const t = new Date(oldest - i * 60000).toISOString();

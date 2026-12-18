@@ -54,7 +54,7 @@ Theme names are Italian or coffee-world words. Don't use a real company's name, 
 | Tablet landscape (`min-width 900`, `max-height 860`, landscape) | Fixed-height, no page scroll on Brew | Rail · next shot · shorter live chart · controls, with a favourites carousel across the bottom. After a shot, the rating strip replaces the readouts |
 | Tighter tablet heights (`max-height 640`, `580`) | Progressive compaction | Hides the legend and after-shot metrics, shrinks steppers and carousel cards; controls keep their full height so Stop remains visible. The feedback panel scrolls inside its own bounds |
 | Desktop / wide | `max-width 1180` breakpoint | Controls wrap under the chart |
-| Phone (`max-width 760`) | Scrolling single column | Expandable status line and Demo chip; fixed Espresso/Stop above the bottom tabs, including while visiting another view; side-by-side time and weight, yield, current step and chart fit the pouring viewport |
+| Phone (`max-width 760`) | Scrolling single column | Server phones open Ask. Brew and other existing views keep the fixed Espresso/Stop bar. During a pour, side-by-side time and weight, yield, current step and chart fit the pouring viewport |
 | Shots (`min-width 761`) | Fixed-height workspace | Status and heading stay visible; the shot list and detail panel scroll independently. Selecting a shot preserves the list position and starts its detail at the top; phone keeps stacked page scrolling |
 | Shelf | Cards of equal height | Each card has one primary action, "Brew this" (or "Brewing"), and a square More button that opens a sheet with Freeze or Thaw, Finished, Another bag, Set what's left and the roaster's page. Origin and recipe lines clamp to two lines and the tasting notes to one row. Chips above the grid filter by All, In its window, Resting and Running low (this device only) |
 | Shots, list | Filter and compare | Chips above the list narrow the loaded shots to one coffee (they scroll sideways; "Show more" still pages the whole history). Each row has a labelled Compare control at full touch size |
@@ -138,10 +138,24 @@ plan, reference and ETA never size it. Plan and reference lines clip at the plot
 Steps ahead use the captured profile's last-shot timing when available, otherwise
 say “up to” their time limit. Unreached steps say “not reached”; pre-shot labels name
 the peak pressure and flow. Resting control tiles share spare height without moving Stop.
+### Phone home
+
+At up to 760 CSS pixels, the app served through the Crema proxy starts on **Ask**.
+The camera shortcut opens Add coffee in photo mode when AI is enabled. Six tabs
+keep Ask, Shelf, Shots, Brew, Profiles and Settings one tap away. The standalone
+demo and tablet keep their Brew start. Explicit section links still work.
+
+Ask puts push-to-talk and optional Live above the latest espresso card. The phone
+uses the selected skin’s colours for the controls, note editor and shot curve.
+The split LAN home links to private HTTPS for voice. Ask has no idle Espresso
+button. Stop still takes priority during an operation, and a shot still opens
+Brew. The sleep clock defaults off on server phones so an asleep machine leaves
+the companion usable. A saved preference still takes precedence.
+
 ### Phone actions (WS 8)
 
 The phone summary shows state, group temperature and water. Tap it to reveal the
-other status readings and Sleep/Wake. Espresso stays above the tabs at rest; Stop
+other status readings and Sleep/Wake. Outside Ask, Espresso stays above the tabs at rest. Stop
 occupies that bar during any operation, with the bottom safe-area inset respected.
 Stop remains reachable after scrolling, changing views or losing the machine socket
 during a shot. The pouring view uses matching 52 px time and weight readings, yield

@@ -1,4 +1,4 @@
-import type { ServerType } from "@hono/node-server";
+import { privateOrigin } from "../browser-access.js";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
@@ -47,9 +47,8 @@ export function liveBudget() {
 }
 
 export function createLiveRelay(decaidUrl: string, origin: string, key: string, open = gemini.openGemini) {
-  let url: URL;
-  try { url = new URL(origin); } catch { return; }
-  if (url.protocol !== "https:" || url.origin !== origin || url.hostname.includes("*") || !key.trim()) return;
+  const url = privateOrigin(origin);
+  if (!url || !key.trim()) return;
   const store = shotStore(decaidUrl);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const tickets = new Map<string, { start: Start; expires: number }>();
@@ -102,18 +101,15 @@ export function createLiveRelay(decaidUrl: string, origin: string, key: string, 
       tickets.set(ticket, { start: input.data, expires: Date.now() + 15_000 });
       return { ticket };
     },
-    attach(server: ServerType) {
-      server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-        socket.on("error", () => socket.destroy());
-        const h = req.headers;
-        if (req.method !== "GET" || req.url !== "/api/voice/live" || wss.clients.size >= 4 ||
-          !allowed(h.host, h.origin, h["sec-fetch-site"] as string | undefined) ||
-          req.headersDistinct.host?.length !== 1 || req.headersDistinct.origin?.length !== 1) {
-          socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-          return;
-        }
-        wss.handleUpgrade(req, socket, head, accept);
-      });
+    upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
+      const h = req.headers;
+      if (req.method !== "GET" || req.url !== "/api/voice/live" || wss.clients.size >= 4 ||
+        !allowed(h.host, h.origin, h["sec-fetch-site"] as string | undefined) ||
+        req.headersDistinct.host?.length !== 1 || req.headersDistinct.origin?.length !== 1) {
+        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, accept);
     },
   };
 }
