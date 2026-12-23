@@ -196,6 +196,16 @@ BeanInfo ──► rules baseline (roast, rest, grind hint)                     
              with reasons, dial-in and alternatives. Otherwise, or if it fails, the top-ranked one.
 ```
 
+Dial-in advice (`rulesDialIn`, and the AI prompt) reads each shot through
+`server/profiles/dial.ts`. `toPastShot` adds `endFlowMlS` (mean machine flow over the
+last 3 s of the pour), `peakPressureBar` and, for profiles steered by drips, `dripsG`
+when the shot's samples have them. Older servers ignore these fields.
+
+When Crema loads a recipe whose yield differs from the profile's own target weight,
+`volumeStop` moves the profile's stop by volume by the same amount and sends it as
+`context.targetWaterVolume`. Decaid uses that stop only without a working scale. The
+profile itself isn't changed, so its saved identity (`profileShape`) stays the same.
+
 `docs/investigation.md` has the reasoning, plus real results for nine ONA and Haven coffees.
 
 ## Shot review

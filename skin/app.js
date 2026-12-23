@@ -753,7 +753,7 @@ function makeLiveApi(conn) {
       if (![recipe.doseG, recipe.yieldG, recipe.tempC].every((v) => typeof v === "number" && Number.isFinite(v)) || recipe.doseG <= 0 || recipe.yieldG < 0) throw new Error("Check the dose, yield and temperature");
       return put(D("/workflow"), {
         profile: E.withTemperature({ ...profile.profile, target_weight: recipe.yieldG }, recipe.tempC),
-        context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile.profile) ? 0 : null, beanBatchId: bean?.batch?.id ?? null, coffeeName: bean?.info.name.value ?? null, coffeeRoaster: bean?.info.roaster.value ?? null, grinderSetting: grinderSetting || null },
+        context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile.profile) ? 0 : E.volumeStop(profile.profile, recipe.yieldG), beanBatchId: bean?.batch?.id ?? null, coffeeName: bean?.info.name.value ?? null, coffeeRoaster: bean?.info.roaster.value ?? null, grinderSetting: grinderSetting || null },
       });
     },
 
@@ -3722,7 +3722,7 @@ function showProfile(key) {
     <div class="metrics">${[["Dose", fmt1(p.recipe.doseG), "g"], ["Yield", fmt1(p.recipe.yieldG), "g"], ["Temp", fmt1(p.recipe.tempC), "°C"], ["Time", p.recipe.timeS.join("–"), "s"]].map(([k, v, u]) => `<div><span class="label">${k}</span><span class="v">${v}<small class="muted"> ${u}</small></span></div>`).join("")}</div>
     ${profilePlanHtml(lp)}
     <div class="small"><b>Written for:</b> ${p.roasts.join(", ")} roasts · <b>Milk:</b> ${p.milk} · <b>Difficulty:</b> ${p.difficulty}${p.needsScale ? " · works best with a scale" : ""}${p.wantsFlatBurrs ? " · high-extraction flat burrs" : ""}</div>
-    <div class="advice small"><div class="label">Author's dial-in guidance</div>${esc(p.dialIn)}</div>
+    <div class="advice small"><div class="label">Dial-in guidance</div>${esc(p.dialIn)}</div>
     <div class="muted small">Source: ${esc(p.source)}</div>
     ${lp ? `<div class="row"><button class="btn" id="baglessProfile">Brew without a bag</button></div>` : ""}${S.current && usable ? `<div class="row"><button class="btn primary" id="useProfile">Use for ${esc(S.current.info.name.value)}</button></div>` : !usable ? `<p class="muted small">Not installed in Decaid. Install it there to use it.</p>` : ""}`);
   const bagless = $("#baglessProfile");
