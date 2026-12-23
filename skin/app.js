@@ -2540,8 +2540,10 @@ function tickFlushX5() {
   const next = E.flushX5Next({ armedAt: x5.armedAt, endAt: x5.endAt, now: Date.now(), busy: x5.live || shotRunning(), linked: !!S.snap && !unlinked() });
   if (!next.restore) { if (next.waitMs != null) flushX5Timer = setTimeout(tickFlushX5, next.waitMs); return; }
   if (isStarting()) { flushX5Timer = setTimeout(tickFlushX5, 1000); return; }
-  void onLoadQueue(restoreAfterFlushX5);
+  // What follows reads the workflow, and a read that overlaps the queue's write is dropped.
+  void onLoadQueue(restoreAfterFlushX5).then((then) => then?.());
 }
+// Returns what to do once the write has left the queue.
 async function restoreAfterFlushX5() {
   const x5 = S.flushX5;
   if (!x5 || x5.live || shotRunning()) return;
@@ -2550,7 +2552,8 @@ async function restoreAfterFlushX5() {
   catch (e) {
     if (S.flushX5 !== x5) return;
     if (!x5.failed) toast(`Couldn't put your recipe back yet: ${failText(e)}. Trying again`);
-    return setFlushX5({ ...x5, failed: true, endAt: Date.now() + 5000 });
+    setFlushX5({ ...x5, failed: true, endAt: Date.now() + 5000 });
+    return;
   }
   if (S.flushX5 !== x5) return; // started again, or a recipe was loaded, meanwhile
   const boot = flushX5Boot != null && flushX5Boot === JSON.stringify(S.next);
@@ -2559,7 +2562,7 @@ async function restoreAfterFlushX5() {
   const title = x5.previous?.profile?.title;
   if (outcome === "restored") toast(`${x5.ran ? "×5 flush done. " : x5.endAt == null ? "×5 flush wasn't started. " : ""}${title || "Your recipe"} is back on the machine`);
   // Nothing recorded to go back to (it was loaded by another skin): use the recipe on the screen.
-  if (outcome === "unknown") void loadOntoMachine(true); else void (wfReading ?? Promise.resolve()).then(() => reconcileWorkflow({ boot }));
+  return outcome === "unknown" ? () => loadOntoMachine(true) : async () => { await wfReading; return reconcileWorkflow({ boot }); };
 }
 // Pick up a ×5 flush this page doesn't know about: after a reload, or from another device.
 async function syncFlushX5() {

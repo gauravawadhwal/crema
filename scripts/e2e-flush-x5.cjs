@@ -86,6 +86,12 @@ const X5 = "Cleaning/Forward Flush x5";
     check(/blind basket/.test(await page.textContent("#x5Banner")) && /group head/.test(await page.textContent("#x5Banner")) && !(await page.$("#x5Start")), "the banner says to use a blind basket and press espresso on the group head", await page.textContent("#x5Banner"));
     check(await page.evaluate(() => S.presets.selected.flush === 1) && (await api("GET", "/api/v1/store/crema/presets")).flush.length === 2, "the plain Flush button keeps its preset");
     await shot(page, "loaded");
+    for (const [width, height] of [[1005, 552], [1340, 800]]) {
+      await page.setViewportSize({ width, height }); await sleep(200);
+      const seen = await page.evaluate(() => ["#x5Cancel", "#stopBtn"].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; }));
+      if (width === 1005) await shot(page, "loaded-small");
+      check(seen.every(Boolean), `at ${width}x${height} the banner's Cancel and Stop are both in view`, seen.join(", "));
+    }
     await page.evaluate(() => window.dispatchEvent(new Event("focus"))); await sleep(700);
     check(await isX5() && !/another recipe/.test(await page.textContent("#toast")), "the periodic check leaves it alone");
 
