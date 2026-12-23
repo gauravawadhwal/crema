@@ -1,0 +1,54 @@
+# XcodeGen spec for the Crema iPhone app. Generate the Xcode project with
+# `xcodegen generate` in this folder; the .xcodeproj itself is not committed.
+name: Crema
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  Crema:
+    type: application
+    platform: iOS
+    sources:
+      - Crema
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CREMA_BUNDLE_ID)
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Crema/Info.plist
+      properties:
+        CFBundleDisplayName: Crema
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSMicrophoneUsageDescription: Crema listens while you hold Talk, so you can ask about a shot or dictate a tasting note.
+        NSCameraUsageDescription: Crema uses the camera to photograph a coffee bag.
+        NSLocalNetworkUsageDescription: Crema connects to your Crema server and to Decaid on the espresso machine's tablet.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoadsInWebContent: true
+    scheme:
+      testTargets:
+        - CremaTests
+  CremaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - CremaTests
+    dependencies:
+      - target: Crema
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(CREMA_BUNDLE_ID).tests

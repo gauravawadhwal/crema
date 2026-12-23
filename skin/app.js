@@ -2274,6 +2274,16 @@ async function skipStep() {
   catch (e) { toast(`Couldn't skip the step: ${failText(e)}`); }
   finally { skippingStep = false; renderControls(); }
 }
+/* In the iPhone app (ios/), keep the screen on while the machine is working and give one tap
+   when it starts and stops. window.cremaNative only exists there. */
+let nativeBusy = false;
+function nativeShotFeedback(busy) {
+  const native = window.cremaNative;
+  if (!native || busy === nativeBusy) return;
+  nativeBusy = busy;
+  native.keepAwake(busy);
+  native.haptic(busy ? "start" : "stop");
+}
 function renderControls() {
   syncExitButton();
   const pouring = shotRunning() && document.body.classList.contains("on-brew");
@@ -2283,6 +2293,7 @@ function renderControls() {
   const p = S.presets, st = S.snap?.state?.state;
   document.body.classList.toggle("phone-busy", shotRunning() || ["espresso", "steam", "hotWater", "flush"].includes(st) || isStarting());
   const phoneBusy = shotRunning() || ["espresso", "steam", "hotWater", "flush"].includes(st) || isStarting();
+  nativeShotFeedback(phoneBusy);
   const phoneAction = $("#phoneAwayAction");
   phoneAction.textContent = phoneBusy ? "STOP" : S.ghc ? "Start at group head" : "Espresso";
   phoneAction.className = phoneBusy ? "stop-btn active" : "ctl-btn go";
@@ -3390,7 +3401,8 @@ function noMicrophone() {
 // Decaid's WebView adds window.decentApp. It never hands skins the microphone, so there
 // Speak isn't offered at all and the keyboard's own microphone is the way to dictate.
 const inDecaid = () => !!window.decentApp;
-const canRecord = () => !!(navigator.mediaDevices?.getUserMedia && AudioCtx && window.isSecureContext && !micBroken && !inDecaid());
+// The iPhone app (ios/) records natively, so there the page needn't be https.
+const canRecord = () => !!((window.cremaNative?.mic || (navigator.mediaDevices?.getUserMedia && AudioCtx && window.isSecureContext)) && !micBroken && !inDecaid());
 const canSpeak = () => !!SpeechRec && window.isSecureContext && !speechBroken && !inDecaid();
 const voicePref = () => (local.get("voice", "gemini") === "device" ? "device" : "gemini");
 const voiceKind = () => (voicePref() === "gemini" && S.api.ai.voice && canRecord() ? "gemini" : canSpeak() ? "browser" : null);

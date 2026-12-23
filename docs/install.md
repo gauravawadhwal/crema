@@ -40,6 +40,8 @@ For microphone access, use the [private HTTPS setup](voice-setup.md#optional-pri
 
 Open `http://<tablet-ip>:3000` in the phone's browser. It opens Decaid's default skin, which is Crema once you selected it on the tablet. Add it to the home screen (Safari: Share → Add to Home Screen). The phone talks to Decaid on the tablet directly and shares the tablet's coffees and settings.
 
+**iPhone app (optional).** [`ios/`](../ios/README.md) has a small native app that opens the same page and adds push-to-talk without the HTTPS setup, a screen that stays on during a shot, and haptics. You build it with Xcode on a Mac.
+
 If you run the Crema server, you can open the app from it instead: `http://<server>:8787`. Set `DECAID_URL` on the server (below) so it can reach the machine for you.
 
 If the app can't find the machine, it opens in demo mode with a **Connect** button. Enter the tablet's address there (`http://<tablet-ip>:8080`). It's saved on that device.

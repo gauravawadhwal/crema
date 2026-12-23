@@ -1,6 +1,7 @@
 /* Records until the speaker pauses (or Stop, or 30 s) and returns a WAV blob, or null when
    nobody spoke. ctl.stop(go) ends it early; go=false throws the recording away. */
 async function recordVoice(ctl, onLevel) {
+  if (window.cremaNative?.mic) return recordVoiceNative(ctl, onLevel);
   const ac = new (window.AudioContext || window.webkitAudioContext)();                             // made inside the tap, so iOS lets it run
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
@@ -51,6 +52,28 @@ async function recordVoice(ctl, onLevel) {
       src.connect(tap); tap.connect(mute); mute.connect(ac.destination);
     })().catch(() => finish(false));
   });
+}
+/* The same recording in the iPhone app (ios/), which captures the microphone itself and sends
+   16 kHz samples, so it works on a plain-http page too. Same pause rules, meter and WAV. */
+async function recordVoiceNative(ctl, onLevel) {
+  const mic = window.cremaNative.mic, chunks = [];
+  let gate = null, done = false, timer = null, resolve;
+  const result = new Promise((r) => (resolve = r));
+  const finish = (keep) => {
+    if (done) return; done = true;
+    clearInterval(timer); mic.stop();
+    resolve(keep && gate?.heard ? encodeWav(downsample(chunks, mic.sampleRate, 16000), 16000) : null);
+  };
+  await mic.start((buf) => {
+    if (done || !gate) return;
+    chunks.push(buf);
+    onLevel(gate.push(buf, performance.now()));
+  });
+  if (ctl.cancelled) { finish(false); return null; }
+  gate = voiceGate(performance.now());
+  ctl.stop = (go = true) => { finish(go); ctl.onStop?.(go); };
+  timer = setInterval(() => { if (gate.check(performance.now())) finish(true); }, 100);
+  return result;
 }
 /* When to stop recording: after a 1.6 s pause once someone has spoken, after 8 s if nobody
    has, or at 30 s. Speech is anything well above the room's noise floor (the quietest moment
