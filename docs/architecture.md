@@ -45,7 +45,7 @@ one entry or adding a new one; other keys are per-device or written whole.
 |---|---|
 | Beans, batches, profiles, workflow, shots, annotations | Decaid |
 | Crema's record per bean: `info` (BeanInfo), `recipe`, `recipeSource`, `photo`, `productImage`, `art`, `bestShotId`, `finished`, `batchId` | Decaid KV `crema/bean:<beanId>` |
-| `settings` (`aiEnabled`, `grindStart`, `grindStep`, `grinderId`, `grinders`), `preferences`, `favourites[]`, `presets`, `maintenance`, `stopTuning` (`autoApply`, `profiles{}`) | Decaid KV `crema/<key>` |
+| `settings` (`aiEnabled`, `grindStart`, `grindStep`, `grinderId`, `grinders`), `preferences`, `favourites[]`, `presets`, `maintenance`, `stopTuning` (`autoApply`, `profiles{}`), `flushX5` (what to put back after the ×5 flush; empty otherwise) | Decaid KV `crema/<key>` |
 | Theme, device frame, saved server and Decaid addresses, group-head mode, screen saver | `localStorage` on each device |
 | Cached roaster product photos | Crema server, `CREMA_IMAGES` |
 
@@ -76,6 +76,14 @@ profiles. Manual profiles remain excluded from recommendation candidates. Manual
 selection requires `machine.info().GHC === true` and uses the installed step data,
 not a generated paddle profile. Its initial zero weight target means manual stop;
 an explicit weight target is optional and physical validation remains pending.
+
+The ×5 flush (`server/control/flush-x5.ts`) runs a cleaning profile in the espresso
+state, in place of the recipe. What was there is recorded in Decaid's store before the
+load, so whichever device is open puts it back. It waits 6 s after the run ends:
+Decaid closes a run up to 4 s after the machine stops and decides then, from the
+workflow's profile, whether to save it as a shot. Recipe loads wait for the same
+moment. The yield and volume targets are zeroed for the run, since Decaid stops on them
+whatever the profile.
 
 Every profile load, with or without a bag, goes through the same serialized,
 mid-shot-gated path. Bagless loads explicitly clear coffee identity and grind
@@ -147,7 +155,7 @@ Both must provide:
 | `review(shotId, feedback?)` | Recorded curves, profile and optional taste → saved version 4 review. Local checks work without AI. Requests never apply settings. Stored in `annotations.extras.crema.review` alongside any unrelated extras |
 | `feedback(shotId, beanId, fb)` | `{advice, source}`, `source` provider id or `"rules"` |
 | `prefs`, `favourites`, `presets`, `maintenance`, `stopTuning` | `get`/`set` (and `maintenance.done(kind)`); `set` returns the stored value |
-| `machine.*` | `setState`, `tare`, `reconnectScale`, `recipe`, `workflowSettings`, `settings`, `decaidSettings`, `waterThreshold`, `presence`, `schedules`, `display`, `plugins`, `info`, `heartbeat`. `reconnectScale()` asks Decaid to scan and connect the preferred scale early (`connectPreferredScaleEarly: true`) over `ws/v1/devices` with a REST fallback. `recipe()` is what the machine holds now, as `{profileTitle, doseG, yieldG, tempC, grind, batchId}` (the demo returns null until something is loaded); `workflowSettings` reads and writes only the workflow's `steamSettings`, `hotWaterData` and `rinseData` (never the profile); `settings` is left with fan and USB; `decaidSettings` reads and writes Decaid's `/api/v1/settings` scale and tablet power policies and `weightFlowMultiplier` (bounds-checked 0–3) |
+| `machine.*` | `setState`, `tare`, `reconnectScale`, `recipe`, `workflowSettings`, `flushX5`, `settings`, `decaidSettings`, `waterThreshold`, `presence`, `schedules`, `display`, `plugins`, `info`, `heartbeat`. `reconnectScale()` asks Decaid to scan and connect the preferred scale early (`connectPreferredScaleEarly: true`) over `ws/v1/devices` with a REST fallback. `recipe()` is what the machine holds now, as `{profileTitle, doseG, yieldG, tempC, grind, batchId}` (the demo returns null until something is loaded); `workflowSettings` reads and writes only the workflow's `steamSettings`, `hotWaterData` and `rinseData` (never the profile); `flushX5.{get, loaded, load, running, restore, clear}` swaps Decaid's cleaning profile in for the ×5 flush and the recipe back; `settings` is left with fan and USB; `decaidSettings` reads and writes Decaid's `/api/v1/settings` scale and tablet power policies and `weightFlowMultiplier` (bounds-checked 0–3) |
 | `subscribe({snapshot, scale, water, ready, devices, lost})` | Live streams; returns `{close, reopenMachine}`. `lost("machine" \| "devices")` reports a closed stream (it reconnects with backoff). `devices` is Decaid's device list (`ws/v1/devices`, first answered by `GET /api/v1/devices`): the machine's link state and connection errors. The demo sends one "connected" frame |
 | `host.{canExit, exitToDashboard(), canCheckUpdate, skinInfo(), updateSkins()}` | Leave the skin for Decaid's dashboard (`canExit` is true only when Decaid's WebView provides `window.decentApp.exitToDashboard`) and check/read installed Crema skin releases through Decaid (`canCheckUpdate` is false when served by the optional Crema server rather than directly by Decaid). Demo simulates both |
 
