@@ -7151,6 +7151,7 @@ function makeDemoApi() {
 <script>/* Records until the speaker pauses (or Stop, or 30 s) and returns a WAV blob, or null when
    nobody spoke. ctl.stop(go) ends it early; go=false throws the recording away. */
 async function recordVoice(ctl, onLevel) {
+  if (window.cremaNative?.mic) return recordVoiceNative(ctl, onLevel);
   const ac = new (window.AudioContext || window.webkitAudioContext)();                             // made inside the tap, so iOS lets it run
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
@@ -7201,6 +7202,28 @@ async function recordVoice(ctl, onLevel) {
       src.connect(tap); tap.connect(mute); mute.connect(ac.destination);
     })().catch(() => finish(false));
   });
+}
+/* The same recording in the iPhone app (ios/), which captures the microphone itself and sends
+   16 kHz samples, so it works on a plain-http page too. Same pause rules, meter and WAV. */
+async function recordVoiceNative(ctl, onLevel) {
+  const mic = window.cremaNative.mic, chunks = [];
+  let gate = null, done = false, timer = null, resolve;
+  const result = new Promise((r) => (resolve = r));
+  const finish = (keep) => {
+    if (done) return; done = true;
+    clearInterval(timer); mic.stop();
+    resolve(keep && gate?.heard ? encodeWav(downsample(chunks, mic.sampleRate, 16000), 16000) : null);
+  };
+  await mic.start((buf) => {
+    if (done || !gate) return;
+    chunks.push(buf);
+    onLevel(gate.push(buf, performance.now()));
+  });
+  if (ctl.cancelled) { finish(false); return null; }
+  gate = voiceGate(performance.now());
+  ctl.stop = (go = true) => { finish(go); ctl.onStop?.(go); };
+  timer = setInterval(() => { if (gate.check(performance.now())) finish(true); }, 100);
+  return result;
 }
 /* When to stop recording: after a 1.6 s pause once someone has spoken, after 8 s if nobody
    has, or at 30 s. Speech is anything well above the room's noise floor (the quietest moment
@@ -9526,6 +9549,16 @@ async function skipStep() {
   catch (e) { toast(`Couldn't skip the step: ${failText(e)}`); }
   finally { skippingStep = false; renderControls(); }
 }
+/* In the iPhone app (ios/), keep the screen on while the machine is working and give one tap
+   when it starts and stops. window.cremaNative only exists there. */
+let nativeBusy = false;
+function nativeShotFeedback(busy) {
+  const native = window.cremaNative;
+  if (!native || busy === nativeBusy) return;
+  nativeBusy = busy;
+  native.keepAwake(busy);
+  native.haptic(busy ? "start" : "stop");
+}
 function renderControls() {
   syncExitButton();
   const pouring = shotRunning() && document.body.classList.contains("on-brew");
@@ -9535,6 +9568,7 @@ function renderControls() {
   const p = S.presets, st = S.snap?.state?.state;
   document.body.classList.toggle("phone-busy", shotRunning() || ["espresso", "steam", "hotWater", "flush"].includes(st) || isStarting());
   const phoneBusy = shotRunning() || ["espresso", "steam", "hotWater", "flush"].includes(st) || isStarting();
+  nativeShotFeedback(phoneBusy);
   const phoneAction = $("#phoneAwayAction");
   phoneAction.textContent = phoneBusy ? "STOP" : S.ghc ? "Start at group head" : "Espresso";
   phoneAction.className = phoneBusy ? "stop-btn active" : "ctl-btn go";
@@ -10642,7 +10676,8 @@ function noMicrophone() {
 // Decaid's WebView adds window.decentApp. It never hands skins the microphone, so there
 // Speak isn't offered at all and the keyboard's own microphone is the way to dictate.
 const inDecaid = () => !!window.decentApp;
-const canRecord = () => !!(navigator.mediaDevices?.getUserMedia && AudioCtx && window.isSecureContext && !micBroken && !inDecaid());
+// The iPhone app (ios/) records natively, so there the page needn't be https.
+const canRecord = () => !!((window.cremaNative?.mic || (navigator.mediaDevices?.getUserMedia && AudioCtx && window.isSecureContext)) && !micBroken && !inDecaid());
 const canSpeak = () => !!SpeechRec && window.isSecureContext && !speechBroken && !inDecaid();
 const voicePref = () => (local.get("voice", "gemini") === "device" ? "device" : "gemini");
 const voiceKind = () => (voicePref() === "gemini" && S.api.ai.voice && canRecord() ? "gemini" : canSpeak() ? "browser" : null);
