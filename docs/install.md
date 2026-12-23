@@ -133,6 +133,19 @@ value until you save a grind for that coffee on the device. Shot reviews use
 the selected increment when they suggest a grind change. Select
 **No grinder selected** to return to the original start and step settings.
 
+### Setup notes
+
+**Settings → Your setup → Setup notes** is an optional box, up to 1,000 characters,
+for what the other settings can't say, such as where different roasts usually start on
+your grinder, your basket or your water. The text is saved in Decaid with your other
+preferences, so every device on that Decaid shares it, and anything that can reach
+Decaid on your network can read it.
+
+With AI features on, Crema sends the notes to your AI provider with each
+recommendation and dial-in request. Shot reviews, Ask Crema and the built-in rules
+don't use them. Leave the box empty to send nothing. An older Crema server ignores
+the notes, so update the server as well as the skin.
+
 ### Brewing without a bag
 
 On Brew, tap the coffee name and choose **No bag**. Open Profiles, choose an

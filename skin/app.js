@@ -857,8 +857,8 @@ function makeLiveApi(conn) {
       } : fallback;
       if (aiOn()) {
         try {
-          const history = (await batchShots(batch?.id, 10)).map(E.toPastShot);
-          const { advice, source } = await cremaCall(() => post(C("/api/dialin"), { bean: info, recipe, shot, feedback: fb, history }, { timeoutMs: AI_WAIT.dialin }));
+          const [history, { setupNotes }] = await Promise.all([batchShots(batch?.id, 10).then((shots) => shots.map(E.toPastShot)), api.prefs.get().catch(() => ({}))]);
+          const { advice, source } = await cremaCall(() => post(C("/api/dialin"), { bean: info, recipe, shot, feedback: fb, history, ...(setupNotes ? { setupNotes } : {}) }, { timeoutMs: AI_WAIT.dialin }));
           return { advice, source: source || "ai" };
         } catch {}
       }
@@ -4483,6 +4483,8 @@ async function renderSettings() {
     (S.shots.length >= 10 ? Promise.resolve(S.shots) : S.api.shots(20).catch(() => S.shots)),
     S.api.refreshConfig?.().catch(() => null),
     initSkinVersion().catch(() => null),
+    // Setup notes may have been written on another device; don't let an old copy replace them.
+    S.api.prefs.get().then((fresh) => { S.prefs = fresh; }).catch(() => {}),
   ]);
   S.maint = maint;
   S.stopTuning = E.normalizeStopTuningConfig(stopTuneCfg);
@@ -4504,6 +4506,8 @@ async function renderSettings() {
     <div class="set-row"><span>Grind step<span class="hint">How far one tap of − or + moves the grind</span></span>${seg("gStep", E.GRIND_STEPS.map((v) => [v, String(v)]), grind.step)}</div>`}
     <div class="set-row"><span>Experience</span>${seg("pExp", [["new", "New"], ["comfortable", "Comfortable"], ["advanced", "Advanced"]], p.experience ?? "comfortable")}</div>
     <div class="set-row"><span>Basket dose<span class="hint">Grams your basket holds</span></span>${mini("pDose", p.basketDoseG ?? 18, 0.5, "grams")}</div>
+    <div class="set-row stacked"><label for="pNotes">Setup notes<span class="hint">Optional. Saved in Decaid and sent to your AI provider with recommendations and dial-in advice. Not used when AI is off</span></label>
+      <textarea class="input" id="pNotes" rows="3" maxlength="${E.SETUP_NOTES_LIMIT}" placeholder="e.g. Medium roasts start around 12 on my grinder. Soft water.">${esc(p.setupNotes ?? "")}</textarea></div>
   </div>
 
   <div class="panel stack"><h2>Steam, hot water and flush</h2>
@@ -4592,6 +4596,7 @@ async function renderSettings() {
   const segWire = (id, key) => $$(`#${id} button`).forEach((b) => (b.onclick = () => { $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); savePrefs({ [key]: b.dataset.v }); }));
   segWire("pDrink", "drink"); segWire("pBurrs", "burrs"); segWire("pExp", "experience");
   $("#pScale").onchange = (e) => savePrefs({ hasScale: e.target.checked });
+  $("#pNotes").onchange = (e) => attempt("save setup notes", () => savePrefs({ setupNotes: e.target.value.trim() }));
   $("#chooseGrinder").onclick = grinderPicker;
   const settingInputs = Object.fromEntries($$(".mini input", el).map((input) => [input.id, input]));
   const num = (id) => settingNumber(settingInputs[id]?.value, SETTING_LIMITS[id]);

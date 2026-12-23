@@ -45,6 +45,7 @@ var CremaEngine = (() => {
     SCALE_RECONNECT_MAX_ATTEMPTS: () => SCALE_RECONNECT_MAX_ATTEMPTS,
     SCALE_RECONNECT_MAX_DELAY_MS: () => SCALE_RECONNECT_MAX_DELAY_MS,
     SCALE_SCAN_GRACE_MS: () => SCALE_SCAN_GRACE_MS,
+    SETUP_NOTES_LIMIT: () => SETUP_NOTES_LIMIT,
     SHOT_REVIEW_VERSION: () => SHOT_REVIEW_VERSION,
     STOP_LOOKAHEAD_DEFAULT: () => STOP_LOOKAHEAD_DEFAULT,
     STOP_LOOKAHEAD_MAX: () => STOP_LOOKAHEAD_MAX,
@@ -1000,6 +1001,7 @@ var CremaEngine = (() => {
 
   // server/shared/defaults.ts
   var DEFAULT_SETTINGS = { aiEnabled: true, grindStart: 10, grindStep: 0.25 };
+  var SETUP_NOTES_LIMIT = 1e3;
   var GRIND_STEPS = [0.1, 0.25, 0.5, 1];
   var DEFAULT_PRESETS = {
     steam: [

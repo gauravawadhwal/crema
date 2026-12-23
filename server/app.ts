@@ -14,6 +14,7 @@ import { dialInWithSource, recommend } from "./recommend/index.js";
 import { SHOT_REVIEW_VERSION } from "./recommend/review-types.js";
 import { reviewShot } from "./recommend/review.js";
 import { BeanInfo, Recipe, ReviewBody, TasteFeedback } from "./schema.js";
+import { SETUP_NOTES_LIMIT } from "./shared/defaults.js";
 
 const IdentifyText = z.object({
   query: z.string().max(300).optional(),
@@ -76,12 +77,16 @@ const PastShot = z.object({
   notes: z.string().optional(),
 });
 
+/** Cut rather than refused, so a long note never costs the user their AI recommendation. */
+const SetupNotes = z.string().transform((s) => s.trim().slice(0, SETUP_NOTES_LIMIT));
+
 const Preferences = z.object({
   drink: z.enum(["milk", "straight", "both"]).optional(),
   hasScale: z.boolean().optional(),
   burrs: z.enum(["flat", "conical", "unknown"]).optional(),
   experience: z.enum(["new", "comfortable", "advanced"]).optional(),
   basketDoseG: z.number().min(5).max(30).optional(),
+  setupNotes: SetupNotes.optional(),
 });
 
 const RecommendBody = z.object({
@@ -97,6 +102,7 @@ const DialInBody = z.object({
   shot: PastShot,
   feedback: TasteFeedback,
   history: z.array(PastShot).max(50).optional(),
+  setupNotes: SetupNotes.optional(),
 });
 
 export function createApp(deps: {

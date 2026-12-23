@@ -49,6 +49,8 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = { aiEnabled: true, grindStart: 10, grindStep: 0.25 };
+/** Longest setup note kept or sent to the AI. */
+export const SETUP_NOTES_LIMIT = 1000;
 /** Steps offered in Settings; the stepper accepts any positive step. */
 export const GRIND_STEPS = [0.1, 0.25, 0.5, 1];
 

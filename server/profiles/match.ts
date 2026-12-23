@@ -18,6 +18,8 @@ export interface Preferences {
   burrs?: "flat" | "conical" | "unknown";
   experience?: "new" | "comfortable" | "advanced";
   basketDoseG?: number;
+  /** The user's own words about their equipment. Only the AI reads it; the ranking ignores it. */
+  setupNotes?: string;
 }
 
 export interface SuggestedRecipe {

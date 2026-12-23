@@ -57,6 +57,11 @@ by coffee and grinder. Favourites carry the grinder ID for their saved grind,
 and old favourites without an ID match the no-grinder setup. Shot and workflow
 notes remain the values originally recorded by Decaid.
 
+`preferences.setupNotes` is optional free text about the user's equipment. The app
+sends it with `/api/recommend` (inside `preferences`) and `/api/dialin`. The server
+cuts it to `SETUP_NOTES_LIMIT` and adds it to the AI prompt as quoted data; an empty
+note leaves both prompts unchanged. The rules ranking, shot review and voice ignore it.
+
 Coffee association is optional. The local `current` choice distinguishes an
 intentional No bag selection from an empty/loading shelf; `baglessRecipe` remembers
 that device's standalone next shot. Refresh/retry never auto-select a bag over
