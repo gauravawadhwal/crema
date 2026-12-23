@@ -135,16 +135,24 @@ the selected increment when they suggest a grind change. Select
 
 ### Setup notes
 
-**Settings → Your setup → Setup notes** is an optional box, up to 1,000 characters,
-for what the other settings can't say, such as where different roasts usually start on
-your grinder, your basket or your water. The text is saved in Decaid with your other
-preferences, so every device on that Decaid shares it, and anything that can reach
-Decaid on your network can read it.
+In **Settings → Your setup**, use **Setup notes** for details that apply to every
+grinder, such as your water, usual basket, dose and brewing habits.
 
-With AI features on, Crema sends the notes to your AI provider with each
-recommendation and dial-in request. Shot reviews, Ask Crema and the built-in rules
-don't use them. Leave the box empty to send nothing. An older Crema server ignores
-the notes, so update the server as well as the skin.
+Use **Choose grinder** to select a grinder. The notes box beside the selector
+belongs to that grinder alone. Record a starting point or offset there, for
+example “Espresso around 12 (estimate), two steps coarser for longer shots.”
+Switch grinders to edit the other one. If you already put grinder numbers in
+Setup notes, move them into the matching grinder's box.
+
+Each box is optional and holds up to 1,000 characters. Decaid shares these notes
+across devices. Anyone who can reach Decaid on your network can read them.
+
+With AI on, recommendations and dial-in use your general notes and only the
+selected grinder's notes. If either box has text, your AI provider also gets the
+selected grinder's name, starting setting, step and finer direction. With no
+grinder selected, only general notes go along. Clear both boxes to omit this
+context. Shot reviews, Ask Crema and the built-in rules ignore the notes.
+Update both the skin and server to use grinder notes.
 
 ### Brewing without a bag
 

@@ -35,7 +35,7 @@ Reads do not overlap; failed background reads keep the last shelf, and refreshes
 the selected bag and unsaved next-shot edits. “Brew this” selects a bag on that device;
 loading its recipe onto the machine remains a separate action.
 
-Records that several devices share (`settings`, `bean:<id>`) are never written from a
+Records that several devices share (`settings`, `preferences`, `bean:<id>`) are never written from a
 copy read earlier. Decaid's key-value store has no revisions, so each writer re-reads
 the record right before writing and merges only the fields it changes
 (`server/control/record.ts`). Favourites also re-read the full array before changing
@@ -57,10 +57,17 @@ by coffee and grinder. Favourites carry the grinder ID for their saved grind,
 and old favourites without an ID match the no-grinder setup. Shot and workflow
 notes remain the values originally recorded by Decaid.
 
-`preferences.setupNotes` is optional free text about the user's equipment. The app
-sends it with `/api/recommend` (inside `preferences`) and `/api/dialin`. The server
-cuts it to `SETUP_NOTES_LIMIT` and adds it to the AI prompt as quoted data; an empty
-note leaves both prompts unchanged. The rules ranking, shot review and voice ignore it.
+`preferences.setupNotes` is shared across grinders. `preferences.grinderNotes`
+maps grinder IDs to optional text. Writes merge one entry into fresh preferences.
+For AI requests the skin reads the selection from Decaid and resolves preset
+overrides. It sends `setupNotes` and a single `grinder` object (name, start, step,
+finer, optional notes) inside `preferences` for `/api/recommend` and at the top
+level for `/api/dialin`. The map stays in Decaid. Without a selection, only
+general notes apply. The skin and server trim each note and cap it at
+`SETUP_NOTES_LIMIT`. Both prompts omit this context when the applicable notes
+are empty. Otherwise the model receives JSON-quoted data and instructions to
+hedge estimates and ground grind numbers in notes, the preset or past shots.
+Rules ranking, shot review and Ask Crema ignore both fields.
 
 Coffee association is optional. The local `current` choice distinguishes an
 intentional No bag selection from an empty/loading shelf; `baglessRecipe` remembers

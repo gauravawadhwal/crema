@@ -14,6 +14,7 @@ import { dialInWithSource, recommend } from "./recommend/index.js";
 import { SHOT_REVIEW_VERSION } from "./recommend/review-types.js";
 import { reviewShot } from "./recommend/review.js";
 import { BeanInfo, Recipe, ReviewBody, TasteFeedback } from "./schema.js";
+import { validGrinder } from "./shared/grinders.js";
 import { SETUP_NOTES_LIMIT } from "./shared/defaults.js";
 
 const IdentifyText = z.object({
@@ -80,6 +81,11 @@ const PastShot = z.object({
 /** Cut rather than refused, so a long note never costs the user their AI recommendation. */
 const SetupNotes = z.string().transform((s) => s.trim().slice(0, SETUP_NOTES_LIMIT));
 
+const ActiveGrinder = z.object({
+  name: z.string(), start: z.number(), step: z.number(), finer: z.enum(["lower", "higher"]),
+  notes: SetupNotes.optional(),
+}).refine(validGrinder);
+
 const Preferences = z.object({
   drink: z.enum(["milk", "straight", "both"]).optional(),
   hasScale: z.boolean().optional(),
@@ -87,6 +93,7 @@ const Preferences = z.object({
   experience: z.enum(["new", "comfortable", "advanced"]).optional(),
   basketDoseG: z.number().min(5).max(30).optional(),
   setupNotes: SetupNotes.optional(),
+  grinder: ActiveGrinder.optional(),
 });
 
 const RecommendBody = z.object({
@@ -103,6 +110,7 @@ const DialInBody = z.object({
   feedback: TasteFeedback,
   history: z.array(PastShot).max(50).optional(),
   setupNotes: SetupNotes.optional(),
+  grinder: ActiveGrinder.optional(),
 });
 
 export function createApp(deps: {

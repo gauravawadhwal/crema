@@ -295,6 +295,9 @@ function infoFromDecaidBean(b, batch) {
   };
 }
 
+function cleanNote(value) {
+  return typeof value === "string" ? value.trim().slice(0, E.SETUP_NOTES_LIMIT) : "";
+}
 function makeLiveApi(conn) {
   // conn: { decaid: REST base ("/decaid" via the Crema server's proxy, or "http://host:8080"),
   //         decaidWs: "ws://host:8080", crema: Crema server base ("" same origin, "http://…", or null),
@@ -353,6 +356,17 @@ function makeLiveApi(conn) {
   };
 
   let settings = { ...E.DEFAULT_SETTINGS };
+  // Read the shared selection at request time. Never send the whole notes map.
+  const aiSetup = async ({ setupNotes, grinderNotes }) => {
+    const general = cleanNote(setupNotes);
+    if (!general && !grinderNotes) return {};
+    const { id, name, start, step, finer } = E.resolveGrinder(await kvGet("settings", {}).catch(() => null));
+    const notes = id && cleanNote(grinderNotes?.[id]);
+    return {
+      ...(general ? { setupNotes: general } : {}),
+      ...(id && (general || notes) ? { grinder: { name, start, step, finer, ...(notes ? { notes } : {}) } } : {}),
+    };
+  };
   const aiOn = () => !!(settings.aiEnabled && conn.crema != null);
   // Calls to the Crema server: any failure marks it unhealthy (the rules stand in), a success clears it.
   let healthy = true;
@@ -499,6 +513,7 @@ function makeLiveApi(conn) {
   const WORKFLOW_SETTINGS = ["steamSettings", "hotWaterData", "rinseData"];
   const pickSettings = (o) => Object.fromEntries(WORKFLOW_SETTINGS.filter((k) => o?.[k]).map((k) => [k, o[k]]));
 
+  let prefsWrites = Promise.resolve();
   let heartbeatAt = 0, settingsRequests = Promise.resolve(), stopTuningRequests = Promise.resolve(), configRefresh = null;
   const withFreshSettings = (update) => {
     const request = settingsRequests.then(async () => {
@@ -696,12 +711,14 @@ function makeLiveApi(conn) {
     pinBest: (id, shotId) => patchRecord(id, { bestShotId: shotId }),
 
     async recommend(beanId, opts = {}) {
-      const [{ info, batch, rec: read }, titles, prefs] = await Promise.all([coffee(beanId, opts.batchId), installedTitles(), api.prefs.get()]);
+      const [{ info, batch, rec: read }, titles, { setupNotes, grinderNotes, ...prefs }] = await Promise.all([coffee(beanId, opts.batchId), installedTitles(), api.prefs.get()]);
       const history = (await batchShots(batch?.id, 15)).map(E.toPastShot);
       let out = null, aiFailed = false;
       if (!opts.rulesOnly && aiOn()) {
-        try { out = await cremaCall(() => post(C("/api/recommend"), { bean: info, profileTitles: titles, history, preferences: prefs }, { timeoutMs: AI_WAIT.recommend })); }
-        catch { aiFailed = true; }
+        try {
+          const preferences = { ...prefs, ...await aiSetup({ setupNotes, grinderNotes }) };
+          out = await cremaCall(() => post(C("/api/recommend"), { bean: info, profileTitles: titles, history, preferences }, { timeoutMs: AI_WAIT.recommend }));
+        } catch { aiFailed = true; }
       }
       if (!out) {
         const ranked = E.rankProfiles(info, prefs, titles);
@@ -724,7 +741,7 @@ function makeLiveApi(conn) {
       }));
     },
     async rank(beanId) {
-      const [{ info }, titles, prefs] = await Promise.all([coffee(beanId), installedTitles(), api.prefs.get()]);
+      const [{ info }, titles, { setupNotes, grinderNotes, ...prefs }] = await Promise.all([coffee(beanId), installedTitles(), api.prefs.get()]);
       return E.rankProfiles(info, prefs, titles).map(E.strip);
     },
     async catalog() {
@@ -857,15 +874,27 @@ function makeLiveApi(conn) {
       } : fallback;
       if (aiOn()) {
         try {
-          const [history, { setupNotes }] = await Promise.all([batchShots(batch?.id, 10).then((shots) => shots.map(E.toPastShot)), api.prefs.get().catch(() => ({}))]);
-          const { advice, source } = await cremaCall(() => post(C("/api/dialin"), { bean: info, recipe, shot, feedback: fb, history, ...(setupNotes ? { setupNotes } : {}) }, { timeoutMs: AI_WAIT.dialin }));
+          const [history, setup] = await Promise.all([batchShots(batch?.id, 10).then((shots) => shots.map(E.toPastShot)), api.prefs.get().then(aiSetup).catch(() => ({}))]);
+          const { advice, source } = await cremaCall(() => post(C("/api/dialin"), { bean: info, recipe, shot, feedback: fb, history, ...setup }, { timeoutMs: AI_WAIT.dialin }));
           return { advice, source: source || "ai" };
         } catch {}
       }
       return { advice: E.rulesDialIn(fb, shot, recipe), source: "rules" };
     },
 
-    prefs: { get: () => kvGet("preferences", {}), set: async (p) => { const next = { ...(await kvGet("preferences", {})), ...p }; await kvSet("preferences", next); return next; } },
+    prefs: {
+      get: () => kvGet("preferences", {}),
+      set: (patch) => {
+        const request = prefsWrites.then(async () => {
+          const fresh = await api.prefs.get();
+          const next = E.mergeRecord(fresh, typeof patch === "function" ? patch(fresh) : patch);
+          await kvSet("preferences", next);
+          return next;
+        });
+        prefsWrites = request.catch(() => {});
+        return request;
+      },
+    },
     favourites: {
       get: async () => { const f = await kvGet("favourites", []); return Array.isArray(f) ? f.map((x) => x ?? null) : []; },
       set: async (slot, fav) => {
@@ -4502,12 +4531,13 @@ async function renderSettings() {
     <div class="set-row"><span>Bluetooth scale<span class="hint">Needed for D-Flow, A-Flow, blooming and allongé profiles</span></span>${sw("pScale", p.hasScale !== false)}</div>
     <div class="set-row"><span>Grinder burrs</span>${seg("pBurrs", [["flat", "Flat"], ["conical", "Conical"], ["unknown", "Not sure"]], p.burrs ?? "unknown")}</div>
     <div class="set-row"><span>Grinder<span class="hint" style="overflow-wrap:anywhere">${grind.id ? `${esc(grind.name)} · Start ${grind.start} · Step ${grind.step}` : "No grinder selected"}</span></span><button class="btn small" id="chooseGrinder">Choose grinder</button></div>
-    ${grind.id ? "" : `<div class="set-row"><span>Grind to start from<span class="hint">For a coffee with no grind saved yet</span></span>${mini("gStart", grind.start, grind.step, "grind setting")}</div>
+    ${grind.id ? `<div class="set-row stacked"><label for="pGrinderNotes" style="overflow-wrap:anywhere">Notes for ${esc(grind.name)}<span class="hint">Optional. Saved in Decaid. Sent to your AI provider for recommendations and dial-in only when this grinder is selected</span></label>
+      <textarea class="input" id="pGrinderNotes" rows="3" maxlength="${E.SETUP_NOTES_LIMIT}" placeholder="e.g. Espresso starts around 12 (estimate).">${esc(cleanNote(p.grinderNotes?.[grind.id]))}</textarea></div>` : `<div class="set-row"><span>Grind to start from<span class="hint">For a coffee with no grind saved yet</span></span>${mini("gStart", grind.start, grind.step, "grind setting")}</div>
     <div class="set-row"><span>Grind step<span class="hint">How far one tap of − or + moves the grind</span></span>${seg("gStep", E.GRIND_STEPS.map((v) => [v, String(v)]), grind.step)}</div>`}
     <div class="set-row"><span>Experience</span>${seg("pExp", [["new", "New"], ["comfortable", "Comfortable"], ["advanced", "Advanced"]], p.experience ?? "comfortable")}</div>
     <div class="set-row"><span>Basket dose<span class="hint">Grams your basket holds</span></span>${mini("pDose", p.basketDoseG ?? 18, 0.5, "grams")}</div>
-    <div class="set-row stacked"><label for="pNotes">Setup notes<span class="hint">Optional. Saved in Decaid and sent to your AI provider with recommendations and dial-in advice. Not used when AI is off</span></label>
-      <textarea class="input" id="pNotes" rows="3" maxlength="${E.SETUP_NOTES_LIMIT}" placeholder="e.g. Medium roasts start around 12 on my grinder. Soft water.">${esc(p.setupNotes ?? "")}</textarea></div>
+    <div class="set-row stacked"><label for="pNotes">Setup notes<span class="hint">Optional. Applies to all grinders. Saved in Decaid and sent to your AI provider with recommendations and dial-in advice. Not used when AI is off</span></label>
+      <textarea class="input" id="pNotes" rows="3" maxlength="${E.SETUP_NOTES_LIMIT}" placeholder="e.g. Soft water. I usually dose 18 g.">${esc(cleanNote(p.setupNotes))}</textarea></div>
   </div>
 
   <div class="panel stack"><h2>Steam, hot water and flush</h2>
@@ -4596,7 +4626,16 @@ async function renderSettings() {
   const segWire = (id, key) => $$(`#${id} button`).forEach((b) => (b.onclick = () => { $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); savePrefs({ [key]: b.dataset.v }); }));
   segWire("pDrink", "drink"); segWire("pBurrs", "burrs"); segWire("pExp", "experience");
   $("#pScale").onchange = (e) => savePrefs({ hasScale: e.target.checked });
-  $("#pNotes").onchange = (e) => attempt("save setup notes", () => savePrefs({ setupNotes: e.target.value.trim() }));
+  $("#pNotes").onchange = (e) => attempt("save setup notes", () => savePrefs({ setupNotes: cleanNote(e.target.value) }));
+  if (grind.id) $("#pGrinderNotes").onchange = (e) => {
+    const notes = cleanNote(e.target.value);
+    return attempt("save grinder notes", () => savePrefs((fresh) => {
+      const grinderNotes = { ...fresh.grinderNotes };
+      if (notes) grinderNotes[grind.id] = notes;
+      else delete grinderNotes[grind.id];
+      return { grinderNotes };
+    }));
+  };
   $("#chooseGrinder").onclick = grinderPicker;
   const settingInputs = Object.fromEntries($$(".mini input", el).map((input) => [input.id, input]));
   const num = (id) => settingNumber(settingInputs[id]?.value, SETTING_LIMITS[id]);

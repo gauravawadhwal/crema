@@ -499,7 +499,7 @@ function makeDemoApi() {
       const recipe = b.recipe || recipeFor(b).recipe;
       return { advice: CE.rulesDialIn(fb, { timestamp: s?.timestamp ?? new Date().toISOString(), timeS: s?.timeS ?? 30 }, recipe), source: "rules" };
     },
-    prefs: { get: async () => ({ ...prefs }), set: async (p) => { prefs = { ...prefs, ...p }; for (const b of all) { const r = recipeFor(b); b.recipe = r.recipe; b.recipeSource = r.source; } return prefs; } },
+    prefs: { get: async () => ({ ...prefs }), set: async (p) => { prefs = CE.mergeRecord(prefs, typeof p === "function" ? p(prefs) : p); for (const b of all) { const r = recipeFor(b); b.recipe = r.recipe; b.recipeSource = r.source; } return prefs; } },
     resetRecipes: async () => {}, // prefs.set above already recomputes every coffee
     favourites: { get: async () => favourites.slice(), set: async (slot, fav) => { const empty = favourites.findIndex((x) => x == null); favourites[slot ?? (empty < 0 ? favourites.length : empty)] = fav; return favourites.slice(); } },
     presets: { get: async () => clone(presets), set: async (p) => { presets = clone(p); return presets; } },
