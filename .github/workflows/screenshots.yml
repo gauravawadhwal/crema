@@ -34,8 +34,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: ffmpeg, for the walkthrough
-        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+      # Inter stands in for the iPhone's system font, which the Ask Crema page uses.
+      - name: ffmpeg for the walkthrough, and a system font
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg fonts-inter
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <fontconfig>
+            <alias binding="strong"><family>system-ui</family><prefer><family>Inter</family></prefer></alias>
+            <alias binding="strong"><family>sans-serif</family><prefer><family>Inter</family></prefer></alias>
+          </fontconfig>
+          XML
+          fc-match system-ui
       - run: node scripts/screenshots.cjs
       - run: node scripts/build-site.mjs && node scripts/record-walkthrough.cjs
       - uses: actions/upload-artifact@v4

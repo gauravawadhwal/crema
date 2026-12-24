@@ -102,6 +102,14 @@ a { color: var(--accent); }
 .caption, .visual { transition: opacity .35s ease; }
 .fading .caption, .fading .visual { opacity: 0; }
 
+/* The recording is 1000px wide; without this the diagram's first and last rows are cut off. */
+@media (max-width: 1100px) {
+  .diagram { padding: 2% 5%; gap: 6px; }
+  .node { padding: 7px 12px; }
+  .node b { font-size: .92rem; }
+  .node span { font-size: .74rem; line-height: 1.3; }
+  .arrow { font-size: .72rem; line-height: 1.3; }
+}
 @media (max-width: 860px) {
   .stage { grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
   .frame { border-radius: 14px; padding: 7px; }
@@ -141,7 +149,7 @@ a { color: var(--accent); }
 
 <script>
 "use strict";
-const BOXES = {"tablet-home":{"x":7.76,"y":6.28,"w":22.39,"h":57.95},"tablet-pulling":{"x":31.19,"y":24.97,"w":67.61,"h":60.03},"tablet-after-shot":{"x":31.19,"y":49.37,"w":51.94,"h":29.88},"tablet-steam":{"x":30.6,"y":31.58,"w":38.81,"h":36.84},"tablet-profiles":{"x":7.76,"y":15.2,"w":91.04,"h":42.26},"tablet-shelf":{"x":7.76,"y":20.78,"w":29.65,"h":43.16},"tablet-settings":{"x":7.76,"y":21.07,"w":29.65,"h":74.81},"tablet-shots":{"x":50.28,"y":37.17,"w":47.56,"h":44.81},"tablet-add-coffee":{"x":53.81,"y":12.53,"w":45,"h":87.47}};
+const BOXES = {"tablet-home":{"x":7.76,"y":6.28,"w":22.39,"h":57.95},"tablet-pulling":{"x":31.19,"y":24.97,"w":67.61,"h":60.03},"tablet-after-shot":{"x":31.19,"y":49.37,"w":51.94,"h":29.88},"tablet-steam":{"x":30.6,"y":31.58,"w":38.81,"h":36.84},"tablet-profiles":{"x":7.76,"y":15.2,"w":91.04,"h":42.26},"tablet-shelf":{"x":7.76,"y":20.78,"w":29.65,"h":43.16},"tablet-settings":{"x":7.76,"y":21.07,"w":29.65,"h":78.93},"tablet-shots":{"x":50.28,"y":37.17,"w":47.56,"h":44.81},"tablet-review":{"x":50.28,"y":18.94,"w":47.56,"h":66.77},"tablet-add-coffee":{"x":53.81,"y":12.53,"w":45,"h":87.47}};
 // Links resolve from where the page is hosted: the site build sets CREMA_DEMO_URL,
 // and on GitHub Pages (<owner>.github.io/<repo>/) the repository is derived from the URL.
 const DEMO = window.CREMA_DEMO_URL || null;
@@ -162,11 +170,14 @@ const SLIDES = [
     text: "Crema scores 34 community profiles against what the roaster says about the coffee and how you drink it. The AI then picks one and explains why. For Maple, a caramel-and-biscuit milk blend, it chose Londonium for its body.",
     facts: ["34 community profiles", "real AI run, 8 s"] },
   { img: "tablet-pulling", step: "Brewing", title: "Pull the shot",
-    text: "Tap Espresso. Pressure, flow, weight and temperature draw live over the profile's targets. The faint curves are your reference shot for this coffee, so you can tell at a glance if this one is on track.",
+    text: "Tap Espresso. Pressure, flow, weight and temperature draw live over the profile's targets. Set a good shot as the reference for a coffee and its curves show faintly behind, so you can tell at a glance if this one is on track.",
     facts: ["stops at 40 g", "dashed = targets"] },
-  { img: "tablet-after-shot", step: "Dialling in", title: "Rate it, get one change",
-    text: "When the shot ends you see the time, first drops, ratio and peak pressure. A shot that ran fast or slow for the profile gets flagged. Ask for a shot review using the recorded curves, and optionally add taste. Crema suggests at most one change, or asks for more evidence.",
-    facts: ["sour → grind finer", "set as reference"] },
+  { img: "tablet-after-shot", step: "Dialling in", title: "Say how it tasted",
+    text: "When the shot ends you see the yield, time and ratio. A shot that ran fast or slow for the profile gets flagged. Tap how it tasted, give it some stars, and keep a good one as the reference for that coffee.",
+    facts: ["sour to bitter", "thin to heavy", "set as reference"] },
+  { img: "tablet-review", step: "Dialling in", title: "One change to try next",
+    text: "Review shot checks the recorded curves against the profile's plan, stage by stage, and takes your tasting into account. It suggests at most one change, such as one step finer, and a tap puts it on the next shot. Brew this again brings back an older recipe.",
+    facts: ["works without AI", "one change at a time"] },
   { img: "tablet-steam", step: "Milk", title: "Steam the milk",
     text: "Pick a jug preset and tap Steam. A big timer counts down, and Stop is always one tap away. Hot water and flush work the same way.",
     facts: ["Cortado 15 s", "Flat white 25 s", "Latte 35 s"] },
@@ -179,14 +190,14 @@ const SLIDES = [
   { img: "tablet-settings", step: "Settings", title: "Built for every day",
     text: "Your setup steers the recommendations. Settings also covers steam, hot water and flush, wake schedules so the machine is warm when you get up, a clock while it sleeps, and backflush and descale reminders.",
     facts: ["wake at 06:45", "backflush every 100 shots"] },
-  { phones: ["phone-home", "phone-shelf", "phone-profiles"], step: "On your iPhone", title: "The same app on your phone",
-    text: "Add it to your home screen from Safari. Photograph a bag at the café, check the water tank, start steam, and look back at your shots. It's one app, so there's nothing extra to install or keep in sync.",
+  { phones: ["phone-ask", "phone-home", "phone-shelf"], step: "On your iPhone", title: "The same app on your phone",
+    text: "Add it to your home screen from Safari. Photograph a bag at the café, check the water tank, start steam, and look back at your shots. With the optional server and a Gemini key, Ask Crema answers questions about your shots and takes tasting notes by voice.",
     facts: ["no App Store app", "same data as the tablet"] },
   { themes: ["verde", "crema", "rosso", "acciaio", "nordic", "notte", "cobalto"], step: "Make it yours", title: "Seven themes",
     text: "Verde, vintage café green and brass, is the default. Crema is roasted brown and gold and follows light or dark. Rosso is Italian bar-machine red on polished steel, Acciaio is industrial black and steel like the DE1 itself, Nordic is an airy light-roast café, Notte is true black for the first shot of the day, and Cobalto is navy and electric cyan.",
     facts: ["Settings → Display", "remembered per device"] },
   { diagram: true, step: "Under the hood", title: "How it fits together",
-    text: "Decaid, Decent's open-source tablet app, talks to the machine. Crema is the interface you see, plus a small server at home that identifies coffees and picks profiles using your Claude or ChatGPT subscription.",
+    text: "Decaid, Decent's open-source tablet app, talks to the machine. Crema is the interface you see, plus an optional server at home that identifies coffees and picks profiles using your Claude or ChatGPT subscription.",
     links: true },
 ];
 
@@ -204,7 +215,7 @@ function visualHtml(s) {
   if (s.diagram) return `<div class="frame"><div class="screen"><div class="diagram">
       <div class="tier"><div class="node ours"><b>Crema on the tablet</b><span>The home screen, shelf, profiles, shots and settings</span></div><div class="node ours"><b>Crema on your iPhone</b><span>The same app, added to the home screen from Safari</span></div></div>
       <div class="arrow">↓ asks for coffee records and recipes · ↓ machine controls</div>
-      <div class="tier"><div class="node ours"><b>Crema server</b><span>Runs on any always-on computer at home. Identifies coffees, ranks profiles, keeps favourites and reminders</span></div><div class="node"><b>Claude or ChatGPT</b><span>Your subscription reads bags and roaster pages, then picks a profile</span></div></div>
+      <div class="tier"><div class="node ours"><b>Crema server</b><span>Optional. Runs on any always-on computer at home. Identifies coffees, picks profiles and reviews shots with AI</span></div><div class="node"><b>Claude or ChatGPT</b><span>Your subscription reads bags and roaster pages, then picks a profile</span></div></div>
       <div class="arrow">↓ REST + WebSocket</div>
       <div class="tier"><div class="node"><b>Decaid</b><span>Decent's open-source app on the tablet: stores beans, profiles and shots</span></div><div class="node"><b>DE1 + scale</b><span>Over Bluetooth</span></div></div>
     </div></div></div>`;

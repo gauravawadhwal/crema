@@ -10,6 +10,9 @@ const path = require("path");
 const url = "file://" + path.resolve(__dirname, "../skin/index.html") + "?demo&full";
 const out = path.resolve(__dirname, "../docs/screenshots");
 const fs = require("fs");
+// Morning wherever this runs: shots taken overnight look odd and put Ask Crema in quiet hours.
+const ahead = (9 - new Date().getUTCHours() + 36) % 24 - 12; // hours ahead of UTC, -12 to 11
+const timezoneId = ahead ? `Etc/GMT${ahead > 0 ? "-" : "+"}${Math.abs(ahead)}` : "UTC"; // Etc names reverse the sign
 // Where the key element sits in each screenshot (percent of the image), for the walkthrough's highlights.
 const boxes = {};
 async function mark(p, name, selector) {
@@ -43,7 +46,7 @@ async function askCrema(b, demoShot, shot) {
     };
     const res = await fetch(`http://127.0.0.1:${sim}/dev/shots/seed`, { method: "POST", body: JSON.stringify({ shots: [record] }) });
     if (!res.ok) throw new Error(`could not seed the simulator: ${res.status}`);
-    const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", isMobile: true, hasTouch: true });
+    const p = await b.newPage({ viewport: { width: 390, height: 844 }, timezoneId, deviceScaleFactor: 2, colorScheme: "light", isMobile: true, hasTouch: true });
     await p.goto(`http://localhost:${web}/`);
     const ask = p.frameLocator("#askFrame");
     await ask.locator("#latest").click();
@@ -57,8 +60,9 @@ async function askCrema(b, demoShot, shot) {
 
 (async () => {
   fs.mkdirSync(out, { recursive: true });
-  const b = await chromium.launch();
-  const tablet = await b.newPage({ viewport: { width: 1340, height: 800 }, colorScheme: "dark" });
+  // Without this, Linux rounds letter widths, so text spaces unevenly and some of it is cut off.
+  const b = await chromium.launch({ args: ["--font-render-hinting=none"] });
+  const tablet = await b.newPage({ viewport: { width: 1340, height: 800 }, timezoneId, colorScheme: "dark" });
   const shot = async (p, name, full = false) => {
     await p.evaluate(() => document.fonts.ready);
     return p.screenshot({ path: `${out}/${name}.png`, fullPage: full });
@@ -71,6 +75,8 @@ async function askCrema(b, demoShot, shot) {
   await tablet.waitForSelector("#afterShot:not([hidden])", { timeout: 30000 });
   await tablet.click('#sb [data-v="-1"]'); await tablet.click('#bd [data-v="0"]'); await tablet.locator('#afterStars > span:not(.stars-fill) i[data-n="4"]').click({ position: { x: 24, y: 14 } }); await tablet.click("#reviewShot");
   await tablet.waitForTimeout(800);
+  // Start the panel at the taste scales, not partway through a label.
+  await tablet.evaluate(() => { const p = document.querySelector("#afterShot"); p.scrollTop += document.querySelector("#tasteControls").getBoundingClientRect().top - p.getBoundingClientRect().top - 10; });
   await shot(tablet, "tablet-after-shot"); await mark(tablet, "tablet-after-shot", "#afterShot");
   await tablet.click('[data-presets="steam"]'); await tablet.click('[data-preset="steam:2"]'); await tablet.click('[data-run="steam"]'); await tablet.waitForTimeout(6200);
   await shot(tablet, "tablet-steam"); await mark(tablet, "tablet-steam", "#opCard");
@@ -83,17 +89,20 @@ async function askCrema(b, demoShot, shot) {
   await tablet.goto(url + "#shots"); await tablet.waitForTimeout(900);
   await tablet.click("[data-cmp]:not([disabled]) >> nth=1"); await tablet.waitForTimeout(500);
   await shot(tablet, "tablet-shots"); await mark(tablet, "tablet-shots", "#shotDetail .chart-box");
-  // The review saved with the shot pulled above.
-  await tablet.click("[data-cmp]:checked"); await tablet.waitForSelector("#detailReview .coach-review");
-  const pulled = await tablet.evaluate(() => S.shots.find((x) => x.id === S.selShot));
-  await tablet.locator("#detailReview").evaluate((el) => el.scrollIntoView({ block: "start" })); await tablet.waitForTimeout(500);
+  // Review a shot from the demo's history: it has the step-by-step recording a review grades.
+  await tablet.click("[data-cmp]:checked"); await tablet.click("[data-open] >> nth=1");
+  await tablet.click('#detailSb [data-v="-1"]'); await tablet.click('#detailBody [data-v="0"]');
+  await tablet.click("#reviewDetail"); await tablet.waitForSelector("#detailReview .coach-review");
+  const reviewed = await tablet.evaluate(() => S.shots.find((x) => x.id === S.selShot));
+  await tablet.evaluate(() => { const d = document.querySelector("#shotDetail"); d.scrollTop += document.querySelector("#reviewDetail").getBoundingClientRect().top - d.getBoundingClientRect().top - 12; });
+  await tablet.waitForTimeout(500);
   await shot(tablet, "tablet-review"); await mark(tablet, "tablet-review", "#detailReview .coach-review");
   await tablet.goto(url + "#add"); await tablet.waitForTimeout(400);
   await tablet.click("#mode-describe"); await tablet.fill("#describeInput", "ONA La Fincona"); await tablet.click("#identifyBtn");
   await tablet.waitForSelector("#saveBean", { timeout: 10000 });
   await shot(tablet, "tablet-add-coffee"); await mark(tablet, "tablet-add-coffee", "#reviewPanel");
 
-  const phone = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", isMobile: true, hasTouch: true });
+  const phone = await b.newPage({ viewport: { width: 390, height: 844 }, timezoneId, deviceScaleFactor: 2, colorScheme: "light", isMobile: true, hasTouch: true });
   await phone.goto(url + "#brew"); await phone.waitForTimeout(1200);
   await shot(phone, "phone-home");
   await phone.click('[data-run="espresso"]'); await phone.waitForTimeout(3000);
@@ -104,10 +113,10 @@ async function askCrema(b, demoShot, shot) {
   await shot(phone, "phone-shelf");
   await phone.goto(url + "#profiles"); await phone.waitForTimeout(1200);
   await shot(phone, "phone-profiles");
-  await askCrema(b, pulled, shot);
+  await askCrema(b, reviewed, shot);
   // One after-shot home screen per theme, for the README and walkthrough.
   for (const skin of ["verde", "crema", "rosso", "acciaio", "nordic", "notte", "cobalto"]) {
-    const p = await b.newPage({ viewport: { width: 1340, height: 800 }, deviceScaleFactor: 0.5, colorScheme: "dark" });
+    const p = await b.newPage({ viewport: { width: 1340, height: 800 }, timezoneId, deviceScaleFactor: 0.5, colorScheme: "dark" });
     await p.addInitScript((s) => { window.CREMA_SKIN = s; }, skin);
     await p.goto(url + "#brew"); await p.waitForTimeout(900);
     await p.click('[data-run="espresso"]'); await p.waitForSelector("#afterShot:not([hidden])", { timeout: 30000 }); await p.waitForTimeout(300);
