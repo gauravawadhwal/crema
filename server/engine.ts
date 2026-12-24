@@ -10,7 +10,7 @@ export { baseline, inferRoast, restOf } from "./recommend/rules.js";
 export { rulesDialIn, rulesRecipe, strip, toPastShot, volumeStop, withTemperature } from "./recommend/local.js";
 export { DEFAULT_MAINTENANCE, DEFAULT_PRESETS, DEFAULT_SETTINGS, GRIND_STEPS } from "./shared/defaults.js";
 export { BUILT_IN_GRINDERS, GRINDER_NAME_LIMIT, MIN_GRINDER_STEP, grinderList, resolveGrinder, stepGrind, validGrinder } from "./shared/grinders.js";
-export { outlineProfile, planAt, profileCurve, shotSim, simulateShot, stepDurations } from "./profiles/curve.js";
+export { blindSim, outlineProfile, planAt, profileCurve, shotSim, simulateShot, stepDurations } from "./profiles/curve.js";
 export { analyzeShot, shotFacts } from "./profiles/analysis.js";
 export { SHOT_REVIEW_VERSION } from "./recommend/review-types.js";
 export { rulesReview, rulesReviewResult } from "./recommend/review-local.js";
@@ -36,4 +36,5 @@ export {
   planBrewAgain, snapGrind,
   doseProgress,
   isEspresso,
+  FLUSH_X5_TITLE, FLUSH_X5_SETTLE_MS, findFlushX5, flushX5Load, flushX5Next, flushX5Outline, flushX5Progress, flushX5Record, isFlushX5,
 } from "./control/index.js";

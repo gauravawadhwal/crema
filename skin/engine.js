@@ -30,6 +30,8 @@ var CremaEngine = (() => {
     DEFAULT_PRESETS: () => DEFAULT_PRESETS,
     DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
     DEFAULT_STOP_TUNING: () => DEFAULT_STOP_TUNING,
+    FLUSH_X5_SETTLE_MS: () => FLUSH_X5_SETTLE_MS,
+    FLUSH_X5_TITLE: () => FLUSH_X5_TITLE,
     GRINDER_NAME_LIMIT: () => GRINDER_NAME_LIMIT,
     GRIND_STEPS: () => GRIND_STEPS,
     INITIAL_SCALE_DEVICE: () => INITIAL_SCALE_DEVICE,
@@ -61,13 +63,20 @@ var CremaEngine = (() => {
     bagRemaining: () => bagRemaining,
     baseline: () => baseline,
     beanTraits: () => beanTraits,
+    blindSim: () => blindSim,
     chartTimeFromX: () => chartTimeFromX,
     clampWeightFlowMultiplier: () => clampWeightFlowMultiplier,
     classifySkinUpdate: () => classifySkinUpdate,
     compareVersions: () => compareVersions,
     doseProgress: () => doseProgress,
+    findFlushX5: () => findFlushX5,
     findProfile: () => findProfile,
     fitStopModel: () => fitStopModel,
+    flushX5Load: () => flushX5Load,
+    flushX5Next: () => flushX5Next,
+    flushX5Outline: () => flushX5Outline,
+    flushX5Progress: () => flushX5Progress,
+    flushX5Record: () => flushX5Record,
     formatActiveProvider: () => formatActiveProvider,
     formatChainProvider: () => formatChainProvider,
     formatChargingState: () => formatChargingState,
@@ -79,6 +88,7 @@ var CremaEngine = (() => {
     historyCurveSentence: () => historyCurveSentence,
     inferRoast: () => inferRoast,
     isEspresso: () => isEspresso,
+    isFlushX5: () => isFlushX5,
     isNewerVersion: () => isNewerVersion,
     isStarting: () => isStarting,
     isValidWeightFlowMultiplier: () => isValidWeightFlowMultiplier,
@@ -1413,6 +1423,39 @@ var CremaEngine = (() => {
           }
         }
         return { t, p, f, w, ...out, countedVolumeMl };
+      }
+    };
+  }
+  function blindSim(profile) {
+    const steps = profile.steps ?? [];
+    let t = 0, frame = 0, frameStart = 0, p = 0, f = 0, done = !steps.length;
+    return {
+      get done() {
+        return done;
+      },
+      skip() {
+        if (!done && frame < steps.length - 1) {
+          frame += 1;
+          frameStart = t;
+        }
+      },
+      tick(dt = 0.1) {
+        const s = steps[frame];
+        const target = num2(s?.pressure) ?? 0;
+        if (!done) {
+          const rising = target > p + 0.2;
+          p += Math.max(-12 * dt, Math.min(4 * dt, target - p));
+          f = rising ? 4 : 0;
+          t += dt;
+          if (t - frameStart >= Math.max(0.1, num2(s.seconds) ?? 0)) {
+            if (frame >= steps.length - 1) done = true;
+            else {
+              frame += 1;
+              frameStart = t;
+            }
+          }
+        }
+        return { t, p, f, w: 0, tp: target, tf: null, frame, temp: num2(s?.temperature), countedVolumeMl: 0 };
       }
     };
   }
@@ -5450,6 +5493,48 @@ var CremaEngine = (() => {
       reading: `${w.toFixed(1)} / ${fmtCompact(t)} g`,
       label
     };
+  }
+
+  // server/control/flush-x5.ts
+  var FLUSH_X5_TITLE = "Cleaning/Forward Flush x5";
+  var FLUSH_X5_SETTLE_MS = 6e3;
+  var FLUSH_X5_EXPIRES_MS = 10 * 6e4;
+  var sameTitle = (title) => String(title ?? "").trim().toLowerCase() === FLUSH_X5_TITLE.toLowerCase();
+  var isFlushX5 = (p) => !!p && p.beverage_type === "cleaning" && sameTitle(p.title);
+  function findFlushX5(profiles) {
+    const found = profiles.filter((p) => p.visibility !== "deleted" && isFlushX5(p.profile) && !!p.profile.steps?.length);
+    return found.find((p) => (p.visibility ?? "visible") === "visible") ?? found[0] ?? null;
+  }
+  var finite3 = (v) => v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
+  function flushX5Record(i) {
+    const w = i.workflow;
+    const steps = (i.profile.steps ?? []).map((s) => ({ on: (finite3(s.pump === "flow" ? s.flow : s.pressure) ?? 0) > 0.1, seconds: finite3(s.seconds) ?? 0 }));
+    const previous = isFlushX5(w.profile) ? i.existing?.previous ?? null : w.profile ? { profile: w.profile, context: { targetYield: finite3(w.context?.targetYield) ?? 0, targetWaterVolume: finite3(w.context?.targetWaterVolume) } } : null;
+    return { phase: "armed", armedAt: i.now, startedAt: null, steps, previous };
+  }
+  var flushX5Load = (profile) => ({ profile, context: { targetYield: 0, targetWaterVolume: 0 } });
+  function flushX5Next(i) {
+    if (i.busy) return { restore: false, waitMs: null };
+    if (!i.linked) return { restore: false, waitMs: 2e3 };
+    const armed = Date.parse(i.armedAt);
+    const due = i.endAt ?? (Number.isFinite(armed) ? Math.min(armed, i.now) + FLUSH_X5_EXPIRES_MS : i.now);
+    return i.now >= due ? { restore: true } : { restore: false, waitMs: Math.max(50, due - i.now) };
+  }
+  function flushX5Progress(steps, frame) {
+    const at = Math.max(0, Math.min(steps.length - 1, Math.trunc(finite3(frame) ?? 0)));
+    return {
+      pulse: Math.max(1, steps.slice(0, at + 1).filter((s) => s.on).length),
+      pulses: steps.filter((s) => s.on).length,
+      resting: steps.length > 0 && !steps[at].on,
+      totalS: steps.reduce((n, s) => n + s.seconds, 0)
+    };
+  }
+  function flushX5Outline() {
+    const steps = Array.from({ length: 9 }, (_, i) => {
+      const on = i % 2 === 0, n = Math.floor(i / 2) + 1;
+      return { name: on ? `Pulse ${n}` : `Rest ${n}`, pump: "pressure", transition: "fast", pressure: on ? "9" : "0", flow: "6", seconds: "15", temperature: "85", sensor: "coffee", volume: "0", weight: "0", exit: null, limiter: null };
+    });
+    return { version: "2", title: FLUSH_X5_TITLE, author: "Crema simulator", notes: "", beverage_type: "cleaning", target_weight: 0, target_volume: 0, target_volume_count_start: 0, tank_temperature: 0, steps };
   }
   return __toCommonJS(engine_exports);
 })();
