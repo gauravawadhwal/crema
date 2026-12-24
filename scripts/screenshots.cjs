@@ -108,6 +108,7 @@ async function askCrema(b, demoShot, shot) {
   await phone.click('[data-run="espresso"]'); await phone.waitForTimeout(3000);
   await shot(phone, "phone-pulling");
   await phone.waitForSelector("#afterShot:not([hidden])", { timeout: 30000 });
+  await phone.waitForTimeout(800); // the pour screen fades out first
   await shot(phone, "phone-after-shot");
   await phone.goto(url + "#shelf"); await phone.waitForTimeout(900);
   await shot(phone, "phone-shelf");
