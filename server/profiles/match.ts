@@ -1,3 +1,4 @@
+import type { Grinder } from "../shared/grinders.js";
 import type { BeanInfo, RoastLevel } from "../schema.js";
 import { baseline } from "../recommend/rules.js";
 import { CATALOG, profileRoastCentre, roastDistance, type CatalogProfile, type Trait } from "./catalog.js";
@@ -18,6 +19,9 @@ export interface Preferences {
   burrs?: "flat" | "conical" | "unknown";
   experience?: "new" | "comfortable" | "advanced";
   basketDoseG?: number;
+  /** The user's own words about their equipment. Only the AI reads it; the ranking ignores it. */
+  setupNotes?: string;
+  grinder?: Grinder & { notes?: string };
 }
 
 export interface SuggestedRecipe {

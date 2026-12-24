@@ -44,7 +44,7 @@ Reads do not overlap; failed background reads keep the last shelf, and refreshes
 the selected bag and unsaved next-shot edits. “Brew this” selects a bag on that device;
 loading its recipe onto the machine remains a separate action.
 
-Records that several devices share (`settings`, `bean:<id>`) are never written from a
+Records that several devices share (`settings`, `preferences`, `bean:<id>`) are never written from a
 copy read earlier. Decaid's key-value store has no revisions, so each writer re-reads
 the record right before writing and merges only the fields it changes
 (`server/control/record.ts`). Favourites also re-read the full array before changing
@@ -65,6 +65,21 @@ custom entries and edits to built-in presets. Each device remembers grind notes
 by coffee and grinder. Favourites carry the grinder ID for their saved grind,
 and old favourites without an ID match the no-grinder setup. Shot and workflow
 notes remain the values originally recorded by Decaid.
+
+`preferences.setupNotes` is shared across grinders. `preferences.grinderNotes`
+maps grinder IDs to optional text. Writes merge one entry into fresh preferences.
+For AI requests the skin reads the selection from Decaid and resolves preset
+overrides. It sends `setupNotes` and a single `grinder` object (name, start, step,
+finer, optional notes) inside `preferences` for `/api/recommend` and at the top
+level for `/api/dialin`. The map stays in Decaid. Without a selection, only
+general notes apply. The skin and server trim each note and cap it at
+`SETUP_NOTES_LIMIT`. Both prompts omit this context when the applicable notes
+are empty. Otherwise the model receives JSON-quoted data and instructions to
+hedge estimates and ground grind numbers in notes, the preset or past shots.
+Rules ranking, shot review and Ask Crema ignore both fields.
+A saved AI recipe records the selected grinder as `recipe.grinderId`. While a
+different grinder is selected, the skin hides its grind hint and dial-in text and
+leaves them out of dial-in requests; the stored recipe is unchanged.
 
 Coffee association is optional. The local `current` choice distinguishes an
 intentional No bag selection from an empty/loading shelf; `baglessRecipe` remembers

@@ -1232,6 +1232,94 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
     await open(`decaid=http://localhost:${MOCK}&server=http://localhost:${CREMA}`);
     check(await S(() => S.current.id) === onMachine && await S(() => S.loaded), "on boot, the coffee whose recipe is on the machine is selected and shown as loaded");
 
+    // Setup notes: typed in Settings, kept in Decaid, sent only with AI recommendations and dial-in.
+    {
+      const notes = "Soft water.\nSmall basket.", sent = {};
+      const listen = (r) => { const path = new URL(r.url()).pathname; if (r.method() === "POST" && /^\/api\/(recommend|dialin)$/.test(path)) sent[path] = JSON.parse(r.postData()); };
+      const dialIn = () => S(async () => { const [shot] = await S.api.shots(1); return (await S.api.feedback(shot.id, S.current.id, { sourBitter: -1, body: 0, enjoyment: null, notes: null })).source; });
+      const prefsKv = async () => (await (await fetch(`http://localhost:${MOCK}/api/v1/store/crema/preferences`)).json());
+      const save = async (text) => {
+        await page.fill("#pNotes", text); await page.locator("#pNotes").blur();
+        await page.waitForFunction((t) => S.prefs.setupNotes === t.trim() && !S.recommending && /Saved/.test(document.querySelector("#toast").textContent), text, { timeout: 15000 });
+        await S(() => { document.querySelector("#toast").textContent = ""; });
+      };
+      page.on("request", listen);
+      await S(() => { location.hash = "#settings"; }); await page.waitForSelector("#pNotes");
+      await save(`  ${notes}\n`);
+      const kept = await prefsKv();
+      check(kept.setupNotes === notes && kept.basketDoseG === 18, "setup notes are saved in Decaid beside the other preferences", JSON.stringify(kept));
+      await S(() => S.api.recommend(S.current.id));
+      check(await dialIn() === "mock" && sent["/api/recommend"]?.preferences.setupNotes === notes && sent["/api/dialin"]?.setupNotes === notes, "setup notes go with AI recommendations and dial-in", JSON.stringify([sent["/api/recommend"]?.preferences, sent["/api/dialin"]?.setupNotes]));
+      const choose = async (id, expected) => {
+        await page.click("#chooseGrinder");
+        await page.selectOption("#grinderSelect", id);
+        await page.waitForFunction(([id, expected]) => {
+          const box = document.querySelector("#pGrinderNotes");
+          return (grindSettings().id ?? "") === id && (id ? box?.value === expected && box.labels[0].textContent.includes(grindSettings().name) : !box);
+        }, [id, expected]);
+      };
+      const saveGrinder = async (text) => {
+        await S(() => { document.querySelector("#toast").textContent = ""; });
+        await page.fill("#pGrinderNotes", text);
+        await page.locator("#pGrinderNotes").blur();
+        await page.waitForFunction((t) => (S.prefs.grinderNotes?.[grindSettings().id] ?? "") === t.trim() && !S.recommending && /Saved/.test(document.querySelector("#toast").textContent), text);
+      };
+      const first = "Espresso around 12 (estimate)", second = "Two steps finer for light roasts";
+      await choose("niche-zero", "");
+      await saveGrinder("  " + first);
+      await choose("lagom-p80", "");
+      await saveGrinder(second);
+      for (const [id, active, other] of [["niche-zero", first, second], ["lagom-p80", second, first]]) {
+        await choose(id, active);
+        const { name, start, step, finer } = await S(() => grindSettings());
+        await S(() => S.api.recommend(S.current.id));
+        await dialIn();
+        for (const body of [sent["/api/recommend"].preferences, sent["/api/dialin"]]) {
+          const g = body.grinder;
+          check(body.setupNotes === notes && g?.notes === active && g.name === name && g.start === start && g.step === step && g.finer === finer &&
+            !("grinderNotes" in body) && !JSON.stringify(body).includes(other), "only the selected grinder's notes and scale accompany setup notes for " + id);
+        }
+      }
+      const made = await S(async () => (S.current.recipe = (await S.api.shelf()).find((b) => b.key === S.current.key).recipe));
+      const brewSays = async () => {
+        await S(() => { location.hash = "#brew"; }); await page.waitForSelector("#view-brew:visible");
+        const text = await S(() => { renderNextShot(); return document.querySelector("#nextShot details")?.textContent ?? ""; });
+        await S(() => { location.hash = "#settings"; }); await page.waitForSelector("#pNotes");
+        return text;
+      };
+      await choose("niche-zero", first);
+      await dialIn();
+      const elsewhere = await brewSays(), asked = sent["/api/dialin"].recipe;
+      check(made.grinderId === "lagom-p80" && elsewhere && !elsewhere.includes(made.grindHint) && !elsewhere.includes(made.dialIn) && asked.grindHint === "" && asked.dialIn === "",
+        "another grinder doesn't get the saved AI grind hint or dial-in text", elsewhere);
+      await choose("lagom-p80", second);
+      const back = await brewSays();
+      check(back.includes(made.grindHint) && back.includes(made.dialIn), "they show again with the grinder they were made for", back);
+      await saveGrinder("");
+      const remaining = (await prefsKv()).grinderNotes;
+      check(remaining["niche-zero"] === first && !("lagom-p80" in remaining), "clearing one grinder keeps the other's notes");
+      await choose("", "");
+      await S(() => S.api.recommend(S.current.id));
+      await dialIn();
+      check([sent["/api/recommend"].preferences, sent["/api/dialin"]].every((body) => body.setupNotes === notes && !body.grinder && !body.grinderNotes), "no grinder selected sends only general notes");
+      // Another device rewrites them while this page still holds the old copy.
+      await fetch(`http://localhost:${MOCK}/api/v1/store/crema/preferences`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...kept, setupNotes: "Written on the phone" }) });
+      await S(() => { location.hash = "#brew"; }); await page.waitForSelector("#view-brew:visible");
+      await S(() => { location.hash = "#settings"; });
+      check(await page.waitForFunction(() => document.querySelector("#pNotes")?.value === "Written on the phone", null, { timeout: 5000 }).then(() => true, () => false), "Settings shows notes written on another device");
+      const dropWrite = (r) => (r.request().method() === "GET" ? r.fallback() : r.abort());
+      await page.route(/store\/crema\/preferences/, dropWrite);
+      await page.fill("#pNotes", "Not saved yet"); await page.locator("#pNotes").blur();
+      const said = await page.waitForFunction(() => /Couldn't save setup notes/.test(document.querySelector("#toast").textContent), null, { timeout: 5000 }).then(() => true, () => false);
+      check(said && await page.inputValue("#pNotes") === "Not saved yet", "setup notes that can't be saved say so and keep what was typed");
+      await page.unroute(/store\/crema\/preferences/, dropWrite);
+      await save("");
+      await dialIn();
+      check(!("setupNotes" in sent["/api/dialin"]), "cleared setup notes are no longer sent");
+      page.off("request", listen);
+      await S(() => { location.hash = "#brew"; });
+    }
+
     // ---- 6. speaking (Gemini path, mock transcriber) ----
     await page.goto(`http://localhost:${SKIN}/?full#add`); await page.waitForTimeout(800);
     // When to stop: fed 48 kHz chunks of tone and silence with made-up timestamps.

@@ -65,7 +65,7 @@ To build it locally, run `node scripts/build-site.mjs`; the site goes in `_site/
 
 - **A full home screen for the machine.** It has Espresso, Steam, Hot water, Flush (once, or ×5 with a blind basket to clean the group) and Stop with presets, live pressure, flow, weight and temperature with profile targets, a reference-shot overlay, a swipeable favourites carousel, the water tank, the scale, sleep and wake, and "ready in N minutes". It fits a 1340 × 800 tablet in one screen. See [docs/parity.md](docs/parity.md) for the full comparison with the Decent app.
 - **Add a coffee** by photographing the bag, searching, or pasting the roaster's link (with the AI server). Crema reads the bag (including the roast date), finds the roaster's page and product photo, and tags every fact with where it came from. Without AI, type in the details from the bag.
-- **Profile recommendations from the coffee's description.** It ranks 34 community profiles (Adaptive, D-Flow, A-Flow, Londonium, Extractamundo Dos, allongés, turbo shots and more, described from their authors' own notes) against what the roaster and bag say. It also takes your setup into account (milk or straight, scale, burrs, experience). With AI on, the AI then picks one of the top matches and explains why in plain words.
+- **Profile recommendations from the coffee's description.** It ranks 34 community profiles (Adaptive, D-Flow, A-Flow, Londonium, Extractamundo Dos, allongés, turbo shots and more, described from their authors' own notes) against what the roaster and bag say. It also takes your setup into account (milk or straight, scale, burrs, experience). With AI on, the AI also reads your general setup notes and the selected grinder’s notes, picks one of the top matches, and explains why in plain words.
 - **Dial in**: rate a shot (sour ↔ bitter, thin ↔ heavy, stars) and get the one change to make next. Crema judges the shot by what its profile's author watches (end flow, peak pressure, drips or time), and leaves a balanced shot alone however fast it ran. Shots outside the profile's time window are flagged.
 - **Shelf**: rest window, grams left (from shot doses), reorder nudges, freeze and finish.
 - **Shots**: history with metrics, side-by-side comparison, ratings and tasting notes. Tap any number of tasting pills after a pour or in Shots, and add extra notes if you like.
@@ -170,7 +170,7 @@ The server is stateless: it answers questions and stores nothing but cached prod
 | `POST` | `/api/voice/note` | confirmed shot note and tags, with the previous values for conflict detection |
 | `POST` | `/api/transcribe` | multipart `audio` (WAV, up to 4 MB) → `{text, provider}`. Needs `GEMINI_API_KEY`; 501 without one |
 | `POST` | `/api/recommend` | `{bean, profileTitles?, history?, preferences?}` → recipe chosen by the AI among the installed profiles |
-| `POST` | `/api/dialin` | `{bean, recipe, shot, feedback, history?}` → `{advice, source}` |
+| `POST` | `/api/dialin` | `{bean, recipe, shot, feedback, history?, setupNotes?, grinder?}` → `{advice, source}` |
 | `POST` | `/api/review` | Recorded profile/curves, optional taste and earlier shots → `{coach, review, curve, taste, source, sourceDetails, evidence}`. The client saves the review and its source details in Decaid |
 | `POST` | `/api/images/cache` | `{url}` → a cached copy of a roaster's product photo |
 | `POST` | `/api/images/refetch` | `{url}` with a roaster's product page → `found` with the cached image path and source URL, `missing`, or `failed` |

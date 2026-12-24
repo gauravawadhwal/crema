@@ -135,6 +135,29 @@ value until you save a grind for that coffee on the device. Shot reviews use
 the selected increment when they suggest a grind change. Select
 **No grinder selected** to return to the original start and step settings.
 
+### Setup notes
+
+In **Settings → Your setup**, use **Setup notes** for details that apply to every
+grinder, such as your water, usual basket, dose and brewing habits.
+
+Use **Choose grinder** to select a grinder. The notes box under the selector
+belongs to that grinder alone. Record a starting point or offset there, for
+example “Espresso around 12 (estimate), two steps coarser for longer shots.”
+Switch grinders to edit the other one. If you already put grinder numbers in
+Setup notes, move them into the matching grinder's box.
+
+Each box is optional and holds up to 1,000 characters. Decaid shares these notes
+across devices. Anyone who can reach Decaid on your network can read them.
+
+With AI on, recommendations and dial-in use your general notes and only the
+selected grinder's notes. If either box has text, your AI provider also gets the
+selected grinder's name, starting setting, step and finer direction. With no
+grinder selected, only general notes go along. Clear both boxes to omit this
+context. Shot reviews, Ask Crema and the built-in rules ignore the notes.
+A saved AI recipe's grind hint and dial-in text show only while the grinder it was
+made for is selected. Switch back to see them again, or ask the AI again.
+Update both the skin and server to use grinder notes.
+
 ### Brewing without a bag
 
 On Brew, tap the coffee name and choose **No bag**. Open Profiles, choose an
