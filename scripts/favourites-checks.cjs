@@ -84,7 +84,9 @@ module.exports = async function checkFavourites(page, check) {
     throw e;
   });
   check(await page.getAttribute('[data-fav="6"]', 'aria-pressed') === 'true', 'a favourite beyond the fifth slot loads its exact recipe and highlights');
-  await page.click('[data-run="espresso"]'); await page.waitForFunction(() => S.snap?.state?.state === 'espresso');
+  // A manual profile: started at the group head, which the demo doesn't have.
+  await page.evaluate(() => S.api.demo ? document.querySelector('[data-run="espresso"]').click() : fetch(S.api.info.decaidUrl + '/dev/machine/press', { method: 'POST', body: '{"state":"espresso"}' }).then(() => {}));
+  await page.waitForFunction(() => S.snap?.state?.state === 'espresso');
   const machineBefore = await page.evaluate(() => S.api.machine.recipe());
   check(!await page.locator('[data-fav="0"]').isVisible(), 'pour mode hides favourite controls');
   // A queued request can still arrive from an already-open sheet or another client.
