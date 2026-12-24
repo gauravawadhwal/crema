@@ -268,6 +268,34 @@ export function shotSim(profile: ProfileLike, { resistance = 1 }: { resistance?:
   };
 }
 
+/**
+ * The same, with a blind basket: a cleaning profile's pressure builds against a closed
+ * basket and lets go in the rests, and nothing reaches the cup.
+ */
+export function blindSim(profile: ProfileLike) {
+  const steps = profile.steps ?? [];
+  let t = 0, frame = 0, frameStart = 0, p = 0, f = 0, done = !steps.length;
+  return {
+    get done() { return done; },
+    skip() { if (!done && frame < steps.length - 1) { frame += 1; frameStart = t; } },
+    tick(dt = 0.1): ShotSample {
+      const s = steps[frame];
+      const target = num(s?.pressure) ?? 0;
+      if (!done) {
+        const rising = target > p + 0.2;
+        p += Math.max(-12 * dt, Math.min(4 * dt, target - p));
+        f = rising ? 4 : 0;
+        t += dt;
+        if (t - frameStart >= Math.max(0.1, num(s.seconds) ?? 0)) {
+          if (frame >= steps.length - 1) done = true;
+          else { frame += 1; frameStart = t; }
+        }
+      }
+      return { t, p, f, w: 0, tp: target, tf: null, frame, temp: num(s?.temperature), countedVolumeMl: 0 };
+    },
+  };
+}
+
 /** A whole simulated shot, stopping at `yieldG` (or the profile's end, or 90 s). */
 export function simulateShot(profile: ProfileLike, yieldG: number, opts: { resistance?: number; every?: number } = {}): ShotSample[] {
   const sim = shotSim(profile, opts);

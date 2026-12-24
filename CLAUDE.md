@@ -21,11 +21,12 @@ Crema is a custom home screen and companion app for the **Decent DE1** espresso 
 | `server/control/` | Pure machine decisions and shared record logic (reconcile, load-hold, shot state, bag weight, record merges). Bundled into `skin/engine.js` |
 | `server/shared/defaults.ts` | Defaults for Crema records in Decaid's key-value store |
 | `server/llm/` | AI provider chain: `claude-cli`, `codex-cli`, `anthropic-api`, `gemini-api`, `mock` |
-| `server/profiles/` | `catalog.ts` (31 community profiles), `match.ts` (ranking), `curve.ts` (profile steps and puck simulation) |
+| `server/profiles/` | `catalog.ts` (34 community profiles), `match.ts` (ranking), `dial.ts` (reads a shot by the signal its profile is steered by), `curve.ts` (profile steps and puck simulation) |
 | `server/recommend/` | `rules.ts` (baseline rules), `local.ts` (rules recipe and dial-in), `index.ts` (AI choice and dial-in) |
 | `server/identify.ts`, `images.ts` | Coffee identification and roaster product photos |
 | `server/safe-fetch.ts` | Safe outbound URL fetching (public IPs only, DNS/redirect checks, size and time limits) |
 | `skin/` | The web app: `index.html` (markup + CSS), `app.js` (UI & live API), `demo.js` (in-browser mock), `engine.js` & `demo-data.js` (generated) |
+| `ios/` | Optional iPhone app: a SwiftUI shell around the phone web app with a small native bridge (`window.cremaNative`: microphone, keep-awake, haptics). XcodeGen project; see `ios/README.md` |
 | `dev/mock-decaid.ts` | Simulated DE1 + scale + Decaid API (including KV store) on :8080 |
 | `samples/` | Sample coffee and recipe data for the demo |
 | `scripts/` | Build scripts, Playwright checks, screenshots, and media generators |

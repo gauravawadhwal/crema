@@ -76,6 +76,9 @@ const PastShot = z.object({
   grinderSetting: z.string().optional(),
   enjoyment: z.number().optional(),
   notes: z.string().optional(),
+  endFlowMlS: z.number().optional(),
+  peakPressureBar: z.number().optional(),
+  dripsG: z.number().optional(),
 });
 
 /** Cut rather than refused, so a long note never costs the user their AI recommendation. */

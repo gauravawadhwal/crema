@@ -86,7 +86,10 @@ Theme names are Italian or coffee-world words. Don't use a real company's name, 
 
 Steam, Hot water and Flush use split buttons: the main area starts the selected
 preset and the disclosure opens its selection sheet. Selecting a preset never
-starts an operation; editing stays in Settings. The scale tile shows weight and
+starts an operation; editing stays in Settings. The Flush sheet ends with ×5, which
+is an action, not a preset, so a plain Flush tap never repeats it. On a machine
+with group-head controls it loads and a banner says to lock in a blind basket and
+press espresso there; otherwise a sheet asks before it starts. The scale tile shows weight and
 battery with a separate Tare button when connected; when disconnected it shows
 the live scale state (`No scale`, `Searching…`, `Connecting…`, or `Paused while
 asleep`) and switches the action to Reconnect. Quiet exponential-backoff

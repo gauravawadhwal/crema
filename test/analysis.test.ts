@@ -268,8 +268,8 @@ describe("real Decaid shot shapes", () => {
     expect(slow.summary).toMatch(/Ran 8 s slower than the 28–34 s target window/);
 
     const fromCatalog = analyzeShot(input({
-      profile: { title: "Extractamundo Dos!", beverage_type: "espresso", steps: pressureProfile.steps },
-      points: points(17), targetTimeS: null, targetYieldG: 40, yieldG: 40, stopReason: "targetWeight",
+      profile: { title: "Default", beverage_type: "espresso", steps: pressureProfile.steps },
+      points: points(17), targetTimeS: null, targetYieldG: 36, yieldG: 36, stopReason: "targetWeight",
     }));
     expect(fromCatalog.facts.expectedTimeS).toEqual([25, 35]);
     expect(fromCatalog.facts.timeStatus).toBe("fast");

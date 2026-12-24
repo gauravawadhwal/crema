@@ -40,6 +40,8 @@ For microphone access, use the [private HTTPS setup](voice-setup.md#optional-pri
 
 Open `http://<tablet-ip>:3000` in the phone's browser. It opens Decaid's default skin, which is Crema once you selected it on the tablet. Add it to the home screen (Safari: Share → Add to Home Screen). The phone talks to Decaid on the tablet directly and shares the tablet's coffees and settings.
 
+**iPhone app (optional).** [`ios/`](../ios/README.md) has a small native app that opens the same page and adds push-to-talk without the HTTPS setup, a screen that stays on during a shot, and haptics. You build it with Xcode on a Mac.
+
 If you run the Crema server, you can open the app from it instead: `http://<server>:8787`. Set `DECAID_URL` on the server (below) so it can reach the machine for you.
 
 If the app can't find the machine, it opens in demo mode with a **Connect** button. Enter the tablet's address there (`http://<tablet-ip>:8080`). It's saved on that device.
@@ -258,6 +260,14 @@ convenience recipes defined by Crema (or edited by you), not Decaid factory
 defaults. Tapping a preset or starting that operation from Crema applies its
 duration/volume, while keeping the workflow's temperature and flow settings.
 The manual steam preset uses a 255-second cap, not unlimited steaming.
+
+**×5** at the end of the Flush menu cleans the group: it runs Decaid's own
+`Cleaning/Forward Flush x5` profile, which builds pressure and lets it go five times
+in about 2½ minutes. It needs a blind basket (one with no holes). On a machine with
+group-head controls Crema loads it and you press espresso on the group head;
+otherwise you start it from the screen. Crema puts your recipe back a few seconds
+after it ends, is stopped or is cancelled, or after 10 minutes if you don't start it.
+It doesn't reset the backflush reminder; tap Done today in Settings for that.
 
 “Use only the machine's start buttons” is a preference for this device: it
 disables Crema's Espresso, Steam, Hot water and Flush start buttons and leaves Stop

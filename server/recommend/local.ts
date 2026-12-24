@@ -1,4 +1,6 @@
 import { rankProfiles, type Candidate, type Preferences } from "../profiles/match.js";
+import { findProfile } from "../profiles/catalog.js";
+import { dialSignals, dialTarget, readPace, type DialSignals } from "../profiles/dial.js";
 import type { BeanInfo, DialInAdvice, Recipe, TasteFeedback } from "../schema.js";
 import { baseline } from "./rules.js";
 
@@ -9,7 +11,7 @@ import { baseline } from "./rules.js";
  * server is unavailable or AI features are switched off.
  */
 
-export interface PastShot {
+export interface PastShot extends DialSignals {
   timestamp: string;
   profileTitle?: string;
   doseG?: number;
@@ -54,19 +56,41 @@ export function rulesRecipe(input: RecommendInput, ranked = rankProfiles(input.b
   };
 }
 
+/**
+ * One change for the next shot. Taste decides whether anything changes at all: a
+ * shot that tastes balanced is never re-ground because of its time. When it isn't
+ * balanced, first bring the profile's own signal into range with the grind, then
+ * correct the taste with whatever the profile's author adjusts first.
+ */
 export function rulesDialIn(f: TasteFeedback, shot: PastShot, recipe: Recipe): DialInAdvice {
   const [tMin, tMax] = recipe.targetTimeS;
-  const fast = shot.timeS != null && shot.timeS < tMin;
-  const slow = shot.timeS != null && shot.timeS > tMax;
-  if (f.sourBitter <= -1 || (fast && f.sourBitter <= 0)) {
-    return { change: "Grind finer", grindDelta: f.sourBitter <= -2 || fast ? "much-finer" : "finer", yieldDeltaG: 0, tempDeltaC: 0, switchProfile: null, reasoning: fast ? `Ran fast (${shot.timeS}s against ${tMin}–${tMax}s) and tasted sour: under-extracted.` : "Sour means under-extracted. Finer grinding pulls out more sweetness." };
+  const keep = { grindDelta: "same", yieldDeltaG: 0, tempDeltaC: 0, switchProfile: null } as const;
+  const dial = dialTarget(findProfile(recipe.profileTitle));
+  const { pace, because } = readPace(dial, shot, [tMin, tMax]);
+  const sour = f.sourBitter <= -1, bitter = f.sourBitter >= 1;
+  const strong = Math.abs(f.sourBitter) >= 2;
+
+  if (sour || bitter) {
+    const taste = sour ? "sour" : "bitter";
+    if (pace === "open" || pace === "tight") {
+      const finer = pace === "open";
+      // Sour and open, or bitter and tight, point the same way. Otherwise go gently.
+      const agrees = finer === sour;
+      return { ...keep, change: finer ? "Grind finer" : "Grind coarser", grindDelta: agrees ? (finer ? "much-finer" : "much-coarser") : finer ? "finer" : "coarser",
+        reasoning: agrees ? `${because} and tasted ${taste}: ${sour ? "under" : "over"}-extracted.` : `${because}. Bring that into range first, then judge the ${taste} taste again.` };
+    }
+    if (dial.first === "yield" && pace === "ok") {
+      const g = strong ? 5 : 3;
+      return { ...keep, change: sour ? `Lengthen the yield by ${g} g` : `Shorten the yield by ${g} g`, yieldDeltaG: sour ? g : -g,
+        reasoning: `${because}, so leave the grind alone. A ${sour ? "longer" : "shorter"} shot is less ${taste}.` };
+    }
+    return sour
+      ? { ...keep, change: "Grind finer", grindDelta: strong ? "much-finer" : "finer", reasoning: "Sour means under-extracted. Finer grinding pulls out more sweetness." }
+      : { ...keep, change: "Grind coarser", grindDelta: strong ? "much-coarser" : "coarser", reasoning: "Bitter or harsh means over-extracted." };
   }
-  if (f.sourBitter >= 1 || (slow && f.sourBitter >= 0)) {
-    return { change: "Grind coarser", grindDelta: f.sourBitter >= 2 || slow ? "much-coarser" : "coarser", yieldDeltaG: 0, tempDeltaC: 0, switchProfile: null, reasoning: slow ? `Ran slow (${shot.timeS}s) and tasted bitter: over-extracted.` : "Bitter or harsh means over-extracted." };
-  }
-  if (f.body <= -1) return { change: "Shorten the yield by 3 g for more body", grindDelta: "same", yieldDeltaG: -3, tempDeltaC: 0, switchProfile: null, reasoning: "Balanced but thin: a tighter ratio adds body." };
-  if (f.body >= 2) return { change: "Lengthen the yield by 3 g for more clarity", grindDelta: "same", yieldDeltaG: 3, tempDeltaC: 0, switchProfile: null, reasoning: "Balanced but heavy: a longer ratio opens it up." };
-  return { change: "Keep it. You're dialled in.", grindDelta: "same", yieldDeltaG: 0, tempDeltaC: 0, switchProfile: null, reasoning: "Balanced taste and body." };
+  if (f.body <= -1) return { ...keep, change: "Shorten the yield by 3 g for more body", yieldDeltaG: -3, reasoning: "Balanced but thin: a tighter ratio adds body." };
+  if (f.body >= 2) return { ...keep, change: "Lengthen the yield by 3 g for more clarity", yieldDeltaG: 3, reasoning: "Balanced but heavy: a longer ratio opens it up." };
+  return { ...keep, change: "Keep it. You're dialled in.", reasoning: pace === "open" || pace === "tight" ? `${because}, but it tastes balanced, so there's nothing to fix.` : "Balanced taste and body." };
 }
 
 /** Shot summary from Decaid's shot record. */
@@ -92,6 +116,7 @@ export function toPastShot(s: {
     grinderSetting: s.workflow?.context?.grinderSetting,
     enjoyment: s.annotations?.enjoyment,
     notes: s.annotations?.espressoNotes,
+    ...dialSignals(s.measurements, s.workflow?.profile?.title),
   };
 }
 
@@ -112,4 +137,16 @@ export function withTemperature(profile: Record<string, unknown>, tempC: number)
       return Number.isFinite(t) ? { ...st, temperature: Math.round((t + delta) * 10) / 10 } : st;
     }),
   };
+}
+
+/**
+ * Many profiles carry a stop by volume (36 ml beside a 36 g target), which Decaid
+ * uses when there's no scale or it drops out. Changing the yield alone would leave
+ * a 50 g recipe ending near 36 ml, so move that stop by the same amount. Returns
+ * null when the profile's own stop is already right, or it has none to move.
+ */
+export function volumeStop(profile: { target_volume?: unknown; target_weight?: unknown }, yieldG: number): number | null {
+  const volume = Number(profile.target_volume), weight = Number(profile.target_weight);
+  if (!(volume > 0 && weight > 0 && yieldG > 0) || yieldG === weight) return null;
+  return Math.max(1, Math.round((volume + yieldG - weight) * 10) / 10);
 }

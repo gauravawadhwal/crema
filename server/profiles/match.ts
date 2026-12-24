@@ -155,7 +155,9 @@ export function rankProfiles(bean: BeanInfo, prefs: Preferences = {}, installedT
     } else if (exp === "advanced" && p.difficulty === "advanced") score += 0.5;
     else if (p.difficulty === "advanced") score -= 0.75;
 
-    score += 0.4 * p.popularity;
+    // A tie-breaker: any heavier and the same few favourites win for almost every coffee.
+    score += 0.2 * p.popularity;
+    if (p.template) score -= 0.5;
     const isInstalled = installed ? installed.has(p.title.toLowerCase()) : true;
     if (!isInstalled) (score -= 0.5), cautions.push("Not on your machine yet");
 

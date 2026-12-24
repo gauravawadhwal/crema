@@ -83,12 +83,12 @@ Notes:
 
 The approach is to match what the roaster says about the coffee against what community profiles are designed to do, then let the AI make the final call.
 
-1. **Profile catalog** (`server/profiles/catalog.ts`): 31 community espresso profiles. Each is described from its author's own notes in the profile files Decaid ships (so they're already on the tablet), plus Decent's guidance. Decent notes that successful users favour Londinium, D-Flow, Adaptive, Extractamundo Dos and Allongé, and that Adaptive v2 is its showroom's most-used profile. Each entry records:
+1. **Profile catalog** (`server/profiles/catalog.ts`): 34 community espresso profiles. Each is described from its author's own notes in the profile files Decaid ships (so they're already on the tablet), plus Decent's guidance and, where marked, owners' reports in our own words. Decent notes that successful users favour Londinium, D-Flow, Adaptive, Extractamundo Dos and Allongé, and that Adaptive v2 is its showroom's most-used profile. Each entry records:
    - its style (adaptive, blooming, lever, flow, allongé, turbo, low-contact, scale-driven)
    - the roasts it was written for, and whether it suits milk
    - the traits it brings forward (fruit, florals, clarity, sweetness, body, chocolate)
    - a typical recipe, difficulty, whether it needs a scale or flat burrs, and popularity
-   - the author's dial-in guidance
+   - dial-in guidance, and the reading to steer by (`dial`): end flow, peak pressure, drips before the ramp or time, its target range, and whether to correct taste with grind or yield first
 2. **Rules ranking** (`server/profiles/match.ts`): each profile is scored against the coffee and the user's setup.
    - From the coffee: roast fit, the processes it suits, tasting-note traits, blend or single origin, altitude and freshness.
    - From the setup: milk or straight, scale, burrs and experience.
@@ -98,7 +98,7 @@ The approach is to match what the roaster says about the coffee against what com
    - The model reads the roaster's description, the top six installed candidates with their authors' guidance, the setup, and past shots of the bag.
    - It must return one of those candidates, explain the choice in 2–4 bullets, give coffee-specific dial-in guidance and suggest alternatives.
    - If the AI is switched off, there's no server, or the call fails, the top-ranked candidate is used. Steps 1–3 and 5 run in the browser, so this needs no server.
-5. **Dial-in loop**: taste feedback, plus the shot's time against the profile's window, gives one next adjustment, using the profile author's guidance.
+5. **Dial-in loop**: taste feedback, plus the reading the profile is steered by, gives one next adjustment. Taste comes first: a balanced shot is kept whatever its time. Otherwise the grind brings the reading into range, and then grind or yield corrects the taste, whichever the profile's author adjusts first. Shot time stands in when the reading wasn't recorded (`server/profiles/dial.ts`).
 
 **Example results** (`samples/recipes.json`, real `claude-cli` calls on nine publicly listed ONA and Haven coffees):
 - ONA Maple (milk) → Londonium. The model tied the caramel, biscuit and nut notes to Londonium's body.

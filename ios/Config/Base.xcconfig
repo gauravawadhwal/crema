@@ -1,0 +1,10 @@
+// Shared build settings for the Crema iPhone app.
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+// Signing. Put your own team and a bundle identifier of your own in Local.xcconfig
+// (not committed); see ios/README.md.
+CREMA_BUNDLE_ID = local.crema.app
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

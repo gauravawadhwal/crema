@@ -11,7 +11,8 @@ import type { ProcessKind, RoastLevel } from "../schema.js";
  *     Extractamundo Dos and Allongé; Adaptive v2 is the showroom's most-used
  *     profile; first-espresso guide recommends Adaptive v2 for light/medium and
  *     Londinium for medium/dark (decentespresso.com blog and docs).
- *  3. Community practice, marked as such in `notes`.
+ *  3. Community practice: what owners and Decent staff report about dialling in,
+ *     put in our own words and marked "owners' reports" in `source`.
  *
  * Titles must match the profile title on the machine exactly.
  */
@@ -29,8 +30,22 @@ export type ProfileStyle =
 
 export type Trait = "fruit" | "florals" | "acidity" | "clarity" | "sweetness" | "body" | "chocolate" | "texture" | "forgiving";
 
+/**
+ * The reading a profile is steered by, and the range it should land in. `first`
+ * is what to change for taste once the reading is in range: some authors set the
+ * flow with the grind and then correct sour or bitter with the yield.
+ */
+export type DialTarget =
+  | { signal: "time"; first: "grind" | "yield" }
+  /** Machine flow at the end of the pour (ml/s), or the peak while brewing (bar). */
+  | { signal: "endFlow" | "peakPressure"; range: [number, number]; first: "grind" | "yield" }
+  /** Grams in the cup before the extraction step, counted from 0 as the machine does. */
+  | { signal: "dripWeight"; range: [number, number]; beforeStep: number; first: "grind" | "yield" };
+
 export interface CatalogProfile {
   title: string;
+  /** Other titles for the same steps. Not listed or ranked separately. */
+  aliases?: string[];
   author: string;
   style: ProfileStyle;
   /** Roast levels the author or Decent recommends it for. */
@@ -53,10 +68,15 @@ export interface CatalogProfile {
   character: string;
   /** Dial-in guidance, paraphrasing the author's notes. */
   dialIn: string;
+  /** What to steer by when it isn't simply the shot time. */
+  dial?: DialTarget;
+  /** An example its author means you to adjust, ranked slightly below finished profiles. */
+  template?: boolean;
   source: string;
 }
 
 const DEFAULTS = "Author's notes in the profile file (Decaid default profiles)";
+const REPORTS = "owners' reports";
 
 export const CATALOG: CatalogProfile[] = [
   {
@@ -74,8 +94,9 @@ export const CATALOG: CatalogProfile[] = [
     wantsFlatBurrs: false,
     popularity: 5,
     character: "Balanced and sweet. Combines Londinium, Rao's blooming and Gagné's adaptive ideas.",
-    dialIn: "Aim for about 1.5 ml/s at the Pressurize step and roughly 4 g dripping during preinfusion. 15 g in, 33 g out in 32 s is typical for a medium roast.",
-    source: `${DEFAULTS}; Decent: the showroom's most-used profile`,
+    dialIn: "Aim for an 8–9 bar peak that then eases down smoothly, with about 1.5 ml/s in the Pressurize step. Peaking under 7 bar and tasting sharp means grind finer; long, muted and bitter means coarser. About 4 g dripping before the ramp is a hint, not a target. 15 g in, 33 g out in 32 s is typical for a medium roast.",
+    dial: { signal: "peakPressure", range: [8, 9], first: "grind" },
+    source: `${DEFAULTS}; Decent: the showroom's most-used profile; ${REPORTS}`,
   },
   {
     title: "Adaptive v3",
@@ -90,10 +111,11 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "easy",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 3,
-    character: "The newer revision of Adaptive v2, with the same approach.",
-    dialIn: "Same targets as Adaptive v2: about 1.5 ml/s at Pressurize and about 4 g dripping in preinfusion.",
-    source: DEFAULTS,
+    popularity: 4,
+    character: "The newer revision of Adaptive v2. Its ramp ends at 7.7 bar where v2's ends at 8.8, so it peaks a little lower.",
+    dialIn: "Dial it like Adaptive v2, but expect a peak nearer 8 bar. Under 7 bar and sharp means grind finer; long, muted and bitter means coarser. Treat about 4 g of drips before the ramp as a hint.",
+    dial: { signal: "peakPressure", range: [7.5, 8.5], first: "grind" },
+    source: `${DEFAULTS}; ${REPORTS}`,
   },
   {
     title: "Best practice (light roast)",
@@ -111,6 +133,7 @@ export const CATALOG: CatalogProfile[] = [
     popularity: 3,
     character: "Adaptive's approach, opened up for light roasts: longer, coarser and higher-flow.",
     dialIn: "Grind coarser than for medium roasts and aim for about 2.5 ml/s at peak pressure, with about 8 g dripping in preinfusion. 18 g in, 50 g out in 60 s is typical.",
+    dial: { signal: "dripWeight", range: [6, 10], beforeStep: 3, first: "grind" },
     source: DEFAULTS,
   },
   {
@@ -124,11 +147,11 @@ export const CATALOG: CatalogProfile[] = [
     processes: [],
     recipe: { doseG: 18, yieldG: 40, timeS: [30, 45], tempC: 92 },
     difficulty: "intermediate",
-    needsScale: false,
+    needsScale: true,
     wantsFlatBurrs: true,
     popularity: 3,
-    character: "A forgiving evolution of Rao's blooming shot that works across a wide range of grind settings.",
-    dialIn: "Best with large flat burrs and light roasts. For darker roasts, drop to 84–86 °C.",
+    character: "Rises to 8.6 bar, then holds whatever flow your grind gives at that peak, so it forgives a grind that's slightly off. It has no bloom.",
+    dialIn: "Your grind sets the flow and the profile holds it, so faster shots can run longer. Best with large flat burrs and light roasts; for darker roasts, drop to 84–86 °C. It has no stop weight of its own, so use a scale.",
     source: DEFAULTS,
   },
   {
@@ -140,14 +163,15 @@ export const CATALOG: CatalogProfile[] = [
     straight: "great",
     emphasises: ["clarity", "fruit", "florals", "acidity"],
     processes: ["washed", "natural", "anaerobic", "experimental"],
-    recipe: { doseG: 18, yieldG: 50, timeS: [45, 60], tempC: 95 },
+    recipe: { doseG: 18, yieldG: 50, timeS: [60, 70], tempC: 97.5 },
     difficulty: "advanced",
     needsScale: true,
     wantsFlatBurrs: false,
-    popularity: 3,
+    popularity: 4,
     character: "High extraction for complex, expensive light roasts.",
-    dialIn: "Track the dripping before the ramp: about 8 g (±2 g) tastes best. Adjust grind and dose to hit it.",
-    source: DEFAULTS,
+    dialIn: "Track the dripping before the ramp: about 8 g (±2 g) tastes best. Adjust grind and dose to hit it. The second peak should reach about 6–9 bar: below about 5 it can taste muted. Hitting maximum pressure and tasting muted means grind coarser.",
+    dial: { signal: "dripWeight", range: [6, 10], beforeStep: 3, first: "grind" },
+    source: `${DEFAULTS}; ${REPORTS}`,
   },
   {
     title: "Easy blooming - active pressure decline",
@@ -158,14 +182,15 @@ export const CATALOG: CatalogProfile[] = [
     straight: "great",
     emphasises: ["clarity", "sweetness", "forgiving"],
     processes: [],
-    recipe: { doseG: 18, yieldG: 45, timeS: [35, 50], tempC: 88 },
+    recipe: { doseG: 18, yieldG: 45, timeS: [25, 45], tempC: 88 },
     difficulty: "easy",
     needsScale: false,
     wantsFlatBurrs: false,
     popularity: 3,
     character: "A forgiving blooming shot. The bloom ends itself when pressure falls from 4 to 2 bar, so it adapts to your grind.",
-    dialIn: "Coarser grinds give a shorter bloom and finer grinds a longer one, keeping puck resistance consistent. Dial with ratio.",
-    source: DEFAULTS,
+    dialIn: "Coarser grinds give a shorter bloom and finer grinds a longer one, keeping puck resistance consistent. Once it runs in 25–45 s, dial with ratio: longer if sour, shorter if bitter. It usually wants a finer grind than Default.",
+    dial: { signal: "time", first: "yield" },
+    source: `${DEFAULTS}; ${REPORTS}`,
   },
   {
     title: "Rao Allongé",
@@ -182,8 +207,8 @@ export const CATALOG: CatalogProfile[] = [
     wantsFlatBurrs: false,
     popularity: 4,
     character: "A long espresso for light roasts. The author calls it \"the biggest fruit bomb of any brewing method\" (about 24% extraction).",
-    dialIn: "5:1 ratio, 35–40 s, coarse espresso grind. Make 0.5 g dose changes to reach an 8–9 bar peak; small grind changes swing pressure a lot.",
-    source: `${DEFAULTS}; Decent: one of the profiles successful users favour`,
+    dialIn: "5:1 ratio, 35–40 s, coarse espresso grind. On most grinders aim for an 8–9 bar peak, using 0.5 g dose changes because small grind changes swing pressure a lot. Large, uniform flat burrs run at much lower pressure: that's fine, and 85–88 °C suits them. Bitter or muddy means coarser, thin or sour means finer.",
+    source: `${DEFAULTS}; Decent: one of the profiles successful users favour, and the easiest of its light-roast picks to dial in; ${REPORTS}`,
   },
   {
     title: "Blooming Allongé",
@@ -205,21 +230,22 @@ export const CATALOG: CatalogProfile[] = [
   },
   {
     title: "Extractamundo Dos!",
-    author: "Decent",
+    author: "Joe D.",
     style: "low-contact",
     roasts: ["light", "medium-light", "medium"],
     milk: "ok",
     straight: "great",
     emphasises: ["clarity", "sweetness", "fruit"],
     processes: [],
-    recipe: { doseG: 18, yieldG: 40, timeS: [25, 35], tempC: 83.5 },
+    recipe: { doseG: 18, yieldG: 40, timeS: [15, 35], tempC: 83.5 },
     difficulty: "intermediate",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 4,
+    popularity: 5,
     character: "A low-contact shot with declining temperature: sweet and clean, with high extraction.",
-    dialIn: "Decent ranks it second for light roasts. Keep its low, declining temperature, and nudge only the starting temperature by roast.",
-    source: "Decent blog: 5 espresso profiles for light roasts; Decent: one of the profiles successful users favour",
+    dialIn: "Judge the flow, not the clock: grind until the shot ends at about 3–3.8 ml/s, then set the taste with yield, longer if sour and shorter if bitter. Staying under 6 bar is normal. If flow or pressure oscillates, grind finer. Keep its low, declining temperature.",
+    dial: { signal: "endFlow", range: [3, 3.8], first: "yield" },
+    source: `${DEFAULTS}; Decent: second of its five picks for light roasts; ${REPORTS}`,
   },
   {
     title: "TurboBloom",
@@ -234,9 +260,10 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "intermediate",
     needsScale: true,
     wantsFlatBurrs: true,
-    popularity: 3,
+    popularity: 2,
     character: "A bloom followed by a fast, high-flow extraction. A temperature drop cuts harshness.",
     dialIn: "For high-extraction grinders: grind until the shot ends at 3–4.5 ml/s, then dial with ratio.",
+    dial: { signal: "endFlow", range: [3, 4.5], first: "yield" },
     source: DEFAULTS,
   },
   {
@@ -255,6 +282,7 @@ export const CATALOG: CatalogProfile[] = [
     popularity: 2,
     character: "A non-blooming turbo shot: coarse, fast and clean.",
     dialIn: "For high-extraction grinders: grind until the shot ends at 3–4.5 ml/s, then dial with ratio.",
+    dial: { signal: "endFlow", range: [3, 4.5], first: "yield" },
     source: DEFAULTS,
   },
   {
@@ -272,8 +300,10 @@ export const CATALOG: CatalogProfile[] = [
     wantsFlatBurrs: false,
     popularity: 5,
     character: "A simple profiling system whose shot advances on dripped weight, so it adapts to your grind.",
-    dialIn: "Use it with a scale. Max pressure is typically 8.5–9 bar and max flow 1.7–2.2 ml/s. For light roasts, lower infusion pressure toward 0 so it behaves more like Adaptive.",
-    source: `${DEFAULTS}; Decent: how to dial in D-Flow; recommended as the first profile to learn for medium roasts`,
+    dialIn: "Use it with a scale. Aim to peak at 7–8 bar without sitting there; the profile's cap is a safety limit, not a target. Bitter: lower the yield. Sour: raise it. If pressure drops steeply after the peak, raise the pour flow and grind coarser. Dark streaks with bitterness call for a cooler infusion.",
+    dial: { signal: "peakPressure", range: [7, 8], first: "yield" },
+    template: true,
+    source: `${DEFAULTS}; Decent: how to dial in D-Flow; recommended as the first profile to learn for medium roasts; ${REPORTS}`,
   },
   {
     title: "Damian's Q",
@@ -306,10 +336,11 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "intermediate",
     needsScale: true,
     wantsFlatBurrs: false,
-    popularity: 4,
+    popularity: 2,
     character: "An alternative to D-Flow, tuned for light roasts: hotter and longer.",
-    dialIn: "Pick the A-Flow preset that matches the roast, then dial grind; the preset sets temperature and ratio.",
-    source: DEFAULTS,
+    dialIn: "Aim for a 6–9 bar peak after a 20–30 s soak; if the soak runs longer, grind coarser. Light roasts like more flow. Then set the taste with yield: sour longer, bitter shorter.",
+    dial: { signal: "peakPressure", range: [6, 9], first: "yield" },
+    source: `${DEFAULTS}; ${REPORTS}`,
   },
   {
     title: "A-Flow / default-medium",
@@ -324,10 +355,11 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "intermediate",
     needsScale: true,
     wantsFlatBurrs: false,
-    popularity: 4,
+    popularity: 2,
     character: "An alternative to D-Flow, tuned for medium roasts.",
-    dialIn: "Pick the A-Flow preset that matches the roast, then dial grind.",
-    source: DEFAULTS,
+    dialIn: "Aim for a 6–9 bar peak after a 20–30 s soak; if the soak runs longer, grind coarser. Then set the taste with yield: sour longer, bitter shorter. The like-dflow preset behaves more like D-Flow.",
+    dial: { signal: "peakPressure", range: [6, 9], first: "yield" },
+    source: `${DEFAULTS}; ${REPORTS}`,
   },
   {
     title: "A-Flow / default-dark",
@@ -342,13 +374,15 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "intermediate",
     needsScale: true,
     wantsFlatBurrs: false,
-    popularity: 3,
+    popularity: 2,
     character: "An alternative to D-Flow, tuned for dark roasts with a shorter ratio.",
-    dialIn: "Pick the A-Flow preset that matches the roast, then dial grind. There's also a very-dark preset at 32 g.",
-    source: DEFAULTS,
+    dialIn: "Aim for a 6–9 bar peak after a 10–20 s soak; if the soak runs longer, grind coarser. Dark roasts like less flow. Then set the taste with yield: bitter shorter, sour longer. There's also a very-dark preset at 32 g.",
+    dial: { signal: "peakPressure", range: [6, 9], first: "yield" },
+    source: `${DEFAULTS}; ${REPORTS}`,
   },
   {
     title: "Londonium",
+    aliases: ["Damian's LRv2"],
     author: "Damian Brakel",
     style: "lever",
     roasts: ["medium", "medium-dark", "dark"],
@@ -362,8 +396,9 @@ export const CATALOG: CatalogProfile[] = [
     wantsFlatBurrs: false,
     popularity: 5,
     character: "A Londinium-R lever shot, \"like having a milkshake with extra syrup\": big body and wide flavour range.",
-    dialIn: "Extra steps cope with imperfect puck prep. Identical to Damian's LRv2 under an easier name.",
-    source: `${DEFAULTS}; Decent: recommended for medium/dark roasts in the first-espresso guide`,
+    dialIn: "Pressure reaches 9 bar and starts easing at once toward 3 bar. Judge the flow, which should end at about 1.5–2 ml/s. Pressure crashing means grind finer; flow dipping while the shot runs long means coarser. A slow climb to 9 bar isn't a grind problem. Go a little finer as the beans age. Identical to Damian's LRv2 under an easier name.",
+    dial: { signal: "endFlow", range: [1.5, 2], first: "grind" },
+    source: `${DEFAULTS}; Decent: recommended for medium/dark roasts in the first-espresso guide; ${REPORTS}`,
   },
   {
     title: "Damian's LRv3",
@@ -379,9 +414,10 @@ export const CATALOG: CatalogProfile[] = [
     needsScale: false,
     wantsFlatBurrs: false,
     popularity: 4,
-    character: "The third edition of Damian's Londinium-style lever profile.",
-    dialIn: "Like Londonium, a little hotter, with an extra step for puck prep.",
-    source: DEFAULTS,
+    character: "The third edition of Damian's Londinium-style lever profile: it holds 9 bar longer and eases less than Londonium.",
+    dialIn: "It holds 9 bar until the flow passes 1.9 ml/s, then eases to 5.5 bar. Aim to end at about 1.5–2 ml/s. Pressure crashing means grind finer; flow dipping while the shot runs long means coarser. Londonium repeats more reliably between machines.",
+    dial: { signal: "endFlow", range: [1.5, 2], first: "grind" },
+    source: `${DEFAULTS}; ${REPORTS}`,
   },
   {
     title: "Damian's LM Leva",
@@ -396,7 +432,7 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "intermediate",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 3,
+    popularity: 2,
     character: "Mimics a La Marzocco Leva shot: smooth and balanced, creamier than LRv2's chocolatey body.",
     dialIn: "The author recommends it for non-milk drinks.",
     source: DEFAULTS,
@@ -416,7 +452,8 @@ export const CATALOG: CatalogProfile[] = [
     wantsFlatBurrs: false,
     popularity: 3,
     character: "A complex, silky sipping shot. Temperature starts at 82 °C and declines to 72 °C, which the author calls \"the magic\".",
-    dialIn: "Pull either a ristretto at 1:1, or updose 10–20% for a 2:1 double and grind a bit coarser. Aim for 0.5–1.2 ml/s after preinfusion, slower for darker roasts.",
+    dialIn: "Pull either a ristretto at 1:1, or updose 10–20% for a 2:1 double and grind a bit coarser. Aim for 0.5–1.2 ml/s after preinfusion, slower for darker roasts. If it's thin or dusty, pull it shorter.",
+    dial: { signal: "endFlow", range: [0.5, 1.2], first: "grind" },
     source: DEFAULTS,
   },
   {
@@ -432,7 +469,7 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "intermediate",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 2,
+    popularity: 1,
     character: "Emulates the Espresso Forge manual machine to pull more fruit out of medium-dark roasts.",
     dialIn: "Temperature declines from 84 °C to 78 °C. Like a classic Italian lever, tuned for darker beans.",
     source: DEFAULTS,
@@ -446,14 +483,14 @@ export const CATALOG: CatalogProfile[] = [
     straight: "great",
     emphasises: ["sweetness", "body"],
     processes: ["natural", "anaerobic", "experimental"],
-    recipe: { doseG: 18, yieldG: 42, timeS: [30, 45], tempC: 96 },
+    recipe: { doseG: 18, yieldG: 42, timeS: [50, 70], tempC: 96 },
     difficulty: "intermediate",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 2,
+    popularity: 1,
     character: "For light roasts where you want to mute the fruit and raise extraction for a more balanced shot.",
-    dialIn: "Starts hot at 96 °C and declines to 93 °C.",
-    source: DEFAULTS,
+    dialIn: "Starts hot at 96 °C and declines to 93 °C. The soak alone can take 25 s, so expect about a minute in all.",
+    source: `${DEFAULTS}; the time is an estimate from the profile's steps`,
   },
   {
     title: "Classic Italian espresso",
@@ -486,10 +523,10 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "easy",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 2,
+    popularity: 4,
     character: "Gentle on the puck and easy on the barista. Good across a wide range of coffees.",
-    dialIn: "A safe starting point while you learn the machine.",
-    source: DEFAULTS,
+    dialIn: "A safe starting point while you learn the machine. Get repeatable 1:2 shots first, then change one thing at a time.",
+    source: `${DEFAULTS}; ${REPORTS}`,
   },
   {
     title: "Gentle and sweet",
@@ -504,10 +541,10 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "easy",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 3,
+    popularity: 5,
     character: "Peaks at only 6 bar and eases to 4 bar: free of channelling, low in acidity, pleasant straight or with milk.",
-    dialIn: "The author suggests it when you're having trouble making good drinks.",
-    source: DEFAULTS,
+    dialIn: "The author suggests it when you're having trouble making good drinks. Under 20 s tastes brighter, about 35 s mellower. If it runs slightly fast, add a little coffee before changing the grind.",
+    source: `${DEFAULTS}; Decent's profile guide; ${REPORTS}`,
   },
   {
     title: "Flow profile for milky drinks",
@@ -540,7 +577,7 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "easy",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 2,
+    popularity: 1,
     character: "Decent's founder's choice for straight espresso in the widest range of circumstances.",
     dialIn: "Very tolerant of developing barista technique.",
     source: DEFAULTS,
@@ -558,7 +595,7 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "easy",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 2,
+    popularity: 1,
     character: "6 bar for sophisticated light roasts that smell great but resist extraction.",
     dialIn: "Try it when a light roast tastes thin or sour at 9 bar.",
     source: DEFAULTS,
@@ -585,7 +622,7 @@ export const CATALOG: CatalogProfile[] = [
     title: "Cremina lever machine",
     author: "Denis (KafaTek)",
     style: "lever",
-    roasts: ["medium", "medium-dark", "dark"],
+    roasts: ["medium-dark", "dark"],
     milk: "great",
     straight: "great",
     emphasises: ["body", "texture", "chocolate"],
@@ -594,7 +631,7 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "intermediate",
     needsScale: false,
     wantsFlatBurrs: false,
-    popularity: 2,
+    popularity: 3,
     character: "A thick espresso in the style of the Cremina manual lever.",
     dialIn: "Aim for a 50 s shot.",
     source: DEFAULTS,
@@ -612,10 +649,67 @@ export const CATALOG: CatalogProfile[] = [
     difficulty: "intermediate",
     needsScale: true,
     wantsFlatBurrs: false,
-    popularity: 2,
+    popularity: 3,
     character: "A 4–6 bar bloom-then-extract shot, almost identical to Extractamundo Dos.",
-    dialIn: "The author gives starting temperatures by roast: 86→82 °C extremely light–light, 82→78 °C medium-light–medium-dark, 78→74 °C dark. Change only the global temperature.",
+    dialIn: "Grind until the flow stops oscillating, then set the taste with ratio. The author gives starting temperatures by roast: 86→82 °C extremely light–light, 82→78 °C medium-light–medium-dark, 78→74 °C dark. Change only the global temperature.",
+    dial: { signal: "peakPressure", range: [4, 6], first: "yield" },
     source: DEFAULTS,
+  },
+  {
+    title: "Best overall pressure profile",
+    author: "Decent",
+    style: "lever",
+    roasts: ["medium", "medium-dark", "dark"],
+    milk: "great",
+    straight: "ok",
+    emphasises: ["body", "chocolate", "forgiving"],
+    processes: [],
+    recipe: { doseG: 18, yieldG: 36, timeS: [25, 35], tempC: 88 },
+    difficulty: "easy",
+    needsScale: false,
+    wantsFlatBurrs: false,
+    popularity: 4,
+    character: "Decent's safest pressure profile across varied coffees: 8.4 bar easing to 6, which softens acidity.",
+    dialIn: "Start at 1:2 and dial grind for time. A good place to begin with a new medium or dark coffee before moving to Londonium or Adaptive.",
+    source: `${DEFAULTS}; Decent: its pick for dark roasts in milk; ${REPORTS}`,
+  },
+  {
+    title: "Baseline • Low Contact • 4 Bar",
+    author: "longpvo",
+    style: "low-contact",
+    roasts: ["light", "medium-light"],
+    milk: "avoid",
+    straight: "great",
+    emphasises: ["clarity", "fruit", "acidity"],
+    processes: [],
+    recipe: { doseG: 20, yieldG: 48, timeS: [15, 30], tempC: 85 },
+    difficulty: "intermediate",
+    needsScale: true,
+    wantsFlatBurrs: true,
+    popularity: 3,
+    character: "A lighter extraction than Medium Contact: a very short bloom, then a fast, low-pressure pour.",
+    dialIn: "Grind so it peaks at 3–4 bar and the flow stops oscillating, then set the taste with ratio, around 1:2.25–2.5. Pulsing pressure means too much resistance: grind coarser. Change only the starting temperature, cooler for darker roasts.",
+    dial: { signal: "peakPressure", range: [3, 4], first: "yield" },
+    source: `${DEFAULTS}; the time is an estimate from the profile's steps`,
+  },
+  {
+    title: "Gagné/Adaptive Allongé 94C v1.0",
+    author: "Jonathan Gagné",
+    style: "allonge",
+    roasts: ["light"],
+    milk: "avoid",
+    straight: "great",
+    emphasises: ["fruit", "florals", "clarity"],
+    processes: ["natural", "anaerobic", "experimental"],
+    recipe: { doseG: 18, yieldG: 90, timeS: [25, 45], tempC: 94 },
+    difficulty: "intermediate",
+    needsScale: true,
+    wantsFlatBurrs: false,
+    popularity: 1,
+    character: "An allongé that holds the flow your grind gives, so it forgives a grind that's slightly off.",
+    dialIn: "Rises to 8.6 bar, then holds the flow it finds, from 6 down to 3 ml/s. Below about 2.9 ml/s it falls back to a 1 ml/s trickle, so grind coarser. Faster flows can run longer. Then set the taste with yield. It has no stop weight of its own, so use a scale.",
+    dial: { signal: "endFlow", range: [3, 6], first: "yield" },
+    source: `${DEFAULTS}; the time is an estimate from the profile's steps`,
   },
 ];
 
@@ -628,5 +722,5 @@ export function profileRoastCentre(p: CatalogProfile): number {
   return idx.reduce((a, b) => a + b, 0) / idx.length;
 }
 
-export const findProfile = (title: string) =>
-  CATALOG.find((p) => p.title.toLowerCase() === title.toLowerCase()) ?? null;
+const TITLES = new Map(CATALOG.flatMap((p) => [p.title, ...(p.aliases ?? [])].map((t) => [t.toLowerCase(), p] as const)));
+export const findProfile = (title: string) => TITLES.get(title.toLowerCase()) ?? null;
