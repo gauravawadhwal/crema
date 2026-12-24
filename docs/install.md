@@ -52,6 +52,10 @@ The server needs Node.js 22 or later, or Docker. It stores nothing except a cach
 
 ### With Docker
 
+Each release publishes the server as a ready-made image, `ghcr.io/gauravawadhwal/crema`, for Intel/AMD and ARM computers. It holds only the code in this repo. Your keys, addresses and logins stay on your own server, in `.env` and Docker's volumes, and Crema reads them when it starts.
+
+Put [`docker-compose.yml`](../docker-compose.yml) and [`.env.example`](../.env.example) in a folder on the server, then:
+
 ```bash
 cp .env.example .env
 ```
@@ -65,16 +69,18 @@ docker compose up -d
 Or without Compose:
 
 ```bash
-docker build -t crema .
+docker run -d --name crema --restart unless-stopped -p 8787:8787 --env-file .env -v crema-images:/data ghcr.io/gauravawadhwal/crema
 ```
 
-```bash
-docker run -d --name crema --restart unless-stopped -p 8787:8787 --env-file .env -v crema-images:/data crema
-```
+To build the image from the code instead, run `docker compose up -d --build` in a copy of the repo.
 
-To use a Claude or ChatGPT subscription, the image needs their CLIs. Set `AI_CLIS` in `.env` (Compose passes it to the build), or build with `--build-arg AI_CLIS="@anthropic-ai/claude-code @openai/codex"`. Claude needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. Codex needs a login saved in the container, as below.
+To use a Claude or ChatGPT subscription, Crema needs their CLIs. List them in `AI_CLIS` in `.env` (`@anthropic-ai/claude-code`, `@openai/codex` or both, with a space between). They aren't in the image: the container fetches them into the `/data` volume when it first starts, and again after each Crema update. That takes a minute or so. Crema works meanwhile, without those CLIs. `docker compose logs crema` says when they're ready, or why they couldn't be fetched. Claude needs only `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. Codex needs a login saved in the container, as below.
+
+If you built the image yourself before v0.16.1, `AI_CLIS` was a build option. It's now read from `.env` when the container starts, so check it's there.
 
 #### Updating the UI without rebuilding the image
+
+With the published image you don't need this: an update brings the UI too. **If you set up this mount earlier, remove it when you move to the published image**, or phones keep the old UI from the mounted folder.
 
 The server serves the phone UI from `/app/skin`, baked into the image by `COPY skin ./skin`. It reads files on each request without caching them. To release UI-only changes without rebuilding or restarting, bind-mount a host folder containing the release's `skin/` files over `/app/skin` when creating the container: `--mount type=bind,source=<host-skin-dir>,target=/app/skin,readonly` (or a Compose `volumes:` entry such as `/srv/crema/skin:/app/skin:ro`). The mount must be read-only so the server process cannot rewrite the JavaScript phones run.
 
@@ -87,22 +93,22 @@ This only works when `server/`, package files, the Dockerfile and `.dockerignore
 Codex saves its login in `/home/node/.codex`, which Compose keeps on the `codex-home` volume, so it survives rebuilds. The server usually has no browser, so use Codex's device code sign-in:
 
 1. In ChatGPT, turn on device code sign-in for Codex. It's in your account's security settings; a workspace admin turns it on for a workspace account.
-2. Log in from the server, once:
+2. Log in from the server, once, when `docker compose logs crema` says the AI tools are ready:
 
    ```bash
-   docker compose run --rm crema codex login --device-auth
+   docker compose exec crema codex login --device-auth
    ```
 
    It prints a web address and a code. Open the address on your phone or laptop, sign in to ChatGPT and enter the code.
 3. Check it worked:
 
    ```bash
-   docker compose run --rm crema codex login status
+   docker compose exec crema codex login status
    ```
 
-Then start or restart the server (`docker compose up -d`). Codex refreshes the login by itself, so it lasts until you sign out or revoke it.
+Crema uses the login from its next request. Codex refreshes the login by itself, so it lasts until you sign out or revoke it.
 
-Without Compose, add `-v crema-codex:/home/node/.codex` to `docker run`, and log in with `docker run --rm -it -v crema-codex:/home/node/.codex crema codex login --device-auth`.
+Without Compose, add `-v crema-codex:/home/node/.codex` to `docker run`, and log in with `docker exec -it crema codex login --device-auth`.
 
 Notes:
 - **Log the server in on its own** rather than copying `~/.codex/auth.json` from another computer. A copy shares one login between two machines that each refresh it; a separate login can be revoked by itself. If device code sign-in isn't available, copying works. While the container runs, `docker compose exec -T crema sh -c 'umask 077 && cat > /home/node/.codex/auth.json' < ~/.codex/auth.json` writes it as the container's user.
@@ -299,7 +305,13 @@ None of these routes has been tested from Crema on a real tablet yet.
 ## Updating
 
 - **Skin:** publish a new release (push a tag such as `v0.1.1` from `main`), then install it in Decaid again the same way, or install a newly built ZIP. Upgrades have been done repeatedly on a real tablet through Decaid's GitHub Release installer; Crema's data lives in Decaid and was unchanged each time. A WebView already showing the skin can keep the previous copy until the skin is reopened or reloaded.
-- **Server:** pull and rebuild (`docker compose up -d --build`), or `git pull && npm ci --omit=dev` and restart.
+- **Server:** in the folder with `docker-compose.yml`:
+
+  ```bash
+  docker compose pull && docker compose up -d
+  ```
+
+  To go back to an earlier release, set `CREMA_VERSION` in `.env` (such as `CREMA_VERSION=0.16.1`) and run it again. v0.16.1 is the first release with an image. Without Docker, `git pull && npm ci --omit=dev` and restart.
 
 ## Backing up
 

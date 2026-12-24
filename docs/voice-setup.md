@@ -16,7 +16,7 @@ Open **/** on the private HTTPS server in Safari for voice, bag photos, history 
 ## Configure the server
 
 1. Use a build containing both the new server and matching skin. Update any read-only skin mount too, including `voice-audio.js`. A skin-only update won’t install the server routes.
-2. For LAN typing, leave `CREMA_VOICE_PORT` and `CREMA_VOICE_ONLY` unset. From the project directory run `docker compose up -d --build crema`. Open `http://<nas>:8787/voice`. For private HTTPS, use the steps below instead.
+2. For LAN typing, leave `CREMA_VOICE_PORT` and `CREMA_VOICE_ONLY` unset. From the folder with `docker-compose.yml` run `docker compose up -d crema`. Open `http://<nas>:8787/voice`. For private HTTPS, use the steps below instead.
 3. The page opens directly to the latest shot or the question box. The voice API rejects requests when `Sec-Fetch-Site` is present and differs from `same-origin` or `none`, or when `Origin` is present and its host and port differ from the request’s Host. These checks apply even when the main server allows other origins. It also refuses unfamiliar server names, so another website can’t point its own name at your server. [`CREMA_HOSTS`](install.md) lists which names work as they are and how to add others. Clients that aren’t browsers can omit both headers, so network access still matters.
 
 ## Optional pairing
@@ -51,7 +51,7 @@ These steps start with the voice-only listener on a NAS running Docker and Tails
 3. Recreate the same service. Check the binding and routes from the NAS, substituting the actual LAN hostname for `<nas>`.
 
    ```sh
-   docker compose up -d --build crema
+   docker compose up -d crema
    docker compose port crema 8788
    for route in /voice /voice/phone.js /voice/audio.js /api/voice/latest / /api/config /decaid/api/v1/shots; do
      curl -sS -o /dev/null -w "%{http_code} $route\\n" "http://127.0.0.1:8788$route"

@@ -172,10 +172,6 @@ jobs:
           cache: npm
       # For the simulated Decaid the container's proxy talks to.
       - run: npm ci
-      - name: Server image builds and serves (mock AI, simulator)
-        run: node scripts/docker-smoke.mjs
-      # The image the docs suggest for a Claude or ChatGPT subscription.
-      - name: Image with the AI CLIs builds and they start
-        run: |
-          docker build --build-arg AI_CLIS="@anthropic-ai/claude-code @openai/codex" -t crema-cli .
-          docker run --rm crema-cli sh -c 'claude --version && codex --version'
+      # With the AI CLIs a Claude or ChatGPT subscription needs, which the container fetches itself.
+      - name: Server image builds, serves and fetches the AI CLIs (mock AI, simulator)
+        run: node scripts/docker-smoke.mjs --clis
