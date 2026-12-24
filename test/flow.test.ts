@@ -95,6 +95,47 @@ describe("simulator shot ratings", () => {
   }, 10000);
 });
 
+// What the app relies on, and what an easier simulator used to hide.
+describe("the simulator is as strict as the machine", () => {
+  const base = `http://localhost:${PORT}`, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const send = async (method: string, path: string, body?: unknown) =>
+    (await fetch(base + path, { method, headers: { "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })).json();
+  const state = async () => (await send("GET", "/api/v1/machine/state")).state.state;
+
+  it("saves a shot late, under the recipe it holds by then, and says when", async () => {
+    await sleep(4500); // any shot the checks above left open
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws/v1/machine/shotState`), said: string[] = [];
+    ws.onmessage = (e) => said.push(JSON.parse(String(e.data)).state);
+    await new Promise((r) => (ws.onopen = r));
+    await send("PUT", "/api/v1/workflow", { context: { coffeeName: "First" } });
+    const before = (await send("GET", "/api/v1/shots/latest")).id;
+    await send("PUT", "/api/v1/machine/state/espresso");
+    await sleep(1500);
+    await send("PUT", "/api/v1/machine/state/idle");
+    expect((await send("GET", "/api/v1/shots/latest")).id).toBe(before);
+    expect(said.at(-1)).toBe("stopping");
+    await send("PUT", "/api/v1/workflow", { context: { coffeeName: "Second" } }); // too soon
+    for (let i = 0; i < 60 && !said.includes("finished"); i++) await sleep(100);
+    const shot = await send("GET", "/api/v1/shots/latest");
+    expect(shot.id).not.toBe(before);
+    expect(shot.workflow.context.coffeeName).toBe("Second");
+    expect(said).toEqual(["idle", "pouring", "stopping", "finished", "idle"]);
+    ws.close();
+  }, 20000);
+
+  it("with group-head controls, starts only at the group head", async () => {
+    await send("POST", "/dev/machine/ghc", { present: true });
+    expect((await send("GET", "/api/v1/machine/info")).GHC).toBe(true);
+    for (const op of ["espresso", "steam", "hotWater", "flush"]) await send("PUT", `/api/v1/machine/state/${op}`);
+    expect(await state()).toBe("idle");
+    await send("POST", "/dev/machine/press", { state: "espresso" });
+    expect(await state()).toBe("espresso");
+    await send("PUT", "/api/v1/machine/state/idle"); // stopping from an app always works
+    expect(await state()).toBe("idle");
+    await send("POST", "/dev/machine/ghc", { present: false });
+  });
+});
+
 describe("browser engine bundle", () => {
   it("skin/engine.js matches server/engine.ts", () => {
     expect(() => execFileSync("node", ["scripts/build-engine.mjs", "--check"], { stdio: "pipe" })).not.toThrow();

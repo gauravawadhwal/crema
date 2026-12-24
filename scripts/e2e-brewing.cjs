@@ -32,7 +32,9 @@ const check = (ok, label) => { assert.ok(ok, label); console.log('ok  ', label);
     const url = `${origin}/?full&decaid=http://localhost:${mockPort}`;
     browser = await chromium.launch(); page = await browser.newPage({ viewport: { width: 1340, height: 800 } });
     page.on('pageerror', e => errors.push(e.message));
+    const fitGroupHead = present => fetch(`http://localhost:${mockPort}/dev/machine/ghc`, { method: 'POST', body: JSON.stringify({ present }) });
     if (process.argv.includes('--favourites-only')) {
+      await fitGroupHead(true); // the favourites include a manual profile
       await page.goto(url + '#profiles'); await page.waitForFunction(() => S.library?.some(p => !p.manual));
       await page.evaluate(() => showProfile(S.library.find(p => !p.manual).id)); await page.click('#baglessProfile');
       await checkFavourites(page, check);
@@ -125,7 +127,9 @@ const check = (ok, label) => { assert.ok(ok, label); console.log('ok  ', label);
     const edit = await page.locator('#editFavs').boundingBox(), load = await page.locator('[data-fav="0"]').boundingBox();
     check(edit.width >= 48 && edit.height >= 48 && edit.x + edit.width <= load.x, 'favourites edit target is at least 48 × 48 and separate from Load');
     await page.click('#editFavs'); await page.click('[data-favedit="0"]'); await page.waitForSelector('#favSave'); await evaluate(() => closeSheet());
-    // Both manual profiles, including zero targets and unchanged limits/steps.
+    // Both manual profiles, including zero targets and unchanged limits/steps. They need
+    // group-head controls; the brews above need a machine that starts from the screen.
+    await fitGroupHead(true);
     for (const kind of ['flow', 'pressure']) {
       await page.goto(url + '#profiles'); await page.waitForFunction(() => S.api && S.shelfLoaded); await evaluate(() => renderProfiles()); await page.waitForSelector(`[data-manual="${kind}"]`); await page.click(`[data-manual="${kind}"]`); await page.click('#baglessProfile');
       await loaded(); current = await wf();

@@ -43,12 +43,12 @@ async function listen(external?: URL) {
   return { app, address: "ws://127.0.0.1:" + (server.address() as AddressInfo).port };
 }
 
-it("relays exactly the five text streams without fetch metadata, browser credentials or upstream secrets", async () => {
+it("relays exactly the six text streams without fetch metadata, browser credentials or upstream secrets", async () => {
   const { app, address } = await listen(new URL(origin));
   const headers = { host, origin, cookie: "session=browser", authorization: "Bearer browser", "sec-fetch-site": "same-origin" };
   const config = await (await app.request("/api/config", { headers })).text();
   expect(config.includes("fixture-")).toBe(false);
-  for (const path of ["devices", "machine/snapshot", "machine/waterLevels", "scale/snapshot", "plugins/time-to-ready.reaplugin/timeToReady"]) {
+  for (const path of ["devices", "machine/snapshot", "machine/shotState", "machine/waterLevels", "scale/snapshot", "plugins/time-to-ready.reaplugin/timeToReady"]) {
     const ws = new WebSocket(address + base + path, { headers });
     const [frame, binary] = await once(ws, "message");
     expect(binary).toBe(false);

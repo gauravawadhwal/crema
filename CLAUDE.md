@@ -65,7 +65,9 @@ DECAID_URL=http://localhost:8080 LLM_PROVIDERS=mock npm start   # Run Crema serv
 
 - **Claude Code `--json-schema` rejects `$schema`**: Strip `$schema` using `jsonSchemaFor()` in `server/llm/types.ts`.
 - **`String.replace` expands `$$`, `$&`, `$'`**: `build-demo.mjs` inlines `app.js` (which contains `$$`); use replacer functions when injecting code.
-- **Never write workflow profile during a shot**: Decaid immediately sends profiles to the DE1. Always route profile writes through `loadOntoMachine`, which holds loads during an active shot (`S.heldLoad`).
+- **Never write workflow profile during a shot, or until Decaid has saved it**: Decaid immediately sends profiles to the DE1, and files a shot under the recipe it holds up to 4 s after the stop. Always route profile writes through `loadOntoMachine`, which holds loads for both (`S.heldLoad`, `shotSaving()`).
+- **Group-head machines ignore a start from an app**: use `startsHere()` for anything that starts the machine. The simulator does the same with `MOCK_GHC=1`; `POST /dev/machine/press` is its group head.
+- **Recipe numbers have one set of limits**: `server/shared/recipe-limits.ts`. A new way to make or load a recipe must go through `recipeProblem`.
 - **`shotRunning()` during drops**: `shotRunning()` remains true even if machine socket disconnects mid-shot (`S.shotAcross`). Do not replace with a simple `state === "espresso"` check.
 - **Shared KV writes require read-and-merge**: Decaid KV has no concurrency checks. Always use `patchRecord` or `E.mergeRecord` (`server/control/record.ts`); never overwrite from stale state.
 - **Ratings are 0–10**: Decaid ratings are 0–10 (rendered as half-stars). Do not convert to 1–5 in code, prompts, or evals.

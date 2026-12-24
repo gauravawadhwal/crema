@@ -36,10 +36,12 @@ var CremaEngine = (() => {
     GRIND_STEPS: () => GRIND_STEPS,
     INITIAL_SCALE_DEVICE: () => INITIAL_SCALE_DEVICE,
     INITIAL_SCALE_READING: () => INITIAL_SCALE_READING,
+    INITIAL_SHOT_SAVE: () => INITIAL_SHOT_SAVE,
     MIN_GRINDER_STEP: () => MIN_GRINDER_STEP,
     NIGHT_MINUTE_MAX: () => NIGHT_MINUTE_MAX,
     NIGHT_MINUTE_MIN: () => NIGHT_MINUTE_MIN,
     NOT_READY: () => NOT_READY,
+    RECIPE_LIMITS: () => RECIPE_LIMITS,
     REVIEW_EVIDENCE_VERSION: () => REVIEW_EVIDENCE_VERSION,
     REVIEW_POINT_LIMIT: () => REVIEW_POINT_LIMIT,
     SCALE_POWER_MODES: () => SCALE_POWER_MODES,
@@ -115,6 +117,7 @@ var CremaEngine = (() => {
     pruneNewRows: () => pruneNewRows,
     rankProfiles: () => rankProfiles,
     recipeMatches: () => recipeMatches,
+    recipeProblem: () => recipeProblem,
     recommendPatch: () => recommendPatch,
     reconcileOutcome: () => reconcileOutcome,
     refetchImagePatch: () => refetchImagePatch,
@@ -126,6 +129,11 @@ var CremaEngine = (() => {
     rulesReviewResult: () => rulesReviewResult,
     sameGrind: () => sameGrind,
     saveBeanPatch: () => saveBeanPatch,
+    saveFrame: () => saveFrame,
+    saveFrameLost: () => saveFrameLost,
+    saveShotEnd: () => saveShotEnd,
+    saveShotStart: () => saveShotStart,
+    saveUnknown: () => saveUnknown,
     scaleBackoffDelay: () => scaleBackoffDelay,
     scalePhase: () => scalePhase,
     scalePourNote: () => scalePourNote,
@@ -136,6 +144,7 @@ var CremaEngine = (() => {
     shotAcrossOnLoss: () => shotAcrossOnLoss,
     shotFacts: () => shotFacts,
     shotRunning: () => shotRunning,
+    shotSaving: () => shotSaving,
     shotSim: () => shotSim,
     shouldCheckUpdateOnWake: () => shouldCheckUpdateOnWake,
     simulateShot: () => simulateShot,
@@ -815,6 +824,28 @@ var CremaEngine = (() => {
   var TITLES = new Map(CATALOG.flatMap((p) => [p.title, ...p.aliases ?? []].map((t) => [t.toLowerCase(), p])));
   var findProfile = (title) => TITLES.get(title.toLowerCase()) ?? null;
 
+  // server/shared/recipe-limits.ts
+  var RECIPE_LIMITS = {
+    dose: { field: "doseG", min: 5, max: 30 },
+    yield: { field: "yieldG", min: 10, max: 1e3 },
+    temp: { field: "tempC", min: 60, max: 100 }
+  };
+  var WORDS = {
+    dose: { name: "dose", unit: "g" },
+    yield: { name: "yield", unit: "g" },
+    temp: { name: "temperature", unit: "\xB0C" }
+  };
+  var withinLimits = (key, value) => typeof value === "number" && value >= RECIPE_LIMITS[key].min && value <= RECIPE_LIMITS[key].max;
+  function recipeProblem(recipe, { manualStop = false } = {}) {
+    for (const key of Object.keys(RECIPE_LIMITS)) {
+      const { field, max } = RECIPE_LIMITS[key], { name, unit } = WORDS[key], value = recipe[field];
+      const min = manualStop && key === "yield" ? 0 : RECIPE_LIMITS[key].min;
+      if (typeof value === "number" && value >= min && value <= max) continue;
+      return typeof value === "number" && Number.isFinite(value) ? `the ${name} is ${Math.round(value * 10) / 10} ${unit}, outside ${min} to ${max} ${unit}` : `the ${name} is missing`;
+    }
+    return null;
+  }
+
   // server/recommend/rules.ts
   var ROAST_ORDER = ["light", "medium-light", "medium", "medium-dark", "dark"];
   var BASE = {
@@ -947,14 +978,20 @@ var CremaEngine = (() => {
     const rr = bean.roasterRecipe;
     const conventional = !["allonge", "turbo", "low-contact", "blooming"].includes(p.style);
     if (rr?.doseG && rr.yieldG && conventional) {
-      dose = rr.doseG;
-      yieldG = rr.yieldG;
-      basis = `the roaster's recipe (${rr.doseG} g \u2192 ${rr.yieldG} g) on ${p.title}`;
-      if (rr.tempC && ["flat-pressure", "flow", "adaptive"].includes(p.style)) temp = rr.tempC;
+      if (withinLimits("dose", rr.doseG) && withinLimits("yield", rr.yieldG)) {
+        dose = rr.doseG;
+        yieldG = rr.yieldG;
+        basis = `the roaster's recipe (${rr.doseG} g \u2192 ${rr.yieldG} g) on ${p.title}`;
+        if (rr.tempC && ["flat-pressure", "flow", "adaptive"].includes(p.style)) {
+          if (withinLimits("temp", rr.tempC)) temp = rr.tempC;
+          else basis += `, without its ${rr.tempC} \xB0C, which is outside the range Crema loads`;
+        }
+      } else basis += `. The roaster's ${rr.doseG} g \u2192 ${rr.yieldG} g is outside the range Crema loads`;
     }
     if (["natural", "anaerobic", "experimental"].includes(bean.processKind ?? "") && p.style !== "low-contact") temp -= 0.5;
     if (bean.processKind === "decaf") temp -= 1.5;
     if (b.rest.status === "resting") temp -= 0.5;
+    temp = Math.max(RECIPE_LIMITS.temp.min, Math.min(RECIPE_LIMITS.temp.max, temp));
     return { doseG: dose, yieldG, tempC: Math.round(temp * 2) / 2, timeS: p.recipe.timeS, basis };
   }
   function rankProfiles(bean, prefs = {}, installedTitles) {
@@ -3747,7 +3784,7 @@ var CremaEngine = (() => {
   // server/control/shot.ts
   var shotRunning = (state, shotAcross) => state === "espresso" || shotAcross;
   function loadDecision(i) {
-    if (i.shotRunning) return "hold";
+    if (i.shotRunning || i.saving) return "hold";
     if (i.queued && i.loaded) return "skip";
     return "send";
   }
@@ -3768,10 +3805,27 @@ var CremaEngine = (() => {
       endedAway,
       clearStarting: changed && i.startingKind === i.state,
       shotStart: changed && i.state === "espresso" && !resumed,
-      sendHeldLoad: (i.prevState === "espresso" || endedAway) && i.state !== "espresso" && i.heldLoad
+      shotEnd: (i.prevState === "espresso" || endedAway) && i.state !== "espresso",
+      cameBack: i.prevState == null && i.state != null && i.state !== "espresso" && !i.shotAcross
     };
   }
   var isEspresso = (title) => !/clean|flush|descal|rinse|steam/i.test(title || "");
+
+  // server/control/shot-save.ts
+  var SHOT_SAVE_MS = 6e3;
+  var INITIAL_SHOT_SAVE = { until: null, busy: null, ran: false };
+  var shotSaving = (s, now) => s.until != null && now < s.until && s.until - now <= SHOT_SAVE_MS;
+  var saveUnknown = (s, now) => ({ ...s, until: s.busy === false ? null : now + SHOT_SAVE_MS });
+  var saveShotStart = (s) => ({ until: null, busy: s.busy, ran: s.busy === true });
+  var saveShotEnd = (s, now, saved = false) => ({ ...s, until: saved || s.ran && s.busy === false ? null : now + SHOT_SAVE_MS });
+  var BUSY = ["preheating", "pouring", "stopping"];
+  var QUIET = ["idle", "finished"];
+  function saveFrame(s, state) {
+    if (BUSY.includes(String(state))) return { ...s, busy: true, ran: true };
+    if (QUIET.includes(String(state))) return { ...s, busy: false, until: null };
+    return s;
+  }
+  var saveFrameLost = (s) => ({ ...s, busy: null });
 
   // server/control/start.ts
   var isStarting = (starting, now) => !!starting && now < starting.until;
@@ -5413,21 +5467,22 @@ var CremaEngine = (() => {
     const notes = [];
     if (bagNote) notes.push(bagNote);
     const rawDose = finite2(shot.doseG) ?? finite2(bag?.recipe?.doseG) ?? finite2(defaultDoseG) ?? 18;
-    const doseG = +clamp(Math.round(rawDose * 10) / 10, 5, 30).toFixed(1);
+    const { dose, yield: yields, temp } = RECIPE_LIMITS;
+    const doseG = +clamp(Math.round(rawDose * 10) / 10, dose.min, dose.max).toFixed(1);
     const sameAsBagRecipe = !!bag?.recipe && bag.recipe.profileTitle === profile.title;
     const direct = !sameAsBagRecipe;
     const allowManualYield = !!(manual || direct || bagMode === "noBag");
-    const minYield = allowManualYield ? 0 : 10;
+    const minYield = allowManualYield ? 0 : yields.min;
     const targetYield = finite2(shot.targetYieldG);
     const actualYield = finite2(shot.yieldG);
     const fallbackYield = finite2(profile.targetWeight) ?? finite2(bag?.recipe?.yieldG) ?? 36;
     let yieldG;
     if (targetYield != null && targetYield >= minYield) {
-      yieldG = +clamp(Math.round(targetYield * 10) / 10, minYield, 1e3).toFixed(1);
+      yieldG = +clamp(Math.round(targetYield * 10) / 10, minYield, yields.max).toFixed(1);
     } else if (actualYield != null && actualYield > 0) {
-      yieldG = clamp(Math.round(actualYield), minYield, 1e3);
+      yieldG = clamp(Math.round(actualYield), minYield, yields.max);
     } else {
-      yieldG = +clamp(Math.round(fallbackYield * 10) / 10, minYield, 1e3).toFixed(1);
+      yieldG = +clamp(Math.round(fallbackYield * 10) / 10, minYield, yields.max).toFixed(1);
     }
     const rawTemp = finite2(shot.tempC) ?? finite2(profile.tempC) ?? finite2(bag?.recipe?.tempC);
     if (rawTemp == null) {
@@ -5437,7 +5492,7 @@ var CremaEngine = (() => {
         message: "That shot has no usable temperature. Check the profile in Decaid"
       };
     }
-    const tempC = +clamp(Math.round(rawTemp * 10) / 10, 60, 100).toFixed(1);
+    const tempC = +clamp(Math.round(rawTemp * 10) / 10, temp.min, temp.max).toFixed(1);
     const { value: grind, adjusted: grindAdjusted } = snapGrind(shot.grinderSetting, grinder);
     if (shot.grinderModel && grinder.name && normText(shot.grinderModel) !== normText(grinder.name)) {
       notes.push(`Shot used ${shot.grinderModel}; active grinder is ${grinder.name}`);
@@ -5499,7 +5554,7 @@ var CremaEngine = (() => {
 
   // server/control/flush-x5.ts
   var FLUSH_X5_TITLE = "Cleaning/Forward Flush x5";
-  var FLUSH_X5_SETTLE_MS = 6e3;
+  var FLUSH_X5_SETTLE_MS = SHOT_SAVE_MS;
   var FLUSH_X5_EXPIRES_MS = 10 * 6e4;
   var sameTitle = (title) => String(title ?? "").trim().toLowerCase() === FLUSH_X5_TITLE.toLowerCase();
   var isFlushX5 = (p) => !!p && p.beverage_type === "cleaning" && sameTitle(p.title);

@@ -13,12 +13,13 @@ export const shotRunning = (state: string | null | undefined, shotAcross: boolea
 
 /**
  * What a load does when its turn comes.
- *  - "hold": a shot is running; the load waits and is sent when the shot ends.
+ *  - "hold": a shot is running, or Decaid is still saving the last one; the load waits
+ *    and is sent once that shot is saved (shot-save.ts).
  *  - "skip": queued behind another load that already left the recipe on the machine.
  *  - "send": write the recipe now.
  */
-export function loadDecision(i: { shotRunning: boolean; queued: boolean; loaded: boolean }): "hold" | "skip" | "send" {
-  if (i.shotRunning) return "hold";
+export function loadDecision(i: { shotRunning: boolean; saving: boolean; queued: boolean; loaded: boolean }): "hold" | "skip" | "send" {
+  if (i.shotRunning || i.saving) return "hold";
   if (i.queued && i.loaded) return "skip";
   return "send";
 }
@@ -50,8 +51,6 @@ export interface SnapshotInput {
   state: string | null | undefined;
   /** A shot was running when the stream dropped (`S.shotAcross`). */
   shotAcross: boolean;
-  /** A load is waiting for the shot to end (`S.heldLoad`). */
-  heldLoad: boolean;
   /** The operation Crema is starting, if any (`S.starting?.kind`). */
   startingKind: string | null | undefined;
 }
@@ -67,8 +66,10 @@ export interface SnapshotDecision {
   clearStarting: boolean;
   /** A new shot began (not the resumption of one). */
   shotStart: boolean;
-  /** A shot just ended with a load held: send it. */
-  sendHeldLoad: boolean;
+  /** A shot just ended: Decaid saves it in the next few seconds. */
+  shotEnd: boolean;
+  /** The first reading after none, with no shot running: one may have ended just before. */
+  cameBack: boolean;
 }
 
 export function snapshotDecision(i: SnapshotInput): SnapshotDecision {
@@ -79,7 +80,8 @@ export function snapshotDecision(i: SnapshotInput): SnapshotDecision {
     changed, resumed, endedAway,
     clearStarting: changed && i.startingKind === i.state,
     shotStart: changed && i.state === "espresso" && !resumed,
-    sendHeldLoad: (i.prevState === "espresso" || endedAway) && i.state !== "espresso" && i.heldLoad,
+    shotEnd: (i.prevState === "espresso" || endedAway) && i.state !== "espresso",
+    cameBack: i.prevState == null && i.state != null && i.state !== "espresso" && !i.shotAcross,
   };
 }
 

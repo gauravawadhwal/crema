@@ -271,6 +271,16 @@ otherwise you start it from the screen. Crema puts your recipe back a few second
 after it ends, is stopped or is cancelled, or after 10 minutes if you don't start it.
 It doesn't reset the backflush reminder; tap Done today in Settings for that.
 
+On a machine with group-head controls the DE1 ignores a start from a tablet or phone, so
+Crema turns its start buttons off. The Espresso tile then says “Load first” whenever the
+recipe on screen isn't the one the group head would pour.
+
+A recipe loaded during a shot, or in the few seconds after it, waits until Decaid has
+saved that shot. Otherwise Decaid would file the shot under the new recipe.
+
+Crema loads 5 to 30 g doses, yields up to 1000 g (0 to stop by hand) and 60 to 100 °C,
+whoever wrote the recipe, and never recommends a yield under 10 g. It refuses anything else and says which number is off.
+
 “Use only the machine's start buttons” is a preference for this device: it
 disables Crema's Espresso, Steam, Hot water and Flush start buttons and leaves Stop
 available. It does not change the physical group-head controls. Theme and clock

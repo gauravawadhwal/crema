@@ -10,6 +10,7 @@ export { baseline, inferRoast, restOf } from "./recommend/rules.js";
 export { rulesDialIn, rulesRecipe, strip, toPastShot, volumeStop, withTemperature } from "./recommend/local.js";
 export { DEFAULT_MAINTENANCE, DEFAULT_PRESETS, DEFAULT_SETTINGS, GRIND_STEPS, SETUP_NOTES_LIMIT } from "./shared/defaults.js";
 export { BUILT_IN_GRINDERS, GRINDER_NAME_LIMIT, MIN_GRINDER_STEP, grinderList, resolveGrinder, stepGrind, validGrinder } from "./shared/grinders.js";
+export { RECIPE_LIMITS, recipeProblem } from "./shared/recipe-limits.js";
 export { blindSim, outlineProfile, planAt, profileCurve, shotSim, simulateShot, stepDurations } from "./profiles/curve.js";
 export { analyzeShot, shotFacts } from "./profiles/analysis.js";
 export { SHOT_REVIEW_VERSION } from "./recommend/review-types.js";
@@ -18,7 +19,7 @@ export { fullReviewTrace, summarizeReviewTrace, REVIEW_EVIDENCE_VERSION, REVIEW_
 export { historyCurveSentence } from "./recommend/review-history.js";
 export {
   adoptPatch, afterStartSent, bagRemaining, gramsUsed, isStarting, loadDecision, near, NOT_READY, reconcileOutcome, recipeMatches,
-  mergeRecord, recommendPatch, saveBeanPatch, refetchImagePatch, productImageMessage, pruneNewRows, sameGrind, shotAcrossOnLoss, shotRunning, snapshotDecision, socketFrame, socketLost, startGate, startSettled, startSteps, trackNewRows, waitingForRecipe,
+  mergeRecord, recommendPatch, saveBeanPatch, refetchImagePatch, productImageMessage, pruneNewRows, sameGrind, shotAcrossOnLoss, shotRunning, INITIAL_SHOT_SAVE, saveFrame, saveFrameLost, saveShotEnd, saveShotStart, saveUnknown, shotSaving, snapshotDecision, socketFrame, socketLost, startGate, startSettled, startSteps, trackNewRows, waitingForRecipe,
   plainError, steadyWeightFlow, stepProgress, stepTimes, stopReason,
   formatModelName, formatReviewSource, formatChainProvider, formatActiveProvider,
   parseSemver, compareVersions, isNewerVersion, shouldCheckUpdateOnWake, classifySkinUpdate, WAKE_UPDATE_COOLDOWN_MS,

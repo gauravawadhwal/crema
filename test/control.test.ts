@@ -112,52 +112,60 @@ describe("shotRunning and loadDecision", () => {
     expect(shotRunning("steam", false)).toBe(false);
   });
   it("holds during a shot, ahead of everything else", () => {
-    expect(loadDecision({ shotRunning: true, queued: true, loaded: true })).toBe("hold");
-    expect(loadDecision({ shotRunning: true, queued: false, loaded: false })).toBe("hold");
+    expect(loadDecision({ shotRunning: true, saving: false, queued: true, loaded: true })).toBe("hold");
+    expect(loadDecision({ shotRunning: true, saving: false, queued: false, loaded: false })).toBe("hold");
+  });
+  it("holds while Decaid is still saving the last shot", () => {
+    expect(loadDecision({ shotRunning: false, saving: true, queued: true, loaded: true })).toBe("hold");
+    expect(loadDecision({ shotRunning: false, saving: true, queued: false, loaded: false })).toBe("hold");
   });
   it("skips a queued load when the one ahead left the recipe on the machine", () => {
-    expect(loadDecision({ shotRunning: false, queued: true, loaded: true })).toBe("skip");
+    expect(loadDecision({ shotRunning: false, saving: false, queued: true, loaded: true })).toBe("skip");
   });
   it("sends otherwise", () => {
-    expect(loadDecision({ shotRunning: false, queued: true, loaded: false })).toBe("send");
-    expect(loadDecision({ shotRunning: false, queued: false, loaded: true })).toBe("send");
-    expect(loadDecision({ shotRunning: false, queued: false, loaded: false })).toBe("send");
+    expect(loadDecision({ shotRunning: false, saving: false, queued: true, loaded: false })).toBe("send");
+    expect(loadDecision({ shotRunning: false, saving: false, queued: false, loaded: true })).toBe("send");
+    expect(loadDecision({ shotRunning: false, saving: false, queued: false, loaded: false })).toBe("send");
   });
 });
 
 describe("snapshotDecision", () => {
   const snap = (prevState: string | undefined, state: string | undefined, over: Partial<Parameters<typeof snapshotDecision>[0]> = {}) =>
-    snapshotDecision({ prevState, state, shotAcross: false, heldLoad: false, startingKind: null, ...over });
+    snapshotDecision({ prevState, state, shotAcross: false, startingKind: null, ...over });
 
   it("a quiet repeat changes nothing", () => {
-    expect(snap("idle", "idle")).toEqual({ changed: false, resumed: false, endedAway: false, clearStarting: false, shotStart: false, sendHeldLoad: false });
-    expect(snap("espresso", "espresso", { heldLoad: true })).toMatchObject({ changed: false, shotStart: false, sendHeldLoad: false });
+    expect(snap("idle", "idle")).toEqual({ changed: false, resumed: false, endedAway: false, clearStarting: false, shotStart: false, shotEnd: false, cameBack: false });
+    expect(snap("espresso", "espresso")).toMatchObject({ changed: false, shotStart: false, shotEnd: false });
   });
   it("a shot starting from idle is a shot start", () => {
-    expect(snap("idle", "espresso")).toMatchObject({ changed: true, shotStart: true, resumed: false, sendHeldLoad: false });
+    expect(snap("idle", "espresso")).toMatchObject({ changed: true, shotStart: true, resumed: false, shotEnd: false });
   });
   it("the first reading ever being espresso is a shot start", () => {
     expect(snap(undefined, "espresso")).toMatchObject({ changed: true, shotStart: true });
   });
-  it("a shot ending sends a held load, and only a held one", () => {
-    expect(snap("espresso", "idle", { heldLoad: true })).toMatchObject({ changed: true, sendHeldLoad: true });
-    expect(snap("espresso", "idle", { heldLoad: false })).toMatchObject({ sendHeldLoad: false });
-    expect(snap("espresso", "heating", { heldLoad: true })).toMatchObject({ sendHeldLoad: true });
+  it("a shot ends on the first reading that isn't espresso", () => {
+    expect(snap("espresso", "idle")).toMatchObject({ changed: true, shotEnd: true, cameBack: false });
+    expect(snap("espresso", "heating").shotEnd).toBe(true);
   });
-  it("a held load waits while the machine is anything but ending a shot", () => {
-    expect(snap("idle", "heating", { heldLoad: true }).sendHeldLoad).toBe(false);
-    expect(snap("steam", "idle", { heldLoad: true }).sendHeldLoad).toBe(false);
+  it("nothing else is the end of a shot", () => {
+    expect(snap("idle", "heating").shotEnd).toBe(false);
+    expect(snap("steam", "idle").shotEnd).toBe(false);
+  });
+  it("the first reading after none may follow a shot nobody saw", () => {
+    expect(snap(undefined, "idle")).toMatchObject({ cameBack: true, shotEnd: false });
+    expect(snap(undefined, "espresso").cameBack).toBe(false);
+    expect(snap(undefined, undefined).cameBack).toBe(false); // says nothing
+    expect(snap("idle", "idle").cameBack).toBe(false);
   });
   it("a drop mid-shot, then still pouring: the same shot resumes and is not a new start", () => {
-    expect(snap(undefined, "espresso", { shotAcross: true, heldLoad: true })).toEqual({ changed: true, resumed: true, endedAway: false, clearStarting: false, shotStart: false, sendHeldLoad: false });
+    expect(snap(undefined, "espresso", { shotAcross: true })).toEqual({ changed: true, resumed: true, endedAway: false, clearStarting: false, shotStart: false, shotEnd: false, cameBack: false });
   });
-  it("a drop mid-shot, then the shot is over: ends away and sends the held load", () => {
-    expect(snap(undefined, "idle", { shotAcross: true, heldLoad: true })).toEqual({ changed: true, resumed: false, endedAway: true, clearStarting: false, shotStart: false, sendHeldLoad: true });
-    expect(snap(undefined, "idle", { shotAcross: true, heldLoad: false }).sendHeldLoad).toBe(false);
+  it("a drop mid-shot, then the shot is over: ends away", () => {
+    expect(snap(undefined, "idle", { shotAcross: true })).toEqual({ changed: true, resumed: false, endedAway: true, clearStarting: false, shotStart: false, shotEnd: true, cameBack: false });
   });
   it("a drop mid-shot where the machine comes back asleep or steaming still counts as over", () => {
-    expect(snap(undefined, "sleeping", { shotAcross: true, heldLoad: true })).toMatchObject({ endedAway: true, sendHeldLoad: true });
-    expect(snap(undefined, "steam", { shotAcross: true, heldLoad: true })).toMatchObject({ endedAway: true, sendHeldLoad: true });
+    expect(snap(undefined, "sleeping", { shotAcross: true })).toMatchObject({ endedAway: true, shotEnd: true });
+    expect(snap(undefined, "steam", { shotAcross: true })).toMatchObject({ endedAway: true, shotEnd: true });
   });
   it("a drop that never returns: no reading, so nothing is decided and the load stays held", () => {
     // shotRunning stays true for as long as shotAcross is set, so loads keep being held.
@@ -175,8 +183,8 @@ describe("snapshotDecision", () => {
     expect(snap("idle", "steam", { startingKind: "steam" }).shotStart).toBe(false);
   });
   it("a shot that ends and another that starts in the same frame pair are separate decisions", () => {
-    expect(snap("espresso", "idle", { heldLoad: true }).shotStart).toBe(false);
-    expect(snap("idle", "espresso", { heldLoad: true }).sendHeldLoad).toBe(false);
+    expect(snap("espresso", "idle").shotStart).toBe(false);
+    expect(snap("idle", "espresso").shotEnd).toBe(false);
   });
 });
 

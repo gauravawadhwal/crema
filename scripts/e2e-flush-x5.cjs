@@ -21,7 +21,7 @@ if (shots) fs.mkdirSync(shots, { recursive: true });
 
 let failed = false;
 const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${label}${ok || !detail ? "" : ` (${detail})`}`); if (!ok) failed = true; };
-const mock = spawn("npx", ["tsx", "dev/mock-decaid.ts"], { cwd: root, env: { ...process.env, PORT: String(MOCK) }, stdio: ["ignore", "pipe", "inherit"], detached: true });
+const mock = spawn("npx", ["tsx", "dev/mock-decaid.ts"], { cwd: root, env: { ...process.env, PORT: String(MOCK), MOCK_GHC: "1" }, stdio: ["ignore", "pipe", "inherit"], detached: true });
 const ready = new Promise((resolve, reject) => {
   const t = setTimeout(() => reject(new Error("mock-decaid did not start")), 30000);
   mock.stdout.on("data", (d) => { if (String(d).includes("mock-decaid on")) { clearTimeout(t); resolve(); } });
@@ -36,7 +36,8 @@ const server = http.createServer((req, res) => {
 const api = async (method, p, body) => (await fetch(`http://localhost:${MOCK}${p}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) })).json();
 const workflow = () => api("GET", "/api/v1/workflow");
 const total = async () => (await api("GET", "/api/v1/shots?limit=1")).total;
-const groupHead = () => api("PUT", "/api/v1/machine/state/espresso"); // what pressing espresso on the group head does
+const groupHead = () => api("POST", "/dev/machine/press", { state: "espresso" });
+const fitGroupHead = async (page, present) => { await api("POST", "/dev/machine/ghc", { present }); await page.evaluate(() => readMachineInfo()); };
 const machine = async () => (await api("GET", "/api/v1/machine/state")).state.state;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if (await fn()) return true; return false; };
@@ -154,16 +155,17 @@ const X5 = "Cleaning/Forward Flush x5";
     check(await back(), "and the first one catches up");
     await phone.close();
 
-    // 7. Espresso pressed on the screen while it is loaded: the coffee, never the flush.
+    // 7. Espresso pressed on the screen while it is loaded: the coffee, never the flush. The
+    // machine only takes a start from a screen without group-head controls.
     await pickX5(); await page.waitForSelector("#x5Cancel");
+    await fitGroupHead(page, false);
     await page.click('[data-run="espresso"]');
     await page.waitForFunction(() => S.snap?.state?.state === "espresso", null, { timeout: 8000 });
     check(await same() && await page.evaluate(() => !S.flushX5), "Espresso loads the coffee's recipe first");
-    await page.evaluate(() => stopMachine()); await sleep(1000);
+    await page.evaluate(() => stopMachine());
 
     // 8. No group-head controls: it asks, then starts by itself; Stop during the load wins.
-    await page.evaluate(() => { S.machineInfo = { ...S.machineInfo, GHC: false }; });
-    await page.waitForFunction(() => !isStarting()); await sleep(500);
+    await page.waitForFunction(() => !isStarting() && !shotRunning() && !shotSaving()); await sleep(500);
     const n = await total();
     await pickX5(); await page.waitForSelector("#x5Go");
     check(await same() && (await machine()) === "idle" && /blind basket/.test(await page.textContent("#sheet")), "without group-head controls it asks before loading anything");
@@ -182,7 +184,7 @@ const X5 = "Cleaning/Forward Flush x5";
     await page.evaluate(() => stopMachine()); await sleep(800);
 
     // 9. The profile is hidden in Decaid, then gone.
-    await page.evaluate(() => { S.machineInfo = { ...S.machineInfo, GHC: true }; });
+    await fitGroupHead(page, true);
     await api("POST", "/dev/profiles", { title: X5, visibility: "hidden" });
     await pickX5(); await page.waitForSelector("#x5Cancel");
     check(await isX5(), "a profile hidden in Decaid still runs");

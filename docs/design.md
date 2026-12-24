@@ -100,8 +100,9 @@ place to a compact dosing indicator showing on-scale versus target grams, an
 add/remove/ready cue, and a thin progress bar with no layout height change and
 no machine control. Chart weight readings are passive.
 Stop is pinned to the bottom of the tablet control column and stays in the same
-rectangle before, during and after a shot. The machine-start-only setting labels
-Espresso “Start at group head”.
+rectangle before, during and after a shot. On a machine with group-head controls, or
+with the machine-start-only setting on, the start buttons are off and Espresso reads
+“Start at group head” when the recipe is on the machine and “Load first” when it isn't.
 
 At rest, a proportional step rail sits above the plan chart, and series labels are
 drawn directly beside the dashed plan lines when they fit. The live readings and

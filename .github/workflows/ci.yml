@@ -131,6 +131,9 @@ jobs:
           name: flush-x5-screenshots
           path: ui-shots/flush-x5/
           retention-days: 7
+      - name: When a recipe reaches the machine, and what it may hold
+        if: matrix.group == 'live'
+        run: node scripts/e2e-load-timing.cjs --shots ui-shots/load-timing
       - name: Home screen fits the tablet
         if: matrix.group == 'brewing'
         run: node scripts/check-tablet-fit.cjs ui-shots/fit

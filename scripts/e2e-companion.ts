@@ -110,13 +110,13 @@ try {
     await voice.locator("#start-live").waitFor();
     await page.waitForFunction("S.shelfLoaded && S.next && S.snap && S.water && S.scale.connected && S.ready");
     await page.locator("#toast").waitFor({ state: "hidden" });
-    // The devices REST read can win the race with the fifth socket handshake.
+    // The devices REST read can win the race with the last socket handshake.
     // Wait for the socket's first frame too, before checking upstream counts.
     await page.waitForFunction(() => (window as any).sockets.filter((ws: WebSocket) =>
-      ws.readyState === WebSocket.OPEN && (ws as any).received).length === 5);
+      ws.readyState === WebSocket.OPEN && (ws as any).received).length === 6);
     const sockets: string[] = await page.evaluate(() => (window as any).sockets.map((ws: WebSocket) => ws.url));
     const open = await (await localFetch(decaidUrl + "/dev/sockets")).json();
-    for (const path of ["machine/snapshot", "machine/waterLevels", "scale/snapshot", "devices", "plugins/time-to-ready.reaplugin/timeToReady"]) {
+    for (const path of ["machine/snapshot", "machine/shotState", "machine/waterLevels", "scale/snapshot", "devices", "plugins/time-to-ready.reaplugin/timeToReady"]) {
       assert(sockets.includes("wss://" + external.host + "/decaid/ws/v1/" + path), path);
       assert.equal(open["/ws/v1/" + path], 1, path);
     }
