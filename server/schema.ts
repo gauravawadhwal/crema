@@ -2,6 +2,7 @@ import { z } from "zod";
 import { REVIEW_POINT_LIMIT } from "./recommend/review-evidence.js";
 import { FullReviewTraceWire, ReviewIssue, ReviewTraceWire } from "./recommend/review-wire.js";
 import { MIN_GRINDER_STEP } from "./shared/grinders.js";
+import { recipeProblem } from "./shared/recipe-limits.js";
 export { ReviewIssue } from "./recommend/review-wire.js";
 
 /**
@@ -101,6 +102,16 @@ export const Recipe = z.object({
   ),
 });
 export type Recipe = z.infer<typeof Recipe>;
+
+/**
+ * A recipe as a model must answer it: numbers outside the limits fail, so the next
+ * provider or the rules answer instead. The JSON schema sent to the model is the same.
+ * `Recipe` itself stays open, for a recipe saved before there were limits.
+ */
+export const RecommendedRecipe = Recipe.superRefine((recipe, ctx) => {
+  const problem = recipeProblem(recipe);
+  if (problem) ctx.addIssue({ code: "custom", message: problem });
+});
 
 export const TasteFeedback = z.object({
   sourBitter: z.number().min(-2).max(2).describe("-2 very sour .. +2 very bitter"),

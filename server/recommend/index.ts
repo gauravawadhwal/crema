@@ -2,7 +2,7 @@ import type { ProviderChain } from "../llm/index.js";
 import { findProfile, type CatalogProfile } from "../profiles/catalog.js";
 import { dialTarget } from "../profiles/dial.js";
 import { rankProfiles, type Candidate, type Preferences } from "../profiles/match.js";
-import { DialInAdvice, Recipe, type BeanInfo, type TasteFeedback } from "../schema.js";
+import { DialInAdvice, RecommendedRecipe, type BeanInfo, type Recipe, type TasteFeedback } from "../schema.js";
 import { baseline, type Baseline } from "./rules.js";
 import { rulesDialIn, rulesRecipe, strip, type PastShot, type RecommendInput } from "./local.js";
 
@@ -85,7 +85,7 @@ export async function recommend(llm: ProviderChain, input: RecommendInput): Prom
   ].join("\n\n");
 
   try {
-    const { value: recipe, provider } = await llm.structuredWithProvider({ system: hasNotes ? BASE_SYSTEM + NOTES_SYSTEM : SYSTEM, prompt, schema: Recipe, schemaName: "Recipe" });
+    const { value: recipe, provider } = await llm.structuredWithProvider({ system: hasNotes ? BASE_SYSTEM + NOTES_SYSTEM : SYSTEM, prompt, schema: RecommendedRecipe, schemaName: "Recipe" });
     const match = candidates.find((c) => c.title.toLowerCase() === recipe.profileTitle.toLowerCase());
     if (!match) return out(rulesRecipe(input, ranked), "rules (model chose an unknown profile)");
     recipe.profileTitle = match.title;

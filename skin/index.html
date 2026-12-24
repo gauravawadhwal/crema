@@ -334,6 +334,9 @@ button.readout { border: 0; background: transparent; padding: 0; text-align: lef
 .ctl-btn.go { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .ctl-btn.go .sub { color: var(--accent-ink); opacity: .75; }
 .ctl-btn:disabled { opacity: .45; cursor: not-allowed; }
+/* The group head would pour another recipe: say so at full strength, though it isn't a button. */
+.ctl-btn.load-first:disabled { opacity: 1; border-color: var(--warn); }
+.ctl-btn.load-first .sub, #phoneAwayAction.load-first { color: var(--warn); }
 .presets { display: flex; flex-wrap: wrap; gap: 4px; }
 .preset { padding: 4px 9px; border-radius: 8px; border: 1px solid var(--line); background: transparent; cursor: pointer; font-size: var(--t-s); min-height: 30px; }
 .preset[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); color: var(--fg); }

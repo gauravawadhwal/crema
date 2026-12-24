@@ -7,6 +7,8 @@
  * screens are in skin/app.js.
  */
 
+import { SHOT_SAVE_MS } from "./shot-save.js";
+
 interface StepLike { name?: string; pump?: string; pressure?: string | number; flow?: string | number; seconds?: string | number }
 interface ProfileLike { title?: string; beverage_type?: string; steps?: StepLike[]; [key: string]: unknown }
 interface ProfileRecordLike { visibility?: string; isDefault?: boolean; profile: ProfileLike }
@@ -20,7 +22,7 @@ export const FLUSH_X5_TITLE = "Cleaning/Forward Flush x5";
  * profile isn't saved as a shot, an espresso one is. Putting the recipe back sooner
  * would file the flush in the shot history as a coffee.
  */
-export const FLUSH_X5_SETTLE_MS = 6000;
+export const FLUSH_X5_SETTLE_MS = SHOT_SAVE_MS;
 /** Loaded but never started: put the recipe back after this long. */
 export const FLUSH_X5_EXPIRES_MS = 10 * 60_000;
 

@@ -8,6 +8,7 @@ import type { LiveRelay } from "./voice/live-relay.js";
 const streams = new Set([
   "/decaid/ws/v1/machine/snapshot",
   "/decaid/ws/v1/machine/waterLevels",
+  "/decaid/ws/v1/machine/shotState",
   "/decaid/ws/v1/scale/snapshot",
   "/decaid/ws/v1/devices",
   "/decaid/ws/v1/plugins/time-to-ready.reaplugin/timeToReady",

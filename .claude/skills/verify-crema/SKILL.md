@@ -30,6 +30,11 @@ Run what applies, in this order. Each command exits non-zero on failure.
    ```
    With desktop Decaid running its simulated DE1 and serving `skin/` in live-edit mode, `node scripts/e2e-controls.cjs --url http://localhost:3000/` runs the same cases against real Decaid. It only accepts localhost; never run it against a Decaid connected to a real machine.
 
+   For any change to when a recipe is loaded, to group-head cues or to recipe limits:
+   ```bash
+   node scripts/e2e-load-timing.cjs
+   ```
+
 4. **Tablet fit**: needed for any CSS, layout or copy-length change on the Brew screen. It fails if the page or any column overflows at the DE1 tablet sizes.
    ```bash
    node scripts/check-tablet-fit.cjs /tmp/crema-fit

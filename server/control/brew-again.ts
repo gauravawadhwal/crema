@@ -1,3 +1,5 @@
+import { RECIPE_LIMITS } from "../shared/recipe-limits.js";
+
 /**
  * Plan loading a historical shot back into Crema's next-shot draft ("Brew this
  * again"). Pure: resolves the installed profile, shelf bag, recipe numbers, and
@@ -231,23 +233,24 @@ export function planBrewAgain(input: BrewAgainInput): BrewAgainPlan {
   if (bagNote) notes.push(bagNote);
 
   const rawDose = finite(shot.doseG) ?? finite(bag?.recipe?.doseG) ?? finite(defaultDoseG) ?? 18;
-  const doseG = +clamp(Math.round(rawDose * 10) / 10, 5, 30).toFixed(1);
+  const { dose, yield: yields, temp } = RECIPE_LIMITS;
+  const doseG = +clamp(Math.round(rawDose * 10) / 10, dose.min, dose.max).toFixed(1);
 
   const sameAsBagRecipe = !!bag?.recipe && bag.recipe.profileTitle === profile.title;
   const direct = !sameAsBagRecipe;
   const allowManualYield = !!(manual || direct || bagMode === "noBag");
-  const minYield = allowManualYield ? 0 : 10;
+  const minYield = allowManualYield ? 0 : yields.min;
 
   const targetYield = finite(shot.targetYieldG);
   const actualYield = finite(shot.yieldG);
   const fallbackYield = finite(profile.targetWeight) ?? finite(bag?.recipe?.yieldG) ?? 36;
   let yieldG: number;
   if (targetYield != null && targetYield >= minYield) {
-    yieldG = +clamp(Math.round(targetYield * 10) / 10, minYield, 1000).toFixed(1);
+    yieldG = +clamp(Math.round(targetYield * 10) / 10, minYield, yields.max).toFixed(1);
   } else if (actualYield != null && actualYield > 0) {
-    yieldG = clamp(Math.round(actualYield), minYield, 1000);
+    yieldG = clamp(Math.round(actualYield), minYield, yields.max);
   } else {
-    yieldG = +clamp(Math.round(fallbackYield * 10) / 10, minYield, 1000).toFixed(1);
+    yieldG = +clamp(Math.round(fallbackYield * 10) / 10, minYield, yields.max).toFixed(1);
   }
 
   const rawTemp = finite(shot.tempC) ?? finite(profile.tempC) ?? finite(bag?.recipe?.tempC);
@@ -258,7 +261,7 @@ export function planBrewAgain(input: BrewAgainInput): BrewAgainPlan {
       message: "That shot has no usable temperature. Check the profile in Decaid",
     };
   }
-  const tempC = +clamp(Math.round(rawTemp * 10) / 10, 60, 100).toFixed(1);
+  const tempC = +clamp(Math.round(rawTemp * 10) / 10, temp.min, temp.max).toFixed(1);
 
   const { value: grind, adjusted: grindAdjusted } = snapGrind(shot.grinderSetting, grinder);
   if (shot.grinderModel && grinder.name && normText(shot.grinderModel) !== normText(grinder.name)) {

@@ -1,4 +1,5 @@
 import type { Grinder } from "../shared/grinders.js";
+import { RECIPE_LIMITS, withinLimits } from "../shared/recipe-limits.js";
 import type { BeanInfo, RoastLevel } from "../schema.js";
 import { baseline } from "../recommend/rules.js";
 import { CATALOG, profileRoastCentre, roastDistance, type CatalogProfile, type Trait } from "./catalog.js";
@@ -81,16 +82,24 @@ export function suggestRecipe(p: CatalogProfile, bean: BeanInfo, prefs: Preferen
   const rr = bean.roasterRecipe;
   const conventional = !["allonge", "turbo", "low-contact", "blooming"].includes(p.style);
   if (rr?.doseG && rr.yieldG && conventional) {
-    dose = rr.doseG;
-    yieldG = rr.yieldG;
-    basis = `the roaster's recipe (${rr.doseG} g → ${rr.yieldG} g) on ${p.title}`;
-    if (rr.tempC && ["flat-pressure", "flow", "adaptive"].includes(p.style)) temp = rr.tempC;
+    // Numbers no espresso recipe has (a filter dose, a temperature in °F) are left out, and it says so.
+    if (withinLimits("dose", rr.doseG) && withinLimits("yield", rr.yieldG)) {
+      dose = rr.doseG;
+      yieldG = rr.yieldG;
+      basis = `the roaster's recipe (${rr.doseG} g → ${rr.yieldG} g) on ${p.title}`;
+      if (rr.tempC && ["flat-pressure", "flow", "adaptive"].includes(p.style)) {
+        if (withinLimits("temp", rr.tempC)) temp = rr.tempC;
+        else basis += `, without its ${rr.tempC} °C, which is outside the range Crema loads`;
+      }
+    } else basis += `. The roaster's ${rr.doseG} g → ${rr.yieldG} g is outside the range Crema loads`;
   }
 
   if (["natural", "anaerobic", "experimental"].includes(bean.processKind ?? "") && p.style !== "low-contact") temp -= 0.5;
   if (bean.processKind === "decaf") temp -= 1.5;
   if (b.rest.status === "resting") temp -= 0.5;
 
+  // The small shifts above mustn't carry a temperature at the edge past it.
+  temp = Math.max(RECIPE_LIMITS.temp.min, Math.min(RECIPE_LIMITS.temp.max, temp));
   return { doseG: dose, yieldG, tempC: Math.round(temp * 2) / 2, timeS: p.recipe.timeS, basis };
 }
 

@@ -143,8 +143,7 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
     await page.waitForFunction(() => S.snap?.state?.state === "espresso", null, { timeout: 10000 }).catch(() => {});
     const started = { machine: (await wfGet()).profile.title, screen: await S(() => S.next.profileTitle) };
     check(started.machine === started.screen, "starting espresso loads the screen's recipe if the machine has changed", JSON.stringify(started));
-    await S(() => stopMachine()); await page.waitForFunction(() => S.snap?.state?.state !== "espresso", null, { timeout: 10000 }).catch(() => {});
-    await page.waitForTimeout(600);
+    await S(() => stopMachine()); await page.waitForFunction(() => S.snap?.state?.state !== "espresso" && !shotSaving(), null, { timeout: 10000 }).catch(() => {});
     // A recipe with no bag recorded (what Streamline and Decaid's defaults leave) isn't
     // this coffee's: a reload keeps the coffee's own recipe instead of taking it.
     const own = await S(() => ({ title: S.current.recipe.profileTitle, dose: S.current.recipe.doseG }));
@@ -700,10 +699,10 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
       const prevLatest = (await (await fetch(`http://localhost:${MOCK}/api/v1/shots/latest`)).json()).id;
       let stale = 0;
       await page.route(/\/api\/v1\/shots\/latest/, async (r) => {
-        // Hold back the new shot for the first two reads after the shot ends.
+        // The simulator saves the shot 4 s after it ends: count the reads that come too early.
         const real = await (await fetch(`http://localhost:${MOCK}/api/v1/shots/latest`)).json();
-        if (real.id !== prevLatest && stale < 2) { stale++; return r.fulfill({ json: { id: prevLatest, timestamp: new Date(0).toISOString() } }); }
-        return r.continue();
+        if (real.id === prevLatest) stale++;
+        return r.fulfill({ json: real });
       });
       await S(() => startOp("espresso"));
       await page.waitForFunction(() => S.snap?.state?.state === "espresso", null, { timeout: 10000 }).catch(() => {});
@@ -712,7 +711,7 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
       await page.waitForSelector("#afterShot:not([hidden])", { timeout: 20000 }).catch(() => {});
       await page.waitForFunction((p) => S.lastShotId && S.lastShotId !== p, prevLatest, { timeout: 10000 }).catch(() => {});
       const newest = (await (await fetch(`http://localhost:${MOCK}/api/v1/shots/latest`)).json()).id;
-      check(stale === 2 && await S(() => S.lastShotId) === newest && newest !== prevLatest, `the after-shot panel waits for Decaid to save the shot and rates that one (${stale} stale reads)`);
+      check(stale > 2 && await S(() => S.lastShotId) === newest && newest !== prevLatest, `the after-shot panel waits for Decaid to save the shot and rates that one (${stale} stale reads)`);
       await page.unroute(/\/api\/v1\/shots\/latest/);
       // Never saved: the panel says the rating can't be attached yet.
       await page.route(/\/api\/v1\/shots\/latest/, (r) => r.fulfill({ json: { id: "never-the-new-one", timestamp: new Date(0).toISOString() } }));

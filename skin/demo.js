@@ -233,6 +233,7 @@ function makeDemoApi() {
       shots.push(shot);
       if (b) b.used += workflow.context.targetDoseWeight;
     }
+    if (sim.state === "espresso") emit("shotState", { state: "finished" }); // the demo saves at once
     sim.state = next; sim.substate = "idle";
     sim.scaleFlow = 0;
     sim.live = { p: 0, f: 0, tp: 0, tf: 0, t: 0 };
@@ -244,6 +245,7 @@ function makeDemoApi() {
     if (sim.water <= sim.refill) { sim.state = "needsWater"; snapshot(); return; }
     if (sim.timer) stop();
     sim.state = state; sim.samples = [];
+    if (state === "espresso") emit("shotState", { state: "pouring" });
     const target = Number(workflow.context.targetYield ?? 0);
     // The puck follows the loaded profile's steps.
     const cleaning = CE.isFlushX5(workflow.profile);
@@ -435,10 +437,13 @@ function makeDemoApi() {
     async library() {
       return demoProfiles.map((p) => ({ id: `demo:${p.title}`, title: p.title, author: p.author, notes: p.notes, steps: p.steps.length, targetWeight: Number(p.target_weight), tempC: Number(p.steps[0].temperature), manual: manualKind(p), profileShape: brewProfileShape(p), profile: clone(p), guide: D.catalog.find((g) => g.title === p.title) ?? null }));
     },
-    async apply(id, recipe, grinderSetting, batch = null) {
+    async apply(id, recipe, grinderSetting, batch = null, ready = () => true) {
       const b = id ? byBag(id, batch) : null;
       const profile = demoProfiles.find((p) => recipe.profileId ? `demo:${p.title}` === recipe.profileId : p.title === recipe.profileTitle);
       if (!profile) throw new Error("The profile is not installed");
+      const problem = CE.recipeProblem(recipe, { manualStop: true });
+      if (problem) throw new Error(problem);
+      if (!ready()) return "held";
       workflow = { profile: CE.withTemperature({ ...clone(profile), target_weight: recipe.yieldG }, recipe.tempC), context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile) ? 0 : CE.volumeStop(profile, recipe.yieldG), beanBatchId: b?.batch ?? null, coffeeName: b?.info.name.value ?? null, coffeeRoaster: b?.info.roaster.value ?? null, grinderSetting: grinderSetting ?? null }, tempC: recipe.tempC, applied: true };
       sim.group = recipe.tempC;
       await wait(250);
@@ -613,6 +618,7 @@ function makeDemoApi() {
     },
     subscribe(handlers) {
       listeners.push(handlers); snapshot();
+      handlers.shotState?.({ state: sim.state === "espresso" ? "pouring" : "idle" });
       handlers.devices?.(demoDevices());
       handlers.scale?.(sim.scaleConnected ? { connected: true, weight: Math.round((sim.scale - sim.scaleOffset) * 10) / 10, flow: sim.scaleFlow, batteryLevel: sim.battery } : { status: "disconnected" });
       return { close() { const i = listeners.indexOf(handlers); if (i >= 0) listeners.splice(i, 1); }, reopenMachine() {} };
