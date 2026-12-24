@@ -140,7 +140,7 @@ the selected increment when they suggest a grind change. Select
 In **Settings → Your setup**, use **Setup notes** for details that apply to every
 grinder, such as your water, usual basket, dose and brewing habits.
 
-Use **Choose grinder** to select a grinder. The notes box beside the selector
+Use **Choose grinder** to select a grinder. The notes box under the selector
 belongs to that grinder alone. Record a starting point or offset there, for
 example “Espresso around 12 (estimate), two steps coarser for longer shots.”
 Switch grinders to edit the other one. If you already put grinder numbers in
