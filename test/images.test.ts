@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -69,8 +69,40 @@ describe("fetchProductPhoto", () => {
     expect(await fetchProductPhoto([page])).toEqual({ status: "failed" });
     expect(warn.mock.calls).toEqual([
       ["Product image lookup failed", "roaster.coffee", "ECONNRESET"],
-      ["Image cache failed", "cdn.coffee", "UnexpectedStatusError"],
+      ["Image cache failed", "cdn.coffee", "HTTP 403"],
     ]);
+  });
+
+  it("tries the page's next picture when the first one can't be downloaded", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "crema-image-test-"));
+    vi.stubEnv("CREMA_IMAGES", dir);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const gone = "https://roaster.coffee/files/gone.jpg", good = "https://roaster.coffee/files/bag.jpg";
+    const html = `<meta property="og:image" content="${good.replace("https", "http")}"><meta property="og:image:secure_url" content="${good}">
+      <script type="application/ld+json">{"@type":"Product","image":["${gone}"]}</script>`;
+    const fetch = vi.spyOn(network, "safeFetch").mockImplementation(async (url) => {
+      if (url === page) return { status: 200, url, type: "text/html", body: Buffer.from(html) };
+      if (url === gone) return { status: 404, url, type: "text/html", body: Buffer.alloc(0) };
+      return { status: 200, url, type: "image/jpeg", body: Buffer.from("bag") };
+    });
+    try {
+      expect(await fetchProductPhoto([page])).toMatchObject({ status: "found", imageUrl: good });
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([page, gone, good]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("logs why the photo couldn't be saved", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "crema-image-test-"));
+    await writeFile(path.join(dir, "file"), "");
+    vi.stubEnv("CREMA_IMAGES", path.join(dir, "file", "images"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(network, "safeFetch").mockImplementation(async (url) => url === page
+      ? { status: 200, url, type: "text/html", body: Buffer.from(`<meta property="og:image" content="https://roaster.coffee/bag.jpg">`) }
+      : { status: 200, url, type: "image/jpeg", body: Buffer.from("bag") });
+    try {
+      expect(await fetchProductPhoto([page])).toEqual({ status: "failed" });
+      expect(warn.mock.calls).toEqual([["Image cache failed", "roaster.coffee", "ENOTDIR"]]);
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });
 

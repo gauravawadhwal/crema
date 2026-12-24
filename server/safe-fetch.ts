@@ -76,13 +76,18 @@ const RETRY_CODES = new Set(["ECONNRESET", "ECONNABORTED", "EPIPE", "ETIMEDOUT"]
 
 export const PAGE_ACCEPT = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8";
 
-/** A fetch failure may contain a signed URL or other details in its message. */
+/**
+ * A fetch failure may contain a signed URL or other details in its message, so only the
+ * host and a reason are logged: the HTTP status, the system's error code or the error class.
+ */
 export function warnFetchFailure(operation: string, url: string, error: unknown) {
   let host = "unknown host";
   try { host = new URL(url).hostname || host; } catch { /* malformed URL */ }
-  const kind = error instanceof Error ? error.constructor.name : "Error";
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  console.warn(operation, host, code && RETRY_CODES.has(code) ? code : kind);
+  const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
+  const reason = typeof status === "number" ? `HTTP ${status}` :
+    typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? code :
+    error instanceof Error ? error.constructor.name : "Error";
+  console.warn(operation, host, reason);
 }
 
 export type Resolver = (host: string) => Promise<{ address: string; family: number }[]>;
