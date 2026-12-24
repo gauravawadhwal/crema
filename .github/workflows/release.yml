@@ -1,6 +1,8 @@
-# Publishes the Decaid skin as a GitHub release asset when a version tag is pushed:
+# Publishes the Decaid skin as a GitHub release asset, and the server as a container image,
+# when a version tag is pushed:
 #   git tag v0.1.0 && git push origin v0.1.0
 # On the tablet: Decaid → Launcher → Skins → ⚙ → Install skin → GitHub Release → <owner>/<repo>.
+# On the server: docker compose pull && docker compose up -d
 # The CI checks run first on the tagged commit; if any fails, nothing is published.
 name: Release
 
@@ -9,29 +11,97 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify:
     uses: ./.github/workflows/ci.yml
 
-  skin:
-    needs: verify
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.tag.outputs.number }}
+    steps:
+      - name: Tag is a version
+        id: tag
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$GITHUB_REF_NAME isn't a version tag like v0.1.0"; exit 1; }
+          echo "number=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  # Each processor type is built and tested on its own kind of machine, so nothing is
+  # emulated, and what was tested is what gets pushed.
+  image:
+    needs: [verify, version]
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Tag is a version
-        run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$GITHUB_REF_NAME isn't a version tag like v0.1.0"; exit 1; }
+          cache: npm
+      - run: npm ci
       - name: Set version from tag
-        run: npm pkg set version="${GITHUB_REF_NAME#v}"
+        run: npm pkg set version="$VERSION"
+      - name: Build and check the image
+        run: node scripts/docker-smoke.mjs
+      - name: Push it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION-${{ matrix.arch }}"
+          docker tag crema-smoke "$image"
+          docker push "$image"
+
+  skin:
+    needs: [version, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Set version from tag
+        run: npm pkg set version="$VERSION"
       - run: node scripts/package-skin.mjs
       - name: Check the ZIP that will be published
-        run: node scripts/check-skin-zip.mjs "${GITHUB_REF_NAME#v}"
+        run: node scripts/check-skin-zip.mjs "$VERSION"
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/crema-skin.zip --title "Crema $GITHUB_REF_NAME" --generate-notes
+
+  # Servers follow these tags, so they move only once the release is out.
+  image-tags:
+    needs: [version, skin]
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.number }}
+    steps:
+      - name: Point the version, and latest, at both processor types
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=(-t "$image:$VERSION")
+          [[ "$VERSION" == *-* ]] || tags+=(-t "$image:latest")
+          docker buildx imagetools create "${tags[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          docker buildx imagetools inspect "$image:$VERSION"

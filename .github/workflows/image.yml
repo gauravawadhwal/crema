@@ -1,0 +1,30 @@
+# Builds the server image on ARM (many NASes and every Raspberry Pi) when a pull request
+# changes how it's built. CI's docker job covers Intel/AMD on every pull request. Nothing is
+# published from here; release.yml does that.
+name: Image on ARM
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker/**"
+      - "package-lock.json"
+      - "scripts/docker-smoke.mjs"
+      - ".github/workflows/image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/docker-smoke.mjs --clis

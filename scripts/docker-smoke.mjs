@@ -5,6 +5,7 @@
 //
 //   node scripts/docker-smoke.mjs            # build, then test
 //   node scripts/docker-smoke.mjs --no-build # test an image already built as crema-smoke
+//   node scripts/docker-smoke.mjs --clis     # also fetch the Claude and Codex CLIs, and start them
 import { spawn, spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -39,7 +40,9 @@ await new Promise((resolve, reject) => {
   mock.stdout.on("data", (d) => { if (String(d).includes("mock-decaid on")) { clearTimeout(t); resolve(); } });
 });
 
+const CLIS = process.argv.includes("--clis");
 const run = docker(["run", "-d", "--name", NAME, "-p", `${PORT}:8787`, "--add-host=host.docker.internal:host-gateway",
+  ...(CLIS ? ["-e", "AI_CLIS=@anthropic-ai/claude-code @openai/codex"] : []),
   "-e", "LLM_PROVIDERS=mock", "-e", `DECAID_URL=http://host.docker.internal:${MOCK}`, IMAGE]);
 if (run.status !== 0) { console.error(run.stderr); process.exit(1); }
 
@@ -66,6 +69,19 @@ if (up) {
   const who = docker(["exec", NAME, "sh", "-c", "id -u && mkdir -p /data/images && touch /data/images/.write-test && echo writable"]);
   const [uid, ok] = who.stdout.trim().split("\n");
   check(uid !== "0" && ok === "writable", `runs as a non-root user (uid ${uid}) with a writable /data`, who.stderr);
+  // The image is public: only the code goes in, and settings arrive when it starts.
+  const files = docker(["run", "--rm", IMAGE, "ls", "-A", "/app", "/home/node/.codex"]).stdout.split(/\s+/).filter(Boolean).sort().join(" ");
+  check(files === "/app: /home/node/.codex: docker node_modules package-lock.json package.json server skin", "the image holds only Crema's code", files);
+  if (CLIS) {
+    const versions = () => docker(["exec", NAME, "sh", "-c", "claude --version && codex --version"]);
+    let v = versions();
+    for (let i = 0; i < 100 && v.status !== 0; i++) { await sleep(3000); v = versions(); }
+    const logs = () => { const l = docker(["logs", NAME]); return l.stdout + l.stderr; };
+    check(v.status === 0, `fetches the AI CLIs by itself (${v.stdout.trim().replace(/\n/g, ", ")})`, `${v.stderr} ${logs().slice(-600)}`);
+    docker(["restart", NAME]);
+    for (let i = 0; i < 60 && (logs().match(/AI tools ready/g) ?? []).length < 2; i++) await sleep(500);
+    check((logs().match(/Fetching the AI tools/g) ?? []).length === 1 && versions().status === 0, "a restart keeps them instead of fetching again", logs().slice(-600));
+  }
 }
 
 cleanup();
