@@ -1,0 +1,89 @@
+name: TestFlight
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  start:
+    if: >-
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == 1 &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: testflight
+    timeout-minutes: 5
+    steps:
+      - name: Start TestFlight on Xcode Cloud
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { sign } from 'node:crypto';
+
+          const { KEY_ID, ISSUER_ID, PRIVATE_KEY } = process.env;
+          if (!KEY_ID || !ISSUER_ID || !PRIVATE_KEY) throw Error('Missing App Store Connect credentials');
+          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+          const now = Math.floor(Date.now() / 1000);
+          const header = encode({ alg: 'ES256', kid: KEY_ID, typ: 'JWT' });
+          const claims = encode({ iss: ISSUER_ID, iat: now, exp: now + 300, aud: 'appstoreconnect-v1' });
+          const input = header + '.' + claims;
+          const signature = sign('sha256', Buffer.from(input), {
+            key: PRIVATE_KEY, dsaEncoding: 'ieee-p1363'
+          });
+          const token = input + '.' + signature.toString('base64url');
+
+          const origin = 'https://api.appstoreconnect.apple.com';
+          const setup = 'Configure the TestFlight workflow in Xcode Cloud first. See ios/README.md.';
+          async function request(path, body) {
+            const url = new URL(path, origin);
+            if (url.origin !== origin) throw Error('Unexpected App Store Connect pagination URL');
+            const response = await fetch(url, {
+              method: body ? 'POST' : 'GET',
+              redirect: 'error',
+              headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+              body: JSON.stringify(body)
+            });
+            if (!response.ok) {
+              if (response.status === 404 && url.pathname.endsWith('/ciProduct')) throw Error(setup);
+              throw Error('App Store Connect ' + url.pathname + ' returned HTTP ' + response.status);
+            }
+            return response.json();
+          }
+
+          async function find(path, matches) {
+            while (path) {
+              const page = await request(path);
+              const match = page.data.find(matches);
+              if (match) return match;
+              path = page.links?.next;
+            }
+          }
+
+          const [app] = (await request('/v1/apps?filter[bundleId]=com.glabs.Crema')).data;
+          if (!app) throw Error('Cannot find Crema Brew (com.glabs.Crema) in App Store Connect');
+          const { data: product } = await request('/v1/apps/' + app.id + '/ciProduct');
+          if (!product) throw Error(setup);
+          const workflow = await find('/v1/ciProducts/' + product.id + '/workflows',
+            w => w.attributes.name === 'TestFlight');
+          if (!workflow) throw Error(setup);
+          if (!workflow.attributes.isEnabled) throw Error('Enable TestFlight in Xcode Cloud');
+          const { data: repo } = await request('/v1/ciWorkflows/' + workflow.id + '/repository');
+          const main = await find('/v1/scmRepositories/' + repo.id + '/gitReferences',
+            ref => ref.attributes.kind === 'BRANCH' && ref.attributes.name === 'main' && !ref.attributes.isDeleted);
+          if (!main) throw Error('Xcode Cloud cannot find the main branch');
+          const { data: run } = await request('/v1/ciBuildRuns', {
+            data: {
+              type: 'ciBuildRuns',
+              relationships: {
+                workflow: { data: { type: 'ciWorkflows', id: workflow.id } },
+                sourceBranchOrTag: { data: { type: 'scmGitReferences', id: main.id } }
+              }
+            }
+          });
+          console.log('Started Xcode Cloud build ' + run.id + ' on main. Follow it in App Store Connect.');
+          NODE

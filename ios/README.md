@@ -15,7 +15,40 @@ A small native app around the phone web app. It opens the same page you use in S
 Everything else is the web app itself, so features land once. The app doesn't change who can
 reach your machine: it uses the same home network or tailnet as Safari.
 
-## Build and install
+## TestFlight
+
+From GitHub on a phone or computer, choose **Actions → TestFlight → Run workflow** on
+`main`. Only the repository owner can start it. Start a fresh run to retry. GitHub
+confirms the request, then **App Store Connect → Crema Brew → Xcode Cloud** shows
+build and distribution progress. Install **Crema** from TestFlight. Each build
+[expires after 90 days](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
+
+### One-time setup for the owner
+
+1. Follow the local setup below with your paid team and `CREMA_BUNDLE_ID = com.glabs.Crema`.
+   After generating the project, open **`ios/Crema.xcworkspace`** for Xcode Cloud.
+   This [stable workspace](https://developer.apple.com/documentation/xcode/setting-up-your-project-to-use-xcode-cloud)
+   stays in Git. The [post-clone script](ci_scripts/ci_post_clone.sh) uses
+   `CI_TEAM_ID` and regenerates the ignored project and shared Crema scheme before the build.
+2. In Xcode's Report navigator, set up Xcode Cloud for **Crema** and authorize the
+   Crema GitHub repository. Select **Crema Brew** in App Store Connect. Confirm the
+   workspace path, scheme, bundle ID and automatic signing. Name the workflow
+   exactly **TestFlight**.
+3. Replace default start conditions with **Manual Start** for branch `main` and
+   **Tag Changes** for tags beginning with `ios-v`. Only tag reviewed commits
+   from `main`. Xcode Cloud handles these tags directly. Keep `v*` for tablet releases.
+4. Add an **Archive** action for iOS, Release, with TestFlight distribution.
+   Create an internal TestFlight group, add yourself and select it in the
+   **TestFlight Internal Testing** post-action. Enable the workflow.
+   Xcode Cloud [numbers builds](https://developer.apple.com/documentation/xcode/setting-the-next-build-number-for-xcode-cloud-builds/)
+   across both triggers.
+5. Keep the owner as the only GitHub writer and admin and restrict Xcode Cloud
+   build access to the owner. The GitHub `testflight` environment holds
+   `ASC_KEY_ID`, `ASC_ISSUER_ID` and the multiline `ASC_PRIVATE_KEY`. No reviewer
+   is configured. Protect every allowed ref, including `main`, `v*` and `ios-v*`.
+   Pull request simulator tests use no Apple credentials.
+
+## Build and install locally
 
 You need a Mac with Xcode 16 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
 (`brew install xcodegen`).
