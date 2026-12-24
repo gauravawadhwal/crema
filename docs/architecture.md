@@ -77,6 +77,9 @@ general notes apply. The skin and server trim each note and cap it at
 are empty. Otherwise the model receives JSON-quoted data and instructions to
 hedge estimates and ground grind numbers in notes, the preset or past shots.
 Rules ranking, shot review and Ask Crema ignore both fields.
+A saved AI recipe records the selected grinder as `recipe.grinderId`. While a
+different grinder is selected, the skin hides its grind hint and dial-in text and
+leaves them out of dial-in requests; the stored recipe is unchanged.
 
 Coffee association is optional. The local `current` choice distinguishes an
 intentional No bag selection from an empty/loading shelf; `baglessRecipe` remembers

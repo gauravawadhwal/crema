@@ -298,6 +298,10 @@ function infoFromDecaidBean(b, batch) {
 function cleanNote(value) {
   return typeof value === "string" ? value.trim().slice(0, E.SETUP_NOTES_LIMIT) : "";
 }
+// A saved AI recipe's grind hint and dial-in text belong to the grinder it was made for.
+function recipeForGrinder(recipe, grinderId) {
+  return recipe?.grinderId && recipe.grinderId !== grinderId ? { ...recipe, grindHint: "", dialIn: "" } : recipe;
+}
 function makeLiveApi(conn) {
   // conn: { decaid: REST base ("/decaid" via the Crema server's proxy, or "http://host:8080"),
   //         decaidWs: "ws://host:8080", crema: Crema server base ("" same origin, "http://…", or null),
@@ -357,10 +361,9 @@ function makeLiveApi(conn) {
 
   let settings = { ...E.DEFAULT_SETTINGS };
   // Read the shared selection at request time. Never send the whole notes map.
-  const aiSetup = async ({ setupNotes, grinderNotes }) => {
+  const selectedGrinder = async () => E.resolveGrinder(await kvGet("settings", {}).catch(() => null));
+  const aiSetup = ({ setupNotes, grinderNotes }, { id, name, start, step, finer }) => {
     const general = cleanNote(setupNotes);
-    if (!general && !grinderNotes) return {};
-    const { id, name, start, step, finer } = E.resolveGrinder(await kvGet("settings", {}).catch(() => null));
     const notes = id && cleanNote(grinderNotes?.[id]);
     return {
       ...(general ? { setupNotes: general } : {}),
@@ -716,8 +719,10 @@ function makeLiveApi(conn) {
       let out = null, aiFailed = false;
       if (!opts.rulesOnly && aiOn()) {
         try {
-          const preferences = { ...prefs, ...await aiSetup({ setupNotes, grinderNotes }) };
+          const grinder = await selectedGrinder();
+          const preferences = { ...prefs, ...aiSetup({ setupNotes, grinderNotes }, grinder) };
           out = await cremaCall(() => post(C("/api/recommend"), { bean: info, profileTitles: titles, history, preferences }, { timeoutMs: AI_WAIT.recommend }));
+          if (grinder.id && out.recipe && !out.source.startsWith("rules")) out.recipe.grinderId = grinder.id;
         } catch { aiFailed = true; }
       }
       if (!out) {
@@ -862,7 +867,8 @@ function makeLiveApi(conn) {
       await api.annotate(shotId, { ...(fb.enjoyment != null ? { enjoyment: fb.enjoyment } : {}), ...(fb.notes != null ? { espressoNotes: fb.notes } : {}), extras: { crema: { sourBitter: fb.sourBitter, body: fb.body } } });
       const [{ info, batch }, rec] = await Promise.all([coffee(beanId, batchId), recordOf(beanId)]);
       const shot = E.toPastShot(full);
-      const fallback = rec?.recipe ?? E.rulesRecipe({ bean: info });
+      const grinder = await selectedGrinder();
+      const fallback = recipeForGrinder(rec?.recipe, grinder.id) ?? E.rulesRecipe({ bean: info });
       const recordedProfile = full.workflow?.profile;
       const sameProfile = recordedProfile?.title === fallback.profileTitle;
       const recipe = recordedProfile ? {
@@ -874,7 +880,7 @@ function makeLiveApi(conn) {
       } : fallback;
       if (aiOn()) {
         try {
-          const [history, setup] = await Promise.all([batchShots(batch?.id, 10).then((shots) => shots.map(E.toPastShot)), api.prefs.get().then(aiSetup).catch(() => ({}))]);
+          const [history, setup] = await Promise.all([batchShots(batch?.id, 10).then((shots) => shots.map(E.toPastShot)), api.prefs.get().then((prefs) => aiSetup(prefs, grinder)).catch(() => ({}))]);
           const { advice, source } = await cremaCall(() => post(C("/api/dialin"), { bean: info, recipe, shot, feedback: fb, history, ...setup }, { timeoutMs: AI_WAIT.dialin }));
           return { advice, source: source || "ai" };
         } catch {}
@@ -1714,6 +1720,7 @@ function applyAppSettings(settings) {
     renderNextShot();
     renderControls();
   }
+  if (before.id !== after.id && !$("#view-profiles").hidden) void renderProfiles();
   for (const [selector, shot] of [["#reviewBox", S.afterShot?.shot], ["#detailReview", S.shots.find((s) => s.id === S.selShot)]]) {
     const box = $(selector);
     if (box && shot?.review) {
@@ -1748,7 +1755,7 @@ function renderNextShot() {
     $("#noBagBrew").onclick = () => selectBean(NO_BAG);
     return;
   }
-  const r = b?.recipe, i = b?.info, rest = b ? restOf(i) : null;
+  const r = recipeForGrinder(b?.recipe, grindSettings().id), i = b?.info, rest = b ? restOf(i) : null;
   const ratio = n?.yieldG > 0 && n?.doseG > 0 ? (n.yieldG / n.doseG).toFixed(1) : null;
   const lowerIsFiner = grindSettings().finer === "lower";
   el.innerHTML = `
@@ -1761,7 +1768,7 @@ function renderNextShot() {
     <div class="recipe-tiles">${Object.entries(RECIPE_FIELDS).map(([key, f]) => `<button type="button" class="recipe-tile" data-value="${key}"><span class="label">${f.label}</span><span class="num">${key === "yield" && n.yieldG === 0 ? "Off" : fmtC(n[f.field])}<small>${key === "yield" && n.yieldG === 0 ? "" : f.unit}</small></span><span class="muted">${key === "dose" ? `${fmtC(S.prefs.basketDoseG ?? n.doseG)} g basket` : key === "yield" ? ratio ? `1:${ratio}` : "Manual stop" : "all steps"}</span></button>`).join("")}</div>
     <div class="field-row"><span class="label">Grind</span><div class="stepper"><button type="button" data-step="grind:-1" aria-label="${lowerIsFiner ? "Finer" : "Coarser"}">−</button><input id="grindInput" inputmode="decimal" value="${esc(n.grind)}" placeholder="setting" aria-label="Grinder setting"><button type="button" data-step="grind:1" aria-label="${lowerIsFiner ? "Coarser" : "Finer"}">+</button></div></div>
     <div class="row"><button class="btn ${S.loaded ? "" : "primary"} grow" id="loadBtn">${S.heldLoad ? "Loads after this shot" : S.loaded ? "Loaded ✓" : "Load onto machine"}</button><button class="btn ghost" id="resetRecipe">Reset</button></div>
-    ${r && !n.direct && !n.manual ? `<details><summary>Why this profile and how to dial it in</summary><div class="stack" style="gap:8px"><ul class="why">${(r.rationale || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${r.dialIn ? `<div class="advice small">${esc(r.dialIn)}</div>` : ""}<div class="muted small">Target ${r.targetTimeS?.join("–") ?? "–"} s · ${esc(r.grindHint || "")}</div></div></details>` : ""}
+    ${r && !n.direct && !n.manual ? `<details><summary>Why this profile and how to dial it in</summary><div class="stack" style="gap:8px"><ul class="why">${(r.rationale || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${r.dialIn ? `<div class="advice small">${esc(r.dialIn)}</div>` : ""}<div class="muted small">Target ${r.targetTimeS?.join("–") ?? "–"} s${r.grindHint ? ` · ${esc(r.grindHint)}` : ""}</div></div></details>` : ""}
     ` : `<p class="muted">${S.noBag ? "Choose an installed profile. No bag or recommendation needed." : b.recipeSource === "none" ? "There is no recommendation for this coffee. Choose an installed profile." : "Working out a recipe…"}</p><a class="btn primary" href="#profiles">Choose a profile</a>`}`;
   $("#coffeeChoice").onclick = coffeePicker;
   if ($("#prevBean")) {
@@ -3841,10 +3848,11 @@ async function renderProfiles() {
       if (S.current !== b) return;
       const top = cands[0]?.score || 1;
       const chosen = b.recipe?.profileTitle;
+      const dialInText = recipeForGrinder(b.recipe, grindSettings().id)?.dialIn;
       rec.innerHTML = `${waiting}${b.recipe ? `<div class="panel stack"><div class="row between"><span class="label">Recommended</span><span class="muted small">${esc(b.recipeSource ? pickLabel(b.recipeSource) : "")}</span></div>
           <div class="row between"><h2>${esc(chosen)}</h2><span class="num">${fmt1(b.recipe.doseG)} g → ${fmt1(b.recipe.yieldG)} g · ${fmt1(b.recipe.tempC)} °C · ${b.recipe.targetTimeS?.join("–")} s</span></div>
           <ul class="why">${(b.recipe.rationale || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
-          ${b.recipe.dialIn ? `<div class="advice small"><div class="label">Dial-in</div>${esc(b.recipe.dialIn)}</div>` : ""}
+          ${dialInText ? `<div class="advice small"><div class="label">Dial-in</div>${esc(dialInText)}</div>` : ""}
           <div class="row"><button class="btn primary" data-use="${esc(chosen)}" data-rec="1">Use this</button><button class="btn" id="askAgain">Ask the AI again</button></div></div>` : ""}
         <div class="row between"><span class="label">Ranked by the rules</span><span class="muted small">The AI chooses among the top candidates</span></div>
         <div class="cands">${cands.slice(0, 6).map((c, i) => c.title === chosen ? `<div class="cand shown-above"><div class="row between"><h3 class="clamp2">${esc(c.title)}</h3><span class="muted small"><span class="num">#${i + 1}</span> · Shown above</span></div></div>` : `<div class="cand">

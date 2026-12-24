@@ -154,6 +154,8 @@ selected grinder's notes. If either box has text, your AI provider also gets the
 selected grinder's name, starting setting, step and finer direction. With no
 grinder selected, only general notes go along. Clear both boxes to omit this
 context. Shot reviews, Ask Crema and the built-in rules ignore the notes.
+A saved AI recipe's grind hint and dial-in text show only while the grinder it was
+made for is selected. Switch back to see them again, or ask the AI again.
 Update both the skin and server to use grinder notes.
 
 ### Brewing without a bag

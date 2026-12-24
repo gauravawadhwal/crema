@@ -1280,6 +1280,21 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
             !("grinderNotes" in body) && !JSON.stringify(body).includes(other), "only the selected grinder's notes and scale accompany setup notes for " + id);
         }
       }
+      const made = await S(async () => (S.current.recipe = (await S.api.shelf()).find((b) => b.key === S.current.key).recipe));
+      const brewSays = async () => {
+        await S(() => { location.hash = "#brew"; }); await page.waitForSelector("#view-brew:visible");
+        const text = await S(() => { renderNextShot(); return document.querySelector("#nextShot details")?.textContent ?? ""; });
+        await S(() => { location.hash = "#settings"; }); await page.waitForSelector("#pNotes");
+        return text;
+      };
+      await choose("niche-zero", first);
+      await dialIn();
+      const elsewhere = await brewSays(), asked = sent["/api/dialin"].recipe;
+      check(made.grinderId === "lagom-p80" && elsewhere && !elsewhere.includes(made.grindHint) && !elsewhere.includes(made.dialIn) && asked.grindHint === "" && asked.dialIn === "",
+        "another grinder doesn't get the saved AI grind hint or dial-in text", elsewhere);
+      await choose("lagom-p80", second);
+      const back = await brewSays();
+      check(back.includes(made.grindHint) && back.includes(made.dialIn), "they show again with the grinder they were made for", back);
       await saveGrinder("");
       const remaining = (await prefsKv()).grinderNotes;
       check(remaining["niche-zero"] === first && !("lagom-p80" in remaining), "clearing one grinder keeps the other's notes");
