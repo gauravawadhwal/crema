@@ -9189,7 +9189,7 @@ function applyAppSettings(settings) {
     if (before.id !== after.id || (after.id && before.start !== after.start && S.next.grind === String(before.start) && S.next.grind !== dial)) {
       S.next.grind = dial;
       if (S.reviewEdit?.key === "grind") S.reviewEdit = null;
-      recipeEdited({ byUser: false });
+      recipeEdited();
     }
   }
   if (!$("#view-brew").hidden) {
@@ -9292,10 +9292,7 @@ function recipeValue(key, value, recipe = S.next) {
   const f = recipeField(key, recipe);
   return clamp(round(value, f.step), f.min, f.max);
 }
-// The recipe the user has changed by hand. Opening Crema reads the shelf, the ×5 flush and
-// the machine in turn, and an edit made before the last of those is still a decision.
-let editedNext = null;
-function recipeEdited({ byUser = true } = {}) { if (byUser) editedNext = S.next; S.loaded = false; saveBrewChoice(); }
+function recipeEdited() { S.loaded = false; saveBrewChoice(); }
 function step(spec, render = true) {
   const [key, dir] = spec.split(":"), d = Number(dir), n = S.next;
   if (RECIPE_FIELDS[key]) n[RECIPE_FIELDS[key].field] = recipeValue(key, n[RECIPE_FIELDS[key].field] + d * RECIPE_FIELDS[key].step);
@@ -9484,16 +9481,19 @@ async function loadNow(silent, queued) {
 // undo that write. Approach from Streamline's workflow-watch.js, reimplemented here.
 let wfWrites = 0, wfReading = null;
 // near, sameGrind and recipeMatches live in server/control/workflow.ts (E.recipeMatches).
-function reconcileWorkflow({ adopt = true, boot = false } = {}) {
+// `choice` is the recipe the panel was filled with. Opening Crema checks for a ×5 flush
+// before it gets here, and an edit, a profile picked or a shot brewed again meanwhile is a
+// decision, so the boot callers pass what selectBean set rather than what's there by now.
+function reconcileWorkflow({ adopt = true, boot = false, choice = JSON.stringify(S.next) } = {}) {
   if (!S.api?.machine.recipe || shotRunning() || unlinked()) return Promise.resolve(null);
   // While the ×5 flush is loaded the workflow isn't a recipe; it is read once that's back.
-  if (S.flushX5) { if (boot) flushX5Boot = JSON.stringify(S.next); return Promise.resolve(null); }
+  if (S.flushX5) { if (boot) flushX5Boot = choice; return Promise.resolve(null); }
   if (wfReading) return wfReading;
-  const writesBefore = wfWrites, choiceBefore = JSON.stringify(S.next);
+  const writesBefore = wfWrites;
   const timeout = new Promise((_, no) => setTimeout(() => no(new Error("timed out")), 4000));
   wfReading = Promise.race([S.api.machine.recipe(), timeout]).then(async (m) => {
     if (writesBefore !== wfWrites || !m || !S.next) return null;
-    const outcome = E.reconcileOutcome({ machine: m, next: S.next, noBag: S.noBag, currentBatch: S.current?.batch, loaded: S.loaded, adopt, boot, editedDuringRead: (boot && editedNext === S.next) || choiceBefore !== JSON.stringify(S.next) });
+    const outcome = E.reconcileOutcome({ machine: m, next: S.next, noBag: S.noBag, currentBatch: S.current?.batch, loaded: S.loaded, adopt, boot, editedDuringRead: choice !== JSON.stringify(S.next) });
     if (outcome.kind === "same") {
       if (outcome.markLoaded) { S.loaded = true; renderNextShot(); }
       return "same";
@@ -9532,7 +9532,7 @@ async function selectBean(key, opts = {}) {
     S.next = local.get("baglessRecipe", null); S.loaded = false; S.ghost = null;
     if (S.next && (!S.next.grind || (S.next.grinderId ?? null) !== grindSettings().id)) S.next.grind = savedGrind(null);
     if (S.next) delete S.next.grinderId;
-    renderNextShot(); renderLive(); renderControls(); return;
+    renderNextShot(); renderLive(); renderControls(); return JSON.stringify(S.next);
   }
   S.noBag = false;
   S.current = S.shelf.find((b) => b.key === key) || S.shelf.find((b) => b.id === key) || S.shelf[0] || null;
@@ -9567,9 +9567,11 @@ async function selectBean(key, opts = {}) {
   }
   if (S.noBag) return;
   setNextFromRecipe(S.current);
+  const choice = JSON.stringify(S.next);
   S.ghost = null;
   await loadGhost();
   renderNextShot(); renderLive(); renderControls();
+  return choice;
 }
 async function loadGhost() {
   const b = S.current;
@@ -11037,9 +11039,9 @@ async function retryShelf() {
   S.shelfLoaded = false; renderNextShot();
   await refreshShelf().then(() => (S.shelfError = null), (e) => { S.shelf = []; S.shelfError = e.message; });
   S.shelfLoaded = true;
-  await selectBean(local.get("current", null) || S.shelf[0]?.key, { quiet: true });
+  const choice = await selectBean(local.get("current", null) || S.shelf[0]?.key, { quiet: true });
   await syncFlushX5();
-  await reconcileWorkflow({ boot: true });
+  await reconcileWorkflow({ boot: true, choice });
 }
 
 /* ================= add coffee ================= */
@@ -12723,9 +12725,9 @@ async function boot() {
   // Start on the coffee the machine holds, if it's on the shelf, then take its recipe.
   const onMachine = await S.api.machine.recipe?.().catch(() => null);
   const machineBean = onMachine?.batchId && S.shelf.find((b) => b.batch === onMachine.batchId);
-  await selectBean(local.get("current", null) === NO_BAG ? NO_BAG : machineBean?.key || local.get("current", null) || S.shelf[0]?.key, { quiet: true });
+  const choice = await selectBean(local.get("current", null) === NO_BAG ? NO_BAG : machineBean?.key || local.get("current", null) || S.shelf[0]?.key, { quiet: true });
   await syncFlushX5();
-  await reconcileWorkflow({ boot: true });
+  await reconcileWorkflow({ boot: true, choice });
   const recheck = () => {
     if (document.visibilityState !== "visible") return;
     void syncShelf(true);
