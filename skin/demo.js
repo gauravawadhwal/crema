@@ -439,7 +439,7 @@ function makeDemoApi() {
       const b = id ? byBag(id, batch) : null;
       const profile = demoProfiles.find((p) => recipe.profileId ? `demo:${p.title}` === recipe.profileId : p.title === recipe.profileTitle);
       if (!profile) throw new Error("The profile is not installed");
-      workflow = { profile: CE.withTemperature({ ...clone(profile), target_weight: recipe.yieldG }, recipe.tempC), context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile) ? 0 : null, beanBatchId: b?.batch ?? null, coffeeName: b?.info.name.value ?? null, coffeeRoaster: b?.info.roaster.value ?? null, grinderSetting: grinderSetting ?? null }, tempC: recipe.tempC, applied: true };
+      workflow = { profile: CE.withTemperature({ ...clone(profile), target_weight: recipe.yieldG }, recipe.tempC), context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile) ? 0 : CE.volumeStop(profile, recipe.yieldG), beanBatchId: b?.batch ?? null, coffeeName: b?.info.name.value ?? null, coffeeRoaster: b?.info.roaster.value ?? null, grinderSetting: grinderSetting ?? null }, tempC: recipe.tempC, applied: true };
       sim.group = recipe.tempC;
       await wait(250);
       return clone(workflow);

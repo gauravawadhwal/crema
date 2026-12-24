@@ -753,7 +753,7 @@ function makeLiveApi(conn) {
       if (![recipe.doseG, recipe.yieldG, recipe.tempC].every((v) => typeof v === "number" && Number.isFinite(v)) || recipe.doseG <= 0 || recipe.yieldG < 0) throw new Error("Check the dose, yield and temperature");
       return put(D("/workflow"), {
         profile: E.withTemperature({ ...profile.profile, target_weight: recipe.yieldG }, recipe.tempC),
-        context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile.profile) ? 0 : null, beanBatchId: bean?.batch?.id ?? null, coffeeName: bean?.info.name.value ?? null, coffeeRoaster: bean?.info.roaster.value ?? null, grinderSetting: grinderSetting || null },
+        context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile.profile) ? 0 : E.volumeStop(profile.profile, recipe.yieldG), beanBatchId: bean?.batch?.id ?? null, coffeeName: bean?.info.name.value ?? null, coffeeRoaster: bean?.info.roaster.value ?? null, grinderSetting: grinderSetting || null },
       });
     },
 
@@ -1970,16 +1970,19 @@ async function loadNow(silent, queued) {
 // undo that write. Approach from Streamline's workflow-watch.js, reimplemented here.
 let wfWrites = 0, wfReading = null;
 // near, sameGrind and recipeMatches live in server/control/workflow.ts (E.recipeMatches).
-function reconcileWorkflow({ adopt = true, boot = false } = {}) {
+// `choice` is the recipe the panel was filled with. Opening Crema checks for a ×5 flush
+// before it gets here, and an edit, a profile picked or a shot brewed again meanwhile is a
+// decision, so the boot callers pass what selectBean set rather than what's there by now.
+function reconcileWorkflow({ adopt = true, boot = false, choice = JSON.stringify(S.next) } = {}) {
   if (!S.api?.machine.recipe || shotRunning() || unlinked()) return Promise.resolve(null);
   // While the ×5 flush is loaded the workflow isn't a recipe; it is read once that's back.
-  if (S.flushX5) { if (boot) flushX5Boot = JSON.stringify(S.next); return Promise.resolve(null); }
+  if (S.flushX5) { if (boot) flushX5Boot = choice; return Promise.resolve(null); }
   if (wfReading) return wfReading;
-  const writesBefore = wfWrites, choiceBefore = JSON.stringify(S.next);
+  const writesBefore = wfWrites;
   const timeout = new Promise((_, no) => setTimeout(() => no(new Error("timed out")), 4000));
   wfReading = Promise.race([S.api.machine.recipe(), timeout]).then(async (m) => {
     if (writesBefore !== wfWrites || !m || !S.next) return null;
-    const outcome = E.reconcileOutcome({ machine: m, next: S.next, noBag: S.noBag, currentBatch: S.current?.batch, loaded: S.loaded, adopt, boot, editedDuringRead: choiceBefore !== JSON.stringify(S.next) });
+    const outcome = E.reconcileOutcome({ machine: m, next: S.next, noBag: S.noBag, currentBatch: S.current?.batch, loaded: S.loaded, adopt, boot, editedDuringRead: choice !== JSON.stringify(S.next) });
     if (outcome.kind === "same") {
       if (outcome.markLoaded) { S.loaded = true; renderNextShot(); }
       return "same";
@@ -2018,7 +2021,7 @@ async function selectBean(key, opts = {}) {
     S.next = local.get("baglessRecipe", null); S.loaded = false; S.ghost = null;
     if (S.next && (!S.next.grind || (S.next.grinderId ?? null) !== grindSettings().id)) S.next.grind = savedGrind(null);
     if (S.next) delete S.next.grinderId;
-    renderNextShot(); renderLive(); renderControls(); return;
+    renderNextShot(); renderLive(); renderControls(); return JSON.stringify(S.next);
   }
   S.noBag = false;
   S.current = S.shelf.find((b) => b.key === key) || S.shelf.find((b) => b.id === key) || S.shelf[0] || null;
@@ -2053,9 +2056,11 @@ async function selectBean(key, opts = {}) {
   }
   if (S.noBag) return;
   setNextFromRecipe(S.current);
+  const choice = JSON.stringify(S.next);
   S.ghost = null;
   await loadGhost();
   renderNextShot(); renderLive(); renderControls();
+  return choice;
 }
 async function loadGhost() {
   const b = S.current;
@@ -3523,9 +3528,9 @@ async function retryShelf() {
   S.shelfLoaded = false; renderNextShot();
   await refreshShelf().then(() => (S.shelfError = null), (e) => { S.shelf = []; S.shelfError = e.message; });
   S.shelfLoaded = true;
-  await selectBean(local.get("current", null) || S.shelf[0]?.key, { quiet: true });
+  const choice = await selectBean(local.get("current", null) || S.shelf[0]?.key, { quiet: true });
   await syncFlushX5();
-  await reconcileWorkflow({ boot: true });
+  await reconcileWorkflow({ boot: true, choice });
 }
 
 /* ================= add coffee ================= */
@@ -3900,7 +3905,7 @@ function showProfile(key) {
     <div class="metrics">${[["Dose", fmt1(p.recipe.doseG), "g"], ["Yield", fmt1(p.recipe.yieldG), "g"], ["Temp", fmt1(p.recipe.tempC), "°C"], ["Time", p.recipe.timeS.join("–"), "s"]].map(([k, v, u]) => `<div><span class="label">${k}</span><span class="v">${v}<small class="muted"> ${u}</small></span></div>`).join("")}</div>
     ${profilePlanHtml(lp)}
     <div class="small"><b>Written for:</b> ${p.roasts.join(", ")} roasts · <b>Milk:</b> ${p.milk} · <b>Difficulty:</b> ${p.difficulty}${p.needsScale ? " · works best with a scale" : ""}${p.wantsFlatBurrs ? " · high-extraction flat burrs" : ""}</div>
-    <div class="advice small"><div class="label">Author's dial-in guidance</div>${esc(p.dialIn)}</div>
+    <div class="advice small"><div class="label">Dial-in guidance</div>${esc(p.dialIn)}</div>
     <div class="muted small">Source: ${esc(p.source)}</div>
     ${lp ? `<div class="row"><button class="btn" id="baglessProfile">Brew without a bag</button></div>` : ""}${S.current && usable ? `<div class="row"><button class="btn primary" id="useProfile">Use for ${esc(S.current.info.name.value)}</button></div>` : !usable ? `<p class="muted small">Not installed in Decaid. Install it there to use it.</p>` : ""}`);
   const bagless = $("#baglessProfile");
@@ -5209,9 +5214,9 @@ async function boot() {
   // Start on the coffee the machine holds, if it's on the shelf, then take its recipe.
   const onMachine = await S.api.machine.recipe?.().catch(() => null);
   const machineBean = onMachine?.batchId && S.shelf.find((b) => b.batch === onMachine.batchId);
-  await selectBean(local.get("current", null) === NO_BAG ? NO_BAG : machineBean?.key || local.get("current", null) || S.shelf[0]?.key, { quiet: true });
+  const choice = await selectBean(local.get("current", null) === NO_BAG ? NO_BAG : machineBean?.key || local.get("current", null) || S.shelf[0]?.key, { quiet: true });
   await syncFlushX5();
-  await reconcileWorkflow({ boot: true });
+  await reconcileWorkflow({ boot: true, choice });
   const recheck = () => {
     if (document.visibilityState !== "visible") return;
     void syncShelf(true);

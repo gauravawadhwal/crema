@@ -163,12 +163,14 @@ var CremaEngine = (() => {
     validGrinder: () => validGrinder,
     validateDecaidSetting: () => validateDecaidSetting,
     validateWeightFlowMultiplier: () => validateWeightFlowMultiplier,
+    volumeStop: () => volumeStop,
     waitingForRecipe: () => waitingForRecipe,
     withTemperature: () => withTemperature
   });
 
   // server/profiles/catalog.ts
   var DEFAULTS = "Author's notes in the profile file (Decaid default profiles)";
+  var REPORTS = "owners' reports";
   var CATALOG = [
     {
       title: "Adaptive v2",
@@ -185,8 +187,9 @@ var CremaEngine = (() => {
       wantsFlatBurrs: false,
       popularity: 5,
       character: "Balanced and sweet. Combines Londinium, Rao's blooming and Gagn\xE9's adaptive ideas.",
-      dialIn: "Aim for about 1.5 ml/s at the Pressurize step and roughly 4 g dripping during preinfusion. 15 g in, 33 g out in 32 s is typical for a medium roast.",
-      source: `${DEFAULTS}; Decent: the showroom's most-used profile`
+      dialIn: "Aim for an 8\u20139 bar peak that then eases down smoothly, with about 1.5 ml/s in the Pressurize step. Peaking under 7 bar and tasting sharp means grind finer; long, muted and bitter means coarser. About 4 g dripping before the ramp is a hint, not a target. 15 g in, 33 g out in 32 s is typical for a medium roast.",
+      dial: { signal: "peakPressure", range: [8, 9], first: "grind" },
+      source: `${DEFAULTS}; Decent: the showroom's most-used profile; ${REPORTS}`
     },
     {
       title: "Adaptive v3",
@@ -201,10 +204,11 @@ var CremaEngine = (() => {
       difficulty: "easy",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 3,
-      character: "The newer revision of Adaptive v2, with the same approach.",
-      dialIn: "Same targets as Adaptive v2: about 1.5 ml/s at Pressurize and about 4 g dripping in preinfusion.",
-      source: DEFAULTS
+      popularity: 4,
+      character: "The newer revision of Adaptive v2. Its ramp ends at 7.7 bar where v2's ends at 8.8, so it peaks a little lower.",
+      dialIn: "Dial it like Adaptive v2, but expect a peak nearer 8 bar. Under 7 bar and sharp means grind finer; long, muted and bitter means coarser. Treat about 4 g of drips before the ramp as a hint.",
+      dial: { signal: "peakPressure", range: [7.5, 8.5], first: "grind" },
+      source: `${DEFAULTS}; ${REPORTS}`
     },
     {
       title: "Best practice (light roast)",
@@ -222,6 +226,7 @@ var CremaEngine = (() => {
       popularity: 3,
       character: "Adaptive's approach, opened up for light roasts: longer, coarser and higher-flow.",
       dialIn: "Grind coarser than for medium roasts and aim for about 2.5 ml/s at peak pressure, with about 8 g dripping in preinfusion. 18 g in, 50 g out in 60 s is typical.",
+      dial: { signal: "dripWeight", range: [6, 10], beforeStep: 3, first: "grind" },
       source: DEFAULTS
     },
     {
@@ -235,11 +240,11 @@ var CremaEngine = (() => {
       processes: [],
       recipe: { doseG: 18, yieldG: 40, timeS: [30, 45], tempC: 92 },
       difficulty: "intermediate",
-      needsScale: false,
+      needsScale: true,
       wantsFlatBurrs: true,
       popularity: 3,
-      character: "A forgiving evolution of Rao's blooming shot that works across a wide range of grind settings.",
-      dialIn: "Best with large flat burrs and light roasts. For darker roasts, drop to 84\u201386 \xB0C.",
+      character: "Rises to 8.6 bar, then holds whatever flow your grind gives at that peak, so it forgives a grind that's slightly off. It has no bloom.",
+      dialIn: "Your grind sets the flow and the profile holds it, so faster shots can run longer. Best with large flat burrs and light roasts; for darker roasts, drop to 84\u201386 \xB0C. It has no stop weight of its own, so use a scale.",
       source: DEFAULTS
     },
     {
@@ -251,14 +256,15 @@ var CremaEngine = (() => {
       straight: "great",
       emphasises: ["clarity", "fruit", "florals", "acidity"],
       processes: ["washed", "natural", "anaerobic", "experimental"],
-      recipe: { doseG: 18, yieldG: 50, timeS: [45, 60], tempC: 95 },
+      recipe: { doseG: 18, yieldG: 50, timeS: [60, 70], tempC: 97.5 },
       difficulty: "advanced",
       needsScale: true,
       wantsFlatBurrs: false,
-      popularity: 3,
+      popularity: 4,
       character: "High extraction for complex, expensive light roasts.",
-      dialIn: "Track the dripping before the ramp: about 8 g (\xB12 g) tastes best. Adjust grind and dose to hit it.",
-      source: DEFAULTS
+      dialIn: "Track the dripping before the ramp: about 8 g (\xB12 g) tastes best. Adjust grind and dose to hit it. The second peak should reach about 6\u20139 bar: below about 5 it can taste muted. Hitting maximum pressure and tasting muted means grind coarser.",
+      dial: { signal: "dripWeight", range: [6, 10], beforeStep: 3, first: "grind" },
+      source: `${DEFAULTS}; ${REPORTS}`
     },
     {
       title: "Easy blooming - active pressure decline",
@@ -269,14 +275,15 @@ var CremaEngine = (() => {
       straight: "great",
       emphasises: ["clarity", "sweetness", "forgiving"],
       processes: [],
-      recipe: { doseG: 18, yieldG: 45, timeS: [35, 50], tempC: 88 },
+      recipe: { doseG: 18, yieldG: 45, timeS: [25, 45], tempC: 88 },
       difficulty: "easy",
       needsScale: false,
       wantsFlatBurrs: false,
       popularity: 3,
       character: "A forgiving blooming shot. The bloom ends itself when pressure falls from 4 to 2 bar, so it adapts to your grind.",
-      dialIn: "Coarser grinds give a shorter bloom and finer grinds a longer one, keeping puck resistance consistent. Dial with ratio.",
-      source: DEFAULTS
+      dialIn: "Coarser grinds give a shorter bloom and finer grinds a longer one, keeping puck resistance consistent. Once it runs in 25\u201345 s, dial with ratio: longer if sour, shorter if bitter. It usually wants a finer grind than Default.",
+      dial: { signal: "time", first: "yield" },
+      source: `${DEFAULTS}; ${REPORTS}`
     },
     {
       title: "Rao Allong\xE9",
@@ -293,8 +300,8 @@ var CremaEngine = (() => {
       wantsFlatBurrs: false,
       popularity: 4,
       character: 'A long espresso for light roasts. The author calls it "the biggest fruit bomb of any brewing method" (about 24% extraction).',
-      dialIn: "5:1 ratio, 35\u201340 s, coarse espresso grind. Make 0.5 g dose changes to reach an 8\u20139 bar peak; small grind changes swing pressure a lot.",
-      source: `${DEFAULTS}; Decent: one of the profiles successful users favour`
+      dialIn: "5:1 ratio, 35\u201340 s, coarse espresso grind. On most grinders aim for an 8\u20139 bar peak, using 0.5 g dose changes because small grind changes swing pressure a lot. Large, uniform flat burrs run at much lower pressure: that's fine, and 85\u201388 \xB0C suits them. Bitter or muddy means coarser, thin or sour means finer.",
+      source: `${DEFAULTS}; Decent: one of the profiles successful users favour, and the easiest of its light-roast picks to dial in; ${REPORTS}`
     },
     {
       title: "Blooming Allong\xE9",
@@ -316,21 +323,22 @@ var CremaEngine = (() => {
     },
     {
       title: "Extractamundo Dos!",
-      author: "Decent",
+      author: "Joe D.",
       style: "low-contact",
       roasts: ["light", "medium-light", "medium"],
       milk: "ok",
       straight: "great",
       emphasises: ["clarity", "sweetness", "fruit"],
       processes: [],
-      recipe: { doseG: 18, yieldG: 40, timeS: [25, 35], tempC: 83.5 },
+      recipe: { doseG: 18, yieldG: 40, timeS: [15, 35], tempC: 83.5 },
       difficulty: "intermediate",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 4,
+      popularity: 5,
       character: "A low-contact shot with declining temperature: sweet and clean, with high extraction.",
-      dialIn: "Decent ranks it second for light roasts. Keep its low, declining temperature, and nudge only the starting temperature by roast.",
-      source: "Decent blog: 5 espresso profiles for light roasts; Decent: one of the profiles successful users favour"
+      dialIn: "Judge the flow, not the clock: grind until the shot ends at about 3\u20133.8 ml/s, then set the taste with yield, longer if sour and shorter if bitter. Staying under 6 bar is normal. If flow or pressure oscillates, grind finer. Keep its low, declining temperature.",
+      dial: { signal: "endFlow", range: [3, 3.8], first: "yield" },
+      source: `${DEFAULTS}; Decent: second of its five picks for light roasts; ${REPORTS}`
     },
     {
       title: "TurboBloom",
@@ -345,9 +353,10 @@ var CremaEngine = (() => {
       difficulty: "intermediate",
       needsScale: true,
       wantsFlatBurrs: true,
-      popularity: 3,
+      popularity: 2,
       character: "A bloom followed by a fast, high-flow extraction. A temperature drop cuts harshness.",
       dialIn: "For high-extraction grinders: grind until the shot ends at 3\u20134.5 ml/s, then dial with ratio.",
+      dial: { signal: "endFlow", range: [3, 4.5], first: "yield" },
       source: DEFAULTS
     },
     {
@@ -366,6 +375,7 @@ var CremaEngine = (() => {
       popularity: 2,
       character: "A non-blooming turbo shot: coarse, fast and clean.",
       dialIn: "For high-extraction grinders: grind until the shot ends at 3\u20134.5 ml/s, then dial with ratio.",
+      dial: { signal: "endFlow", range: [3, 4.5], first: "yield" },
       source: DEFAULTS
     },
     {
@@ -383,8 +393,10 @@ var CremaEngine = (() => {
       wantsFlatBurrs: false,
       popularity: 5,
       character: "A simple profiling system whose shot advances on dripped weight, so it adapts to your grind.",
-      dialIn: "Use it with a scale. Max pressure is typically 8.5\u20139 bar and max flow 1.7\u20132.2 ml/s. For light roasts, lower infusion pressure toward 0 so it behaves more like Adaptive.",
-      source: `${DEFAULTS}; Decent: how to dial in D-Flow; recommended as the first profile to learn for medium roasts`
+      dialIn: "Use it with a scale. Aim to peak at 7\u20138 bar without sitting there; the profile's cap is a safety limit, not a target. Bitter: lower the yield. Sour: raise it. If pressure drops steeply after the peak, raise the pour flow and grind coarser. Dark streaks with bitterness call for a cooler infusion.",
+      dial: { signal: "peakPressure", range: [7, 8], first: "yield" },
+      template: true,
+      source: `${DEFAULTS}; Decent: how to dial in D-Flow; recommended as the first profile to learn for medium roasts; ${REPORTS}`
     },
     {
       title: "Damian's Q",
@@ -417,10 +429,11 @@ var CremaEngine = (() => {
       difficulty: "intermediate",
       needsScale: true,
       wantsFlatBurrs: false,
-      popularity: 4,
+      popularity: 2,
       character: "An alternative to D-Flow, tuned for light roasts: hotter and longer.",
-      dialIn: "Pick the A-Flow preset that matches the roast, then dial grind; the preset sets temperature and ratio.",
-      source: DEFAULTS
+      dialIn: "Aim for a 6\u20139 bar peak after a 20\u201330 s soak; if the soak runs longer, grind coarser. Light roasts like more flow. Then set the taste with yield: sour longer, bitter shorter.",
+      dial: { signal: "peakPressure", range: [6, 9], first: "yield" },
+      source: `${DEFAULTS}; ${REPORTS}`
     },
     {
       title: "A-Flow / default-medium",
@@ -435,10 +448,11 @@ var CremaEngine = (() => {
       difficulty: "intermediate",
       needsScale: true,
       wantsFlatBurrs: false,
-      popularity: 4,
+      popularity: 2,
       character: "An alternative to D-Flow, tuned for medium roasts.",
-      dialIn: "Pick the A-Flow preset that matches the roast, then dial grind.",
-      source: DEFAULTS
+      dialIn: "Aim for a 6\u20139 bar peak after a 20\u201330 s soak; if the soak runs longer, grind coarser. Then set the taste with yield: sour longer, bitter shorter. The like-dflow preset behaves more like D-Flow.",
+      dial: { signal: "peakPressure", range: [6, 9], first: "yield" },
+      source: `${DEFAULTS}; ${REPORTS}`
     },
     {
       title: "A-Flow / default-dark",
@@ -453,13 +467,15 @@ var CremaEngine = (() => {
       difficulty: "intermediate",
       needsScale: true,
       wantsFlatBurrs: false,
-      popularity: 3,
+      popularity: 2,
       character: "An alternative to D-Flow, tuned for dark roasts with a shorter ratio.",
-      dialIn: "Pick the A-Flow preset that matches the roast, then dial grind. There's also a very-dark preset at 32 g.",
-      source: DEFAULTS
+      dialIn: "Aim for a 6\u20139 bar peak after a 10\u201320 s soak; if the soak runs longer, grind coarser. Dark roasts like less flow. Then set the taste with yield: bitter shorter, sour longer. There's also a very-dark preset at 32 g.",
+      dial: { signal: "peakPressure", range: [6, 9], first: "yield" },
+      source: `${DEFAULTS}; ${REPORTS}`
     },
     {
       title: "Londonium",
+      aliases: ["Damian's LRv2"],
       author: "Damian Brakel",
       style: "lever",
       roasts: ["medium", "medium-dark", "dark"],
@@ -473,8 +489,9 @@ var CremaEngine = (() => {
       wantsFlatBurrs: false,
       popularity: 5,
       character: 'A Londinium-R lever shot, "like having a milkshake with extra syrup": big body and wide flavour range.',
-      dialIn: "Extra steps cope with imperfect puck prep. Identical to Damian's LRv2 under an easier name.",
-      source: `${DEFAULTS}; Decent: recommended for medium/dark roasts in the first-espresso guide`
+      dialIn: "Pressure reaches 9 bar and starts easing at once toward 3 bar. Judge the flow, which should end at about 1.5\u20132 ml/s. Pressure crashing means grind finer; flow dipping while the shot runs long means coarser. A slow climb to 9 bar isn't a grind problem. Go a little finer as the beans age. Identical to Damian's LRv2 under an easier name.",
+      dial: { signal: "endFlow", range: [1.5, 2], first: "grind" },
+      source: `${DEFAULTS}; Decent: recommended for medium/dark roasts in the first-espresso guide; ${REPORTS}`
     },
     {
       title: "Damian's LRv3",
@@ -490,9 +507,10 @@ var CremaEngine = (() => {
       needsScale: false,
       wantsFlatBurrs: false,
       popularity: 4,
-      character: "The third edition of Damian's Londinium-style lever profile.",
-      dialIn: "Like Londonium, a little hotter, with an extra step for puck prep.",
-      source: DEFAULTS
+      character: "The third edition of Damian's Londinium-style lever profile: it holds 9 bar longer and eases less than Londonium.",
+      dialIn: "It holds 9 bar until the flow passes 1.9 ml/s, then eases to 5.5 bar. Aim to end at about 1.5\u20132 ml/s. Pressure crashing means grind finer; flow dipping while the shot runs long means coarser. Londonium repeats more reliably between machines.",
+      dial: { signal: "endFlow", range: [1.5, 2], first: "grind" },
+      source: `${DEFAULTS}; ${REPORTS}`
     },
     {
       title: "Damian's LM Leva",
@@ -507,7 +525,7 @@ var CremaEngine = (() => {
       difficulty: "intermediate",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 3,
+      popularity: 2,
       character: "Mimics a La Marzocco Leva shot: smooth and balanced, creamier than LRv2's chocolatey body.",
       dialIn: "The author recommends it for non-milk drinks.",
       source: DEFAULTS
@@ -527,7 +545,8 @@ var CremaEngine = (() => {
       wantsFlatBurrs: false,
       popularity: 3,
       character: 'A complex, silky sipping shot. Temperature starts at 82 \xB0C and declines to 72 \xB0C, which the author calls "the magic".',
-      dialIn: "Pull either a ristretto at 1:1, or updose 10\u201320% for a 2:1 double and grind a bit coarser. Aim for 0.5\u20131.2 ml/s after preinfusion, slower for darker roasts.",
+      dialIn: "Pull either a ristretto at 1:1, or updose 10\u201320% for a 2:1 double and grind a bit coarser. Aim for 0.5\u20131.2 ml/s after preinfusion, slower for darker roasts. If it's thin or dusty, pull it shorter.",
+      dial: { signal: "endFlow", range: [0.5, 1.2], first: "grind" },
       source: DEFAULTS
     },
     {
@@ -543,7 +562,7 @@ var CremaEngine = (() => {
       difficulty: "intermediate",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 2,
+      popularity: 1,
       character: "Emulates the Espresso Forge manual machine to pull more fruit out of medium-dark roasts.",
       dialIn: "Temperature declines from 84 \xB0C to 78 \xB0C. Like a classic Italian lever, tuned for darker beans.",
       source: DEFAULTS
@@ -557,14 +576,14 @@ var CremaEngine = (() => {
       straight: "great",
       emphasises: ["sweetness", "body"],
       processes: ["natural", "anaerobic", "experimental"],
-      recipe: { doseG: 18, yieldG: 42, timeS: [30, 45], tempC: 96 },
+      recipe: { doseG: 18, yieldG: 42, timeS: [50, 70], tempC: 96 },
       difficulty: "intermediate",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 2,
+      popularity: 1,
       character: "For light roasts where you want to mute the fruit and raise extraction for a more balanced shot.",
-      dialIn: "Starts hot at 96 \xB0C and declines to 93 \xB0C.",
-      source: DEFAULTS
+      dialIn: "Starts hot at 96 \xB0C and declines to 93 \xB0C. The soak alone can take 25 s, so expect about a minute in all.",
+      source: `${DEFAULTS}; the time is an estimate from the profile's steps`
     },
     {
       title: "Classic Italian espresso",
@@ -597,10 +616,10 @@ var CremaEngine = (() => {
       difficulty: "easy",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 2,
+      popularity: 4,
       character: "Gentle on the puck and easy on the barista. Good across a wide range of coffees.",
-      dialIn: "A safe starting point while you learn the machine.",
-      source: DEFAULTS
+      dialIn: "A safe starting point while you learn the machine. Get repeatable 1:2 shots first, then change one thing at a time.",
+      source: `${DEFAULTS}; ${REPORTS}`
     },
     {
       title: "Gentle and sweet",
@@ -615,10 +634,10 @@ var CremaEngine = (() => {
       difficulty: "easy",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 3,
+      popularity: 5,
       character: "Peaks at only 6 bar and eases to 4 bar: free of channelling, low in acidity, pleasant straight or with milk.",
-      dialIn: "The author suggests it when you're having trouble making good drinks.",
-      source: DEFAULTS
+      dialIn: "The author suggests it when you're having trouble making good drinks. Under 20 s tastes brighter, about 35 s mellower. If it runs slightly fast, add a little coffee before changing the grind.",
+      source: `${DEFAULTS}; Decent's profile guide; ${REPORTS}`
     },
     {
       title: "Flow profile for milky drinks",
@@ -651,7 +670,7 @@ var CremaEngine = (() => {
       difficulty: "easy",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 2,
+      popularity: 1,
       character: "Decent's founder's choice for straight espresso in the widest range of circumstances.",
       dialIn: "Very tolerant of developing barista technique.",
       source: DEFAULTS
@@ -669,7 +688,7 @@ var CremaEngine = (() => {
       difficulty: "easy",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 2,
+      popularity: 1,
       character: "6 bar for sophisticated light roasts that smell great but resist extraction.",
       dialIn: "Try it when a light roast tastes thin or sour at 9 bar.",
       source: DEFAULTS
@@ -696,7 +715,7 @@ var CremaEngine = (() => {
       title: "Cremina lever machine",
       author: "Denis (KafaTek)",
       style: "lever",
-      roasts: ["medium", "medium-dark", "dark"],
+      roasts: ["medium-dark", "dark"],
       milk: "great",
       straight: "great",
       emphasises: ["body", "texture", "chocolate"],
@@ -705,7 +724,7 @@ var CremaEngine = (() => {
       difficulty: "intermediate",
       needsScale: false,
       wantsFlatBurrs: false,
-      popularity: 2,
+      popularity: 3,
       character: "A thick espresso in the style of the Cremina manual lever.",
       dialIn: "Aim for a 50 s shot.",
       source: DEFAULTS
@@ -723,10 +742,67 @@ var CremaEngine = (() => {
       difficulty: "intermediate",
       needsScale: true,
       wantsFlatBurrs: false,
-      popularity: 2,
+      popularity: 3,
       character: "A 4\u20136 bar bloom-then-extract shot, almost identical to Extractamundo Dos.",
-      dialIn: "The author gives starting temperatures by roast: 86\u219282 \xB0C extremely light\u2013light, 82\u219278 \xB0C medium-light\u2013medium-dark, 78\u219274 \xB0C dark. Change only the global temperature.",
+      dialIn: "Grind until the flow stops oscillating, then set the taste with ratio. The author gives starting temperatures by roast: 86\u219282 \xB0C extremely light\u2013light, 82\u219278 \xB0C medium-light\u2013medium-dark, 78\u219274 \xB0C dark. Change only the global temperature.",
+      dial: { signal: "peakPressure", range: [4, 6], first: "yield" },
       source: DEFAULTS
+    },
+    {
+      title: "Best overall pressure profile",
+      author: "Decent",
+      style: "lever",
+      roasts: ["medium", "medium-dark", "dark"],
+      milk: "great",
+      straight: "ok",
+      emphasises: ["body", "chocolate", "forgiving"],
+      processes: [],
+      recipe: { doseG: 18, yieldG: 36, timeS: [25, 35], tempC: 88 },
+      difficulty: "easy",
+      needsScale: false,
+      wantsFlatBurrs: false,
+      popularity: 4,
+      character: "Decent's safest pressure profile across varied coffees: 8.4 bar easing to 6, which softens acidity.",
+      dialIn: "Start at 1:2 and dial grind for time. A good place to begin with a new medium or dark coffee before moving to Londonium or Adaptive.",
+      source: `${DEFAULTS}; Decent: its pick for dark roasts in milk; ${REPORTS}`
+    },
+    {
+      title: "Baseline \u2022 Low Contact \u2022 4 Bar",
+      author: "longpvo",
+      style: "low-contact",
+      roasts: ["light", "medium-light"],
+      milk: "avoid",
+      straight: "great",
+      emphasises: ["clarity", "fruit", "acidity"],
+      processes: [],
+      recipe: { doseG: 20, yieldG: 48, timeS: [15, 30], tempC: 85 },
+      difficulty: "intermediate",
+      needsScale: true,
+      wantsFlatBurrs: true,
+      popularity: 3,
+      character: "A lighter extraction than Medium Contact: a very short bloom, then a fast, low-pressure pour.",
+      dialIn: "Grind so it peaks at 3\u20134 bar and the flow stops oscillating, then set the taste with ratio, around 1:2.25\u20132.5. Pulsing pressure means too much resistance: grind coarser. Change only the starting temperature, cooler for darker roasts.",
+      dial: { signal: "peakPressure", range: [3, 4], first: "yield" },
+      source: `${DEFAULTS}; the time is an estimate from the profile's steps`
+    },
+    {
+      title: "Gagn\xE9/Adaptive Allong\xE9 94C v1.0",
+      author: "Jonathan Gagn\xE9",
+      style: "allonge",
+      roasts: ["light"],
+      milk: "avoid",
+      straight: "great",
+      emphasises: ["fruit", "florals", "clarity"],
+      processes: ["natural", "anaerobic", "experimental"],
+      recipe: { doseG: 18, yieldG: 90, timeS: [25, 45], tempC: 94 },
+      difficulty: "intermediate",
+      needsScale: true,
+      wantsFlatBurrs: false,
+      popularity: 1,
+      character: "An allong\xE9 that holds the flow your grind gives, so it forgives a grind that's slightly off.",
+      dialIn: "Rises to 8.6 bar, then holds the flow it finds, from 6 down to 3 ml/s. Below about 2.9 ml/s it falls back to a 1 ml/s trickle, so grind coarser. Faster flows can run longer. Then set the taste with yield. It has no stop weight of its own, so use a scale.",
+      dial: { signal: "endFlow", range: [3, 6], first: "yield" },
+      source: `${DEFAULTS}; the time is an estimate from the profile's steps`
     }
   ];
   var ORDER = ["light", "medium-light", "medium", "medium-dark", "dark"];
@@ -735,7 +811,8 @@ var CremaEngine = (() => {
     const idx = p.roasts.map((r) => ORDER.indexOf(r));
     return idx.reduce((a, b) => a + b, 0) / idx.length;
   }
-  var findProfile = (title) => CATALOG.find((p) => p.title.toLowerCase() === title.toLowerCase()) ?? null;
+  var TITLES = new Map(CATALOG.flatMap((p) => [p.title, ...p.aliases ?? []].map((t) => [t.toLowerCase(), p])));
+  var findProfile = (title) => TITLES.get(title.toLowerCase()) ?? null;
 
   // server/recommend/rules.ts
   var ROAST_ORDER = ["light", "medium-light", "medium", "medium-dark", "dark"];
@@ -931,11 +1008,56 @@ var CremaEngine = (() => {
         if (p.difficulty === "advanced") score -= 2, cautions.push("An advanced profile");
       } else if (exp === "advanced" && p.difficulty === "advanced") score += 0.5;
       else if (p.difficulty === "advanced") score -= 0.75;
-      score += 0.4 * p.popularity;
+      score += 0.2 * p.popularity;
+      if (p.template) score -= 0.5;
       const isInstalled = installed ? installed.has(p.title.toLowerCase()) : true;
       if (!isInstalled) score -= 0.5, cautions.push("Not on your machine yet");
       return { title: p.title, score: Math.round(score * 100) / 100, installed: isInstalled, reasons, cautions, recipe: suggestRecipe(p, bean, prefs), profile: p };
     }).sort((a, b) => b.score - a.score);
+  }
+
+  // server/profiles/dial.ts
+  var END_WINDOW_S = 3;
+  var SLACK = { endFlow: 0.3, peakPressure: 0.5, dripWeight: 1 };
+  var num = (v) => typeof v === "number" && Number.isFinite(v);
+  var tenth = (n) => Math.round(n * 10) / 10;
+  var dialTarget = (p) => p?.dial ?? { signal: "time", first: "grind" };
+  function dialSignals(measurements, profileTitle) {
+    const all = (measurements ?? []).map((s) => ({ ...s?.machine, t: Date.parse(s?.machine?.timestamp ?? "") / 1e3, substate: s?.machine?.state?.substate, w: s?.scale?.weight })).filter((s) => Number.isFinite(s.t));
+    const phased = all.some((s) => s.substate);
+    const brew = phased ? all.filter((s) => /^(pour(ing)?|preinfusion)$/i.test(s.substate ?? "")) : all;
+    if (brew.length < 5 || brew.at(-1).t - brew[0].t < 2 * END_WINDOW_S) return {};
+    const out = {};
+    const pressures = brew.map((s) => s.pressure).filter(num);
+    if (pressures.length) out.peakPressureBar = tenth(Math.max(...pressures));
+    const end = brew.at(-1).t - END_WINDOW_S;
+    const flows = brew.filter((s) => s.t >= end).map((s) => s.flow).filter(num);
+    if (flows.length >= 2) out.endFlowMlS = tenth(flows.reduce((a, b) => a + b, 0) / flows.length);
+    const dial = profileTitle ? findProfile(profileTitle)?.dial : null;
+    if (dial?.signal === "dripWeight") {
+      const ramp = brew.findIndex((s) => num(s.profileFrame) && s.profileFrame >= dial.beforeStep);
+      const before = ramp > 0 ? brew.slice(0, ramp).map((s) => s.w).filter(num).at(-1) : void 0;
+      if (before != null) out.dripsG = tenth(Math.max(0, before));
+    }
+    return out;
+  }
+  function readPace(dial, shot, timeS) {
+    const fast = shot.timeS != null && shot.timeS < timeS[0], slow = shot.timeS != null && shot.timeS > timeS[1];
+    const window = `${shot.timeS} s against ${timeS[0]}\u2013${timeS[1]} s`;
+    const byTime = fast ? { pace: "open", because: `Ran fast (${window})` } : slow ? { pace: "tight", because: `Ran slow (${window})` } : { pace: "unknown", because: "" };
+    if (dial.signal === "time") return byTime.pace === "unknown" && shot.timeS != null ? { pace: "ok", because: `Ran in ${shot.timeS} s, inside its window` } : byTime;
+    const [low, high] = dial.range, slack = SLACK[dial.signal];
+    const read = {
+      endFlow: { value: shot.endFlowMlS, say: "Ended at", unit: "ml/s", highIs: "open" },
+      peakPressure: { value: shot.peakPressureBar, say: "Peaked at", unit: "bar", highIs: "tight" },
+      dripWeight: { value: shot.dripsG, say: "Dripped", unit: "g before the ramp", highIs: "open" }
+    }[dial.signal];
+    if (read.value == null) return byTime;
+    const because = `${read.say} ${read.value} ${read.unit} against ${low}\u2013${high}`;
+    if (read.value > high + slack) return { pace: read.highIs, because };
+    if (read.value < low - slack) return { pace: read.highIs === "open" ? "tight" : "open", because };
+    if (dial.signal === "peakPressure" && slow) return byTime;
+    return { pace: "ok", because: `${read.say} ${read.value} ${read.unit}, where this profile should be` };
   }
 
   // server/recommend/local.ts
@@ -963,17 +1085,37 @@ var CremaEngine = (() => {
   }
   function rulesDialIn(f, shot, recipe) {
     const [tMin, tMax] = recipe.targetTimeS;
-    const fast = shot.timeS != null && shot.timeS < tMin;
-    const slow = shot.timeS != null && shot.timeS > tMax;
-    if (f.sourBitter <= -1 || fast && f.sourBitter <= 0) {
-      return { change: "Grind finer", grindDelta: f.sourBitter <= -2 || fast ? "much-finer" : "finer", yieldDeltaG: 0, tempDeltaC: 0, switchProfile: null, reasoning: fast ? `Ran fast (${shot.timeS}s against ${tMin}\u2013${tMax}s) and tasted sour: under-extracted.` : "Sour means under-extracted. Finer grinding pulls out more sweetness." };
+    const keep = { grindDelta: "same", yieldDeltaG: 0, tempDeltaC: 0, switchProfile: null };
+    const dial = dialTarget(findProfile(recipe.profileTitle));
+    const { pace, because } = readPace(dial, shot, [tMin, tMax]);
+    const sour = f.sourBitter <= -1, bitter = f.sourBitter >= 1;
+    const strong = Math.abs(f.sourBitter) >= 2;
+    if (sour || bitter) {
+      const taste = sour ? "sour" : "bitter";
+      if (pace === "open" || pace === "tight") {
+        const finer = pace === "open";
+        const agrees = finer === sour;
+        return {
+          ...keep,
+          change: finer ? "Grind finer" : "Grind coarser",
+          grindDelta: agrees ? finer ? "much-finer" : "much-coarser" : finer ? "finer" : "coarser",
+          reasoning: agrees ? `${because} and tasted ${taste}: ${sour ? "under" : "over"}-extracted.` : `${because}. Bring that into range first, then judge the ${taste} taste again.`
+        };
+      }
+      if (dial.first === "yield" && pace === "ok") {
+        const g = strong ? 5 : 3;
+        return {
+          ...keep,
+          change: sour ? `Lengthen the yield by ${g} g` : `Shorten the yield by ${g} g`,
+          yieldDeltaG: sour ? g : -g,
+          reasoning: `${because}, so leave the grind alone. A ${sour ? "longer" : "shorter"} shot is less ${taste}.`
+        };
+      }
+      return sour ? { ...keep, change: "Grind finer", grindDelta: strong ? "much-finer" : "finer", reasoning: "Sour means under-extracted. Finer grinding pulls out more sweetness." } : { ...keep, change: "Grind coarser", grindDelta: strong ? "much-coarser" : "coarser", reasoning: "Bitter or harsh means over-extracted." };
     }
-    if (f.sourBitter >= 1 || slow && f.sourBitter >= 0) {
-      return { change: "Grind coarser", grindDelta: f.sourBitter >= 2 || slow ? "much-coarser" : "coarser", yieldDeltaG: 0, tempDeltaC: 0, switchProfile: null, reasoning: slow ? `Ran slow (${shot.timeS}s) and tasted bitter: over-extracted.` : "Bitter or harsh means over-extracted." };
-    }
-    if (f.body <= -1) return { change: "Shorten the yield by 3 g for more body", grindDelta: "same", yieldDeltaG: -3, tempDeltaC: 0, switchProfile: null, reasoning: "Balanced but thin: a tighter ratio adds body." };
-    if (f.body >= 2) return { change: "Lengthen the yield by 3 g for more clarity", grindDelta: "same", yieldDeltaG: 3, tempDeltaC: 0, switchProfile: null, reasoning: "Balanced but heavy: a longer ratio opens it up." };
-    return { change: "Keep it. You're dialled in.", grindDelta: "same", yieldDeltaG: 0, tempDeltaC: 0, switchProfile: null, reasoning: "Balanced taste and body." };
+    if (f.body <= -1) return { ...keep, change: "Shorten the yield by 3 g for more body", yieldDeltaG: -3, reasoning: "Balanced but thin: a tighter ratio adds body." };
+    if (f.body >= 2) return { ...keep, change: "Lengthen the yield by 3 g for more clarity", yieldDeltaG: 3, reasoning: "Balanced but heavy: a longer ratio opens it up." };
+    return { ...keep, change: "Keep it. You're dialled in.", reasoning: pace === "open" || pace === "tight" ? `${because}, but it tastes balanced, so there's nothing to fix.` : "Balanced taste and body." };
   }
   function toPastShot(s) {
     const m = s.measurements;
@@ -991,7 +1133,8 @@ var CremaEngine = (() => {
       timeS,
       grinderSetting: s.workflow?.context?.grinderSetting,
       enjoyment: s.annotations?.enjoyment,
-      notes: s.annotations?.espressoNotes
+      notes: s.annotations?.espressoNotes,
+      ...dialSignals(s.measurements, s.workflow?.profile?.title)
     };
   }
   function withTemperature(profile, tempC) {
@@ -1006,6 +1149,11 @@ var CremaEngine = (() => {
         return Number.isFinite(t) ? { ...st, temperature: Math.round((t + delta) * 10) / 10 } : st;
       })
     };
+  }
+  function volumeStop(profile, yieldG) {
+    const volume = Number(profile.target_volume), weight2 = Number(profile.target_weight);
+    if (!(volume > 0 && weight2 > 0 && yieldG > 0) || yieldG === weight2) return null;
+    return Math.max(1, Math.round((volume + yieldG - weight2) * 10) / 10);
   }
 
   // server/shared/defaults.ts
@@ -1073,7 +1221,7 @@ var CremaEngine = (() => {
   }
 
   // server/profiles/curve.ts
-  var num = (v) => {
+  var num2 = (v) => {
     if (v == null || v === "") return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
@@ -1082,19 +1230,19 @@ var CremaEngine = (() => {
   function exitText(s) {
     const parts = [];
     const e = s.exit;
-    const v = num(e?.value);
+    const v = num2(e?.value);
     if (e && v != null && (e.type === "pressure" || e.type === "flow")) {
       const unit = e.type === "pressure" ? "bar" : "ml/s";
       parts.push(`${e.type} ${e.condition === "under" ? "drops below" : "rises above"} ${fmt(v)} ${unit}`);
     }
-    const w = num(s.weight);
+    const w = num2(s.weight);
     if (w != null && w > 0) parts.push(`${fmt(w)} g is in the cup`);
-    const vol = num(s.volume);
+    const vol = num2(s.volume);
     if (vol != null && vol > 0) parts.push(`${fmt(vol)} ml has gone through`);
     return parts.length ? `Moves on when ${parts.join(", or ")}` : null;
   }
   function capText(s, pump) {
-    const v = num(s.limiter?.value);
+    const v = num2(s.limiter?.value);
     if (v == null || v <= 0) return null;
     return pump === "flow" ? `Pressure capped at ${fmt(v)} bar` : `Flow capped at ${fmt(v)} ml/s`;
   }
@@ -1108,11 +1256,11 @@ var CremaEngine = (() => {
     let prevP = null, prevF = null;
     raw.forEach((s, index) => {
       const pump = s.pump === "flow" ? "flow" : "pressure";
-      const target = num(pump === "flow" ? s.flow : s.pressure) ?? 0;
-      const limitS = Math.max(0, num(s.seconds) ?? 0);
+      const target = num2(pump === "flow" ? s.flow : s.pressure) ?? 0;
+      const limitS = Math.max(0, num2(s.seconds) ?? 0);
       const dur = timed === "shot" ? Math.max(0, durations[index]) : limitS;
       const smooth = s.transition === "smooth";
-      const tempC = num(s.temperature);
+      const tempC = num2(s.temperature);
       steps.push({ index, name: s.name || `Step ${index + 1}`, pump, target, smooth, tempC, limitS, start: t, end: t + dur, exit: exitText(s), cap: capText(s, pump) });
       if (dur <= 0) return;
       const prev = pump === "flow" ? prevF : prevP;
@@ -1205,7 +1353,7 @@ var CremaEngine = (() => {
   function shotSim(profile, { resistance = 1 } = {}) {
     const steps = profile.steps?.length ? profile.steps : outlineProfile("", "flat-pressure").steps;
     const manual = profile.beverage_type === "manual";
-    const countStart = num(profile.target_volume_count_start) ?? 0;
+    const countStart = num2(profile.target_volume_count_start) ?? 0;
     let t = 0, frame = 0, frameStart = 0, p = 0, f = 0, w = 0, water = 0, from = { p: null, f: null };
     let countedVolumeMl = 0;
     let done = false, out = { tp: null, tf: null, frame: 0, temp: null };
@@ -1219,7 +1367,7 @@ var CremaEngine = (() => {
         if (done || manual || frame >= steps.length - 1) return;
         const s = steps[frame];
         const pump = s.pump === "flow" ? "flow" : "pressure";
-        const goal = (pump === "flow" ? out.tf : out.tp) ?? num(pump === "flow" ? s.flow : s.pressure) ?? 0;
+        const goal = (pump === "flow" ? out.tf : out.tp) ?? num2(pump === "flow" ? s.flow : s.pressure) ?? 0;
         from = pump === "flow" ? { p: null, f: goal } : { p: goal, f: null };
         frame += 1;
         frameStart = t;
@@ -1228,14 +1376,14 @@ var CremaEngine = (() => {
         if (!done) {
           const s = steps[frame];
           const pump = s.pump === "flow" ? "flow" : "pressure";
-          let target = num(pump === "flow" ? s.flow : s.pressure) ?? 0;
+          let target = num2(pump === "flow" ? s.flow : s.pressure) ?? 0;
           if (manual) target = t < 4 ? pump === "flow" ? 6 : 3 : pump === "flow" ? 2 : 8;
-          const limit = Math.max(0.1, num(s.seconds) ?? 0);
+          const limit = Math.max(0.1, num2(s.seconds) ?? 0);
           const into = t - frameStart;
           const prev = pump === "flow" ? from.f : from.p;
           const goal = s.transition === "smooth" && prev != null ? prev + (target - prev) * Math.min(1, into / limit) : target;
           const R = 5.2 * resistance * (1 - 0.35 * Math.min(1, Math.max(0, water - FILL) / 45));
-          const capV = num(s.limiter?.value);
+          const capV = num2(s.limiter?.value);
           let wantP, wantF;
           if (pump === "pressure") {
             wantP = goal;
@@ -1261,8 +1409,8 @@ var CremaEngine = (() => {
           if (frame >= countStart) countedVolumeMl += f * dt;
           if (water > FILL + 4) w += f * dt * 0.92;
           t += dt;
-          out = { tp: pump === "pressure" ? goal : null, tf: pump === "flow" ? goal : null, frame, temp: num(s.temperature) };
-          const e = s.exit, ev = num(e?.value), sw = num(s.weight);
+          out = { tp: pump === "pressure" ? goal : null, tf: pump === "flow" ? goal : null, frame, temp: num2(s.temperature) };
+          const e = s.exit, ev = num2(e?.value), sw = num2(s.weight);
           const exitNow = into > 0.5 && (e && ev != null && (e.type === "pressure" && (e.condition === "under" ? p < ev : p > ev) || e.type === "flow" && (e.condition === "under" ? f < ev : f > ev)) || sw != null && sw > 0 && w >= sw);
           if (!manual && (t - frameStart >= limit || exitNow)) {
             from = pump === "flow" ? { p: null, f: goal } : { p: goal, f: null };
@@ -1293,13 +1441,13 @@ var CremaEngine = (() => {
       },
       tick(dt = 0.1) {
         const s = steps[frame];
-        const target = num(s?.pressure) ?? 0;
+        const target = num2(s?.pressure) ?? 0;
         if (!done) {
           const rising = target > p + 0.2;
           p += Math.max(-12 * dt, Math.min(4 * dt, target - p));
           f = rising ? 4 : 0;
           t += dt;
-          if (t - frameStart >= Math.max(0.1, num(s.seconds) ?? 0)) {
+          if (t - frameStart >= Math.max(0.1, num2(s.seconds) ?? 0)) {
             if (frame >= steps.length - 1) done = true;
             else {
               frame += 1;
@@ -1307,7 +1455,7 @@ var CremaEngine = (() => {
             }
           }
         }
-        return { t, p, f, w: 0, tp: target, tf: null, frame, temp: num(s?.temperature), countedVolumeMl: 0 };
+        return { t, p, f, w: 0, tp: target, tf: null, frame, temp: num2(s?.temperature), countedVolumeMl: 0 };
       }
     };
   }
@@ -3721,7 +3869,7 @@ var CremaEngine = (() => {
   var ETA_MIN_FLOW_GS = 0.3;
   var ETA_WINDOW_S = 2;
   var ETA_MAX_S = 120;
-  var num2 = (v) => {
+  var num3 = (v) => {
     if (v == null || v === "") return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
@@ -3824,7 +3972,7 @@ var CremaEngine = (() => {
       const s = raw[index], now = steps[index], began = start[index];
       const inStep = points.filter((p) => Number.isFinite(p.t) && p.t >= began);
       const exits = [];
-      const e = s.exit, ev = num2(e?.value);
+      const e = s.exit, ev = num3(e?.value);
       if (e && ev != null && (e.type === "pressure" || e.type === "flow")) {
         const read = (p) => e.type === "pressure" ? p?.p : p?.f;
         const from = read(inStep[0]), cur = read(last);
@@ -3834,10 +3982,10 @@ var CremaEngine = (() => {
           exits.push({ kind, progress: crossing(from, cur, ev, over2), value: cur, goal: ev });
         }
       }
-      const sw = num2(s.weight);
+      const sw = num3(s.weight);
       if (sw != null && sw > 0 && weight2 != null) exits.push({ kind: "weight", progress: clamp01(weight2 / sw), value: weight2, goal: sw });
       if (target != null && weight2 != null) exits.push({ kind: "yield", progress: clamp01(weight2 / target), value: weight2, goal: target });
-      const sv = num2(s.volume);
+      const sv = num3(s.volume);
       if (sv != null && sv > 0) {
         let ml = 0;
         for (let k = 1; k < inStep.length; k++) ml += Math.max(0, inStep[k].f ?? 0) * Math.max(0, inStep[k].t - inStep[k - 1].t);
@@ -5090,13 +5238,13 @@ var CremaEngine = (() => {
   }
 
   // server/control/scrub.ts
-  function num3(v) {
+  function num4(v) {
     if (v == null || v === "") return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   }
   function lerpChannel(a, b, frac) {
-    const va = num3(a), vb = num3(b);
+    const va = num4(a), vb = num4(b);
     if (va != null && vb != null) return va + (vb - va) * frac;
     if (va != null && frac <= 0.5) return va;
     if (vb != null && frac >= 0.5) return vb;

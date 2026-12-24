@@ -818,6 +818,37 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
       await tablet.waitForFunction(() => S.shelfLoaded && S.current?.recipe, null, { timeout: 15000 });
       await tablet.evaluate(() => { (document.querySelector('[data-value="dose"]').click(), document.querySelector('#valuePlus').click(), document.querySelector('#valueSet').click()); });
       const editedDose = await tablet.evaluate(() => S.next.doseG);
+      // A decision made while Crema is still opening (here, held at the ×5 flush check) isn't
+      // replaced by the machine's recipe when that is read a moment later.
+      const whileOpening = async (what, act) => {
+        const early = await browser.newPage({ viewport: { width: 1340, height: 800 } });
+        let release, asked, read; const held = new Promise((r) => (release = r)), atCheck = new Promise((r) => (asked = r)), compared = new Promise((r) => (read = r));
+        await early.route(/\/store\/crema\/flushX5$/, async (route) => { asked(); await held; await route.continue().catch(() => {}); });
+        await early.goto(`http://localhost:${SKIN}/?full&decaid=http://localhost:${MOCK}#brew`);
+        await Promise.race([atCheck, early.waitForTimeout(15000)]);
+        const opened = await early.evaluate(() => JSON.stringify(S.next));
+        await early.evaluate(act);
+        const chosen = await early.evaluate(() => JSON.stringify(S.next));
+        early.on("response", (r) => { if (/\/api\/v1\/workflow$/.test(r.url()) && r.request().method() === "GET") read(); });
+        release();
+        await Promise.race([compared, early.waitForTimeout(6000)]); await early.waitForTimeout(500);
+        const after = await early.evaluate(() => ({ next: JSON.stringify(S.next), loaded: S.loaded }));
+        check(chosen !== opened && after.next === chosen && !after.loaded, `${what} while Crema is opening is kept`, JSON.stringify({ opened, chosen, ...after }));
+        await early.close();
+      };
+      await whileOpening("a dose edited", () => { document.querySelector('[data-value="dose"]').click(); document.querySelector("#valuePlus").click(); document.querySelector("#valueSet").click(); });
+      await whileOpening("a profile picked", async () => {
+        const before = S.next;
+        S.library ??= await S.api.library();
+        showProfile(S.library.find((p) => p.guide && !p.manual && p.title !== S.next.profileTitle).id);
+        document.querySelector("#useProfile").click();
+        for (let i = 0; i < 50 && S.next === before; i++) await new Promise((r) => setTimeout(r, 100));
+      });
+      await whileOpening("a shot brewed again", async () => {
+        const before = S.next;
+        const shots = (await S.api.shots(10)).sort((a, b) => (b.batch === S.current.batch) - (a.batch === S.current.batch));
+        for (const shot of shots) { await brewShotAgain({ ...shot, doseG: 16.5 }); if (S.next !== before) break; }
+      });
       // Add a second bag from the shelf.
       await page.goto(`http://localhost:${SKIN}/?full#shelf`); await page.waitForSelector(`[data-more="${bag1}"]`, { timeout: 10000 });
       await page.click(`[data-more="${bag1}"]`); await page.click('[data-act="addbag"]'); await page.fill("#bagRoast", "2026-11-01"); await page.fill("#bagWeight", "500"); await page.click("#confirmBag");
