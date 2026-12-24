@@ -1,0 +1,67 @@
+# Builds the iPhone app (ios/) and runs its tests in the iOS Simulator against the simulated
+# machine and the Crema server, the same way the other checks use dev/mock-decaid.ts.
+name: iOS
+
+on:
+  pull_request:
+    paths:
+      - "ios/**"
+      - "skin/**"
+      - "server/voice/**"
+      - ".github/workflows/ios.yml"
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - "skin/**"
+      - "server/voice/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Start the simulated machine and the Crema server
+        run: |
+          npm run mock:decaid > "$RUNNER_TEMP/mock.log" 2>&1 &
+          DECAID_URL=http://127.0.0.1:8080 LLM_PROVIDERS=mock npm start > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8787/api/config > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS -o /dev/null -w "home page: %{http_code}\n" http://127.0.0.1:8787/
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+      - name: Build and test
+        run: |
+          set -o pipefail
+          cd ios
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          for runtime in sorted(runtimes, reverse=True):
+              if "iOS" in runtime:
+                  phones = [d for d in runtimes[runtime] if d["name"].startswith("iPhone")]
+                  if phones:
+                      print(phones[0]["udid"]); break
+          ')
+          echo "Simulator: $DEVICE"
+          TEST_RUNNER_CREMA_TEST_URL=http://127.0.0.1:8787/ xcodebuild test \
+            -project Crema.xcodeproj -scheme Crema \
+            -destination "id=$DEVICE" \
+            CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning:|Test Case|Executed|\*\* "
+      - name: Server logs
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/mock.log"

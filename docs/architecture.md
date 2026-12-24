@@ -13,6 +13,15 @@
 - **Web app** (`skin/`) is the UI on the tablet and phones. Decaid owns the data. The tablet talks to Decaid directly. Phones can use the same-origin Crema server for both machine access and AI.
 - **Crema server** (`server/`) is optional and stateless. It identifies coffees, makes the AI profile choice and gives AI dial-in advice. When `DECAID_URL` is set, it also serves the app and proxies Decaid's REST API at `/decaid/*`, so a phone can open the app from the server.
 
+## iPhone app (`ios/`)
+
+An optional SwiftUI app that wraps the phone web app in a `WKWebView`. The page stays the only
+UI. A script defines `window.cremaNative` in frames on the configured address, and the app
+answers its calls (keep-awake, haptics, microphone) only for that origin; other sites open in
+Safari. The microphone is recorded natively and sent to the page as 16 kHz samples, so
+`recordVoice` works on plain http. Without `window.cremaNative` the web app behaves as before.
+Details are in [ios/README.md](../ios/README.md).
+
 ## Connections (`discoverConnections` in app.js)
 
 - **Crema server:** this page's own origin if `/api/config` answers with `crema: true`, otherwise the address saved on this device (`?server=…` or Settings → Connections), otherwise none.

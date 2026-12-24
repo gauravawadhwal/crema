@@ -20,8 +20,11 @@ let liveReady = false, liveVoice = null;
 const player = byId("player");
 const clock = shot => new Date(shot.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const date = shot => new Date(shot.timestamp).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + " · " + clock(shot);
-const canRecord = typeof recordVoice === "function" && window.isSecureContext && navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext);
+// The iPhone app (ios/) records natively, so there the microphone works on plain http too.
+const nativeMic = !!window.cremaNative?.mic;
+const canRecord = typeof recordVoice === "function" && (nativeMic || (window.isSecureContext && navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext)));
 byId("insecure").hidden = window.isSecureContext;
+if (nativeMic) byId("insecure").textContent = "HTTP is unencrypted. Use Crema only on a trusted network.";
 byId("pair").hidden = !pairing;
 byId("loading").hidden = pairing;
 if (!pairing) byId("context").after(byId("privacy"), byId("insecure"));

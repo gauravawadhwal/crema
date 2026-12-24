@@ -26,6 +26,7 @@ Crema is a custom home screen and companion app for the **Decent DE1** espresso 
 | `server/identify.ts`, `images.ts` | Coffee identification and roaster product photos |
 | `server/safe-fetch.ts` | Safe outbound URL fetching (public IPs only, DNS/redirect checks, size and time limits) |
 | `skin/` | The web app: `index.html` (markup + CSS), `app.js` (UI & live API), `demo.js` (in-browser mock), `engine.js` & `demo-data.js` (generated) |
+| `ios/` | Optional iPhone app: a SwiftUI shell around the phone web app with a small native bridge (`window.cremaNative`: microphone, keep-awake, haptics). XcodeGen project; see `ios/README.md` |
 | `dev/mock-decaid.ts` | Simulated DE1 + scale + Decaid API (including KV store) on :8080 |
 | `samples/` | Sample coffee and recipe data for the demo |
 | `scripts/` | Build scripts, Playwright checks, screenshots, and media generators |
