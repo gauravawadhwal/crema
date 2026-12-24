@@ -25,7 +25,7 @@ build and distribution progress. Install **Crema** from TestFlight. Each build
 
 ### One-time setup for the owner
 
-1. Follow the local setup below with your paid team and `CREMA_BUNDLE_ID = com.glabs.Crema`.
+1. Follow the local setup below with your paid team and `CREMA_BUNDLE_ID = com.glabs.crema`.
    After generating the project, open **`ios/Crema.xcworkspace`** for Xcode Cloud.
    This [stable workspace](https://developer.apple.com/documentation/xcode/setting-up-your-project-to-use-xcode-cloud)
    stays in Git. The [post-clone script](ci_scripts/ci_post_clone.sh) uses

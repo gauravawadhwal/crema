@@ -64,8 +64,10 @@ jobs:
             }
           }
 
-          const [app] = (await request('/v1/apps?filter[bundleId]=com.glabs.Crema')).data;
-          if (!app) throw Error('Cannot find Crema Brew (com.glabs.Crema) in App Store Connect');
+          const bundleId = 'com.glabs.crema';
+          const app = await find('/v1/apps?filter[bundleId]=' + bundleId,
+            app => app.attributes.bundleId === bundleId);
+          if (!app) throw Error('Cannot find Crema Brew (' + bundleId + ') in App Store Connect');
           const { data: product } = await request('/v1/apps/' + app.id + '/ciProduct');
           if (!product) throw Error(setup);
           const workflow = await find('/v1/ciProducts/' + product.id + '/workflows',
