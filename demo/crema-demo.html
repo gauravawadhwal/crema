@@ -2087,8 +2087,9 @@ var CremaEngine = (() => {
   var withinLimits = (key, value) => typeof value === "number" && value >= RECIPE_LIMITS[key].min && value <= RECIPE_LIMITS[key].max;
   function recipeProblem(recipe, { manualStop = false } = {}) {
     for (const key of Object.keys(RECIPE_LIMITS)) {
-      const { field, min, max } = RECIPE_LIMITS[key], { name, unit } = WORDS[key], value = recipe[field];
-      if (withinLimits(key, value) || manualStop && key === "yield" && value === 0) continue;
+      const { field, max } = RECIPE_LIMITS[key], { name, unit } = WORDS[key], value = recipe[field];
+      const min = manualStop && key === "yield" ? 0 : RECIPE_LIMITS[key].min;
+      if (typeof value === "number" && value >= min && value <= max) continue;
       return typeof value === "number" && Number.isFinite(value) ? `the ${name} is ${Math.round(value * 10) / 10} ${unit}, outside ${min} to ${max} ${unit}` : `the ${name} is missing`;
     }
     return null;

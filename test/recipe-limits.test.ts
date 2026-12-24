@@ -23,8 +23,9 @@ describe("recipeProblem", () => {
   it("takes everything the value sheet can set, edges included", () => {
     for (const doseG of [5, 30]) for (const yieldG of [10, 1000]) for (const tempC of [60, 100]) expect(recipeProblem({ doseG, yieldG, tempC })).toBeNull();
   });
-  it("takes a yield of 0 only where stopping by hand is a choice", () => {
-    expect(recipeProblem({ doseG: 18, yieldG: 0, tempC: 88 }, { manualStop: true })).toBeNull();
+  it("takes a yield under 10 g only where someone set it, down to 0 for stopping by hand", () => {
+    for (const yieldG of [0, 6]) expect(recipeProblem({ doseG: 18, yieldG, tempC: 88 }, { manualStop: true })).toBeNull();
+    expect(recipeProblem({ doseG: 18, yieldG: -1, tempC: 88 }, { manualStop: true })).toMatch(/outside 0 to 1000 g/);
     expect(recipeProblem({ doseG: 18, yieldG: 0, tempC: 88 })).toMatch(/yield/);
     expect(recipeProblem({ doseG: 0, yieldG: 0, tempC: 88 }, { manualStop: true })).toMatch(/dose/);
   });

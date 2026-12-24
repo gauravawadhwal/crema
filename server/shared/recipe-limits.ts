@@ -19,13 +19,15 @@ export const withinLimits = (key: RecipeValue, value: unknown): value is number 
   typeof value === "number" && value >= RECIPE_LIMITS[key].min && value <= RECIPE_LIMITS[key].max;
 
 /**
- * What is wrong with a recipe's numbers, as a sentence for the screen, or null. A yield
- * of 0 means "stop it by hand": right for a recipe someone set, never from a recommendation.
+ * What is wrong with a recipe's numbers, as a sentence for the screen, or null.
+ * `manualStop`: the yield may go down to 0 (stop it by hand), as the value sheet allows
+ * for a profile someone picked themselves. A recommendation never does.
  */
 export function recipeProblem(recipe: { doseG?: unknown; yieldG?: unknown; tempC?: unknown }, { manualStop = false } = {}): string | null {
   for (const key of Object.keys(RECIPE_LIMITS) as RecipeValue[]) {
-    const { field, min, max } = RECIPE_LIMITS[key], { name, unit } = WORDS[key], value = recipe[field];
-    if (withinLimits(key, value) || (manualStop && key === "yield" && value === 0)) continue;
+    const { field, max } = RECIPE_LIMITS[key], { name, unit } = WORDS[key], value = recipe[field];
+    const min = manualStop && key === "yield" ? 0 : RECIPE_LIMITS[key].min;
+    if (typeof value === "number" && value >= min && value <= max) continue;
     return typeof value === "number" && Number.isFinite(value)
       ? `the ${name} is ${Math.round(value * 10) / 10} ${unit}, outside ${min} to ${max} ${unit}`
       : `the ${name} is missing`;

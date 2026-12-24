@@ -278,8 +278,8 @@ recipe on screen isn't the one the group head would pour.
 A recipe loaded during a shot, or in the few seconds after it, waits until Decaid has
 saved that shot. Otherwise Decaid would file the shot under the new recipe.
 
-Crema loads 5 to 30 g doses, 10 to 1000 g yields (or 0, to stop by hand) and 60 to
-100 °C, whoever wrote the recipe. It refuses anything else and says which number is off.
+Crema loads 5 to 30 g doses, yields up to 1000 g (0 to stop by hand) and 60 to 100 °C,
+whoever wrote the recipe, and never recommends a yield under 10 g. It refuses anything else and says which number is off.
 
 “Use only the machine's start buttons” is a preference for this device: it
 disables Crema's Espresso, Steam, Hot water and Flush start buttons and leaves Stop
