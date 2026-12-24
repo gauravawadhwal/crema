@@ -4,7 +4,7 @@ A custom home screen and companion app for the **Decent DE1** espresso machine.
 
 It runs on the DE1's tablet in place of the stock Decent interface, and the same app works on your phone. It identifies coffees from a photo of the bag, picks a community espresso profile to suit each one, and helps you dial it in shot by shot.
 
-[![A walkthrough of Crema: the home screen, adding a bag, the matched profile, pulling and rating a shot, steaming milk, the shelf, settings, the iPhone app and the themes](docs/media/walkthrough.webp)](https://gauravawadhwal.github.io/crema/)
+[![A walkthrough of Crema: the home screen, adding a bag, the matched profile, pulling, rating and reviewing a shot, steaming milk, the shelf, settings, the iPhone app and the themes](docs/media/walkthrough.webp)](https://gauravawadhwal.github.io/crema/)
 
 **[▶ Play the interactive walkthrough](https://gauravawadhwal.github.io/crema/)** · **[Try the full demo](https://gauravawadhwal.github.io/crema/app/)** (a simulated DE1, right in your browser) · [MP4 video](docs/media/walkthrough.mp4)
 
@@ -22,33 +22,36 @@ It runs on the DE1's tablet in place of the stock Decent interface, and the same
 
 ## Screenshots
 
-All from the demo: a 1340 × 800 landscape tablet (the DE1 tablet size) and an iPhone. The sample coffees are publicly listed ONA and Haven coffees identified by Crema's AI pipeline. The machine is simulated.
+All from the demo: a 1340 × 800 landscape tablet (the DE1 tablet size) and an iPhone. Ask Crema needs the server, so that one runs against the simulator with one of the demo's shots. The sample coffees are publicly listed ONA and Haven coffees identified by Crema's AI pipeline. The machine is simulated.
 
 | | |
 |---|---|
-| ![Home screen](docs/screenshots/tablet-home.png) **Home screen.** The next shot with its matched profile and recipe, the live chart, and the machine controls. | ![After a shot](docs/screenshots/tablet-after-shot.png) **After a shot.** Metrics, a too-fast/slow check for the profile, optional taste feedback and a saved shot review. |
+| ![Home screen](docs/screenshots/tablet-home.png) **Home screen.** The next shot with its matched profile and recipe, the live chart, and the machine controls. | ![Pulling a shot](docs/screenshots/tablet-pulling.png) **Pulling a shot.** Big time and weight, the profile's steps, and the live curves over its targets. |
+| ![After a shot](docs/screenshots/tablet-after-shot.png) **After a shot.** Yield, time and ratio, a too-fast/slow check for the profile, and optional taste feedback. | ![Shot review](docs/screenshots/tablet-review.png) **Shot review.** The recording checked against the profile's plan, and at most one change to try next. |
 | ![Profiles](docs/screenshots/tablet-profiles.png) **Profiles.** The AI's pick for this coffee with its reasons, the rules' ranking, and 34 community profiles. | ![Add a coffee](docs/screenshots/tablet-add-coffee.png) **Add a coffee.** Every fact is tagged as from the bag, the web, or a guess to check. |
 | ![Shelf](docs/screenshots/tablet-shelf.png) **Shelf.** Rest window, grams left and a reorder nudge for each bag. | ![Shots](docs/screenshots/tablet-shots.png) **Shots.** History with metrics, and one shot overlaid on another. |
 | ![Steam](docs/screenshots/tablet-steam.png) **Steam.** Jug presets, a countdown and a big Stop button. | ![Settings](docs/screenshots/tablet-settings.png) **Settings.** Your setup, steam and water, wake schedules, display and maintenance. |
 
 <p>
-  <img src="docs/screenshots/phone-home.png" width="250" alt="iPhone: home">
-  <img src="docs/screenshots/phone-shelf.png" width="250" alt="iPhone: shelf">
-  <img src="docs/screenshots/phone-profiles.png" width="250" alt="iPhone: profiles">
+  <img src="docs/screenshots/phone-ask.png" width="200" alt="iPhone: Ask Crema">
+  <img src="docs/screenshots/phone-home.png" width="200" alt="iPhone: home">
+  <img src="docs/screenshots/phone-shelf.png" width="200" alt="iPhone: shelf">
+  <img src="docs/screenshots/phone-profiles.png" width="200" alt="iPhone: profiles">
 </p>
 
-**On a phone:** the same app, laid out for a narrow screen.
+**On a phone:** the same app, laid out for a narrow screen. Opened from the server, it starts on **Ask Crema** (first picture): ask about your shots or leave a tasting note, by voice or typing. See [voice setup](docs/voice-setup.md).
 
-Regenerate these with `node scripts/screenshots.cjs` (needs Playwright). `node scripts/check-tablet-fit.cjs` checks that the home screen fits the tablet without scrolling: at 1340 × 800 and the scaled sizes Android may use, with and without the navigation bar, before and after a shot.
+Regenerate these with `node scripts/screenshots.cjs` (needs Playwright), or run the **Screenshots** workflow on GitHub and download its pictures. `node scripts/check-tablet-fit.cjs` checks that the home screen fits the tablet without scrolling: at 1340 × 800 and the scaled sizes Android may use, with and without the navigation bar, before and after a shot.
 
 ## Themes
 
-Six themes, chosen in Settings → Display and remembered per device. Verde is the default. The layout stays flat and the chart colours stay readable in every one.
+Seven themes, chosen in Settings → Display and remembered per device. Verde is the default. The layout stays flat and the chart colours stay readable in every one.
 
 | | | |
 |---|---|---|
 | ![Verde](docs/screenshots/theme-verde.png) **Verde (default).** Vintage Italian café: bottle green and brass. | ![Crema](docs/screenshots/theme-crema.png) **Crema.** Roasted brown and crema gold. Follows light or dark. | ![Rosso](docs/screenshots/theme-rosso.png) **Rosso.** Italian bar-machine red lacquer on polished steel. |
 | ![Acciaio](docs/screenshots/theme-acciaio.png) **Acciaio.** Industrial black and steel, like the DE1 itself. | ![Nordic](docs/screenshots/theme-nordic.png) **Nordic.** A light-roast café: birch, ink and fjord blue. | ![Notte](docs/screenshots/theme-notte.png) **Notte.** True black and dim amber for the first shot of the day. |
+| ![Cobalto](docs/screenshots/theme-cobalto.png) **Cobalto.** A Napoli bar machine: maritime navy and electric cyan. | | |
 
 ## The demo site
 
@@ -67,7 +70,7 @@ To build it locally, run `node scripts/build-site.mjs`; the site goes in `_site/
 - **Shelf**: rest window, grams left (from shot doses), reorder nudges, freeze and finish.
 - **Shots**: history with metrics, side-by-side comparison, ratings and tasting notes. Tap any number of tasting pills after a pour or in Shots, and add extra notes if you like.
 - **Settings**: your setup, steam, water and flush, machine, wake schedules, display, and descale and backflush reminders.
-- **Six themes**: Verde (the default), Crema, Rosso, Acciaio, Nordic and Notte (see below).
+- **Seven themes**: Verde (the default), Crema, Rosso, Acciaio, Nordic, Notte and Cobalto (see below).
 
 Research and design decisions: [docs/investigation.md](docs/investigation.md).
 

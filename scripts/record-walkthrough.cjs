@@ -36,7 +36,7 @@ const server = http.createServer((req, res) => {
   await new Promise((r) => server.listen(0, r));
   const { port } = server.address();
   const frames = fs.mkdtempSync(path.join(os.tmpdir(), "crema-frames-"));
-  const b = await chromium.launch();
+  const b = await chromium.launch({ args: ["--font-render-hinting=none"] });
   const p = await b.newPage({ viewport: { width: 1000, height: 620 } });
   await p.addInitScript((ms) => { window.REEL_DURATION = ms; }, SLIDE_MS);
   await p.goto(`http://localhost:${port}/`);
