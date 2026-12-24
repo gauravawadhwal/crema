@@ -50,7 +50,7 @@ Matching names do not guarantee matching behavior across these versions.
 | Steam | Partial: temperature, flow, duration presets; no heater-off, stop-mode or milk-probe UI | Keep ordinary presets; specialist Settings for advanced fields, subject to runtime limits below |
 | Hot Water | Partial: temperature, flow, volume presets; no duration editor or weight-stop/lookahead policy | Keep ordinary controls; delegate advanced Decaid policy |
 | Water Tank | Partial: level and refill warning in mm; no tank-temperature/unit editor | Keep gauge/warning; delegate machine fields. Units need Crema support |
-| Flush | Local temperature, flow, time presets | Keep; read/write current Decaid workflow |
+| Flush | Local temperature, flow, time presets; ×5 in the Flush menu runs Decaid's `Cleaning/Forward Flush x5` profile | Keep; read/write current Decaid workflow |
 | Machine Advanced Settings | Missing advanced heater/warmup fields | Specialist Settings; verify capability/read-only behavior against Decaid/firmware |
 
 ### Connections
@@ -86,7 +86,7 @@ Matching names do not guarantee matching behavior across these versions.
 
 | Streamline page | Crema exposure | Proposed owner and route |
 |---|---|---|
-| Clean | Missing cycle; local backflush reminder/Done today only | Specialist Settings / Decaid procedure; reminders do not clean |
+| Clean | Partial: one ×5 forward-flush cycle from the Flush menu, no guided detergent and rinse sequence; local backflush reminder/Done today | Flush menu for the cycle; the guided procedure stays with Decaid. ×5 doesn't reset the reminder |
 | Machine Descaling | Missing cycle; local reminder/Done today only | Specialist Settings / Decaid procedure |
 | Transport Mode | Missing air purge procedure | Specialist Settings / Decaid procedure |
 

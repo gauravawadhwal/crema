@@ -124,6 +124,7 @@ function makeDemoApi() {
     selected: { steam: 1, water: 1, flush: 1 },
   };
   let favourites = [];
+  let flushX5 = null; // what was loaded before the ×5 flush, as Crema keeps in Decaid's store
   let maintenance = { backflushEveryShots: 100, descaleEveryDays: 90, lastBackflush: iso(9), lastDescale: iso(76) };
   const listeners = [];
   const emit = (kind, data) => listeners.forEach((l) => l[kind] && l[kind](data));
@@ -222,7 +223,9 @@ function makeDemoApi() {
   function stop(next = "idle", stopReason = "apiStop") {
     clearInterval(sim.timer); sim.timer = null;
     const was = sim.state;
-    if (was === "espresso" && sim.samples.length > 20) {
+    // Like Decaid, a cleaning profile's run isn't saved as a shot.
+    const saved = was === "espresso" && sim.samples.length > 20 && !CE.isFlushX5(workflow.profile);
+    if (saved) {
       const b = all.find((x) => x.batch === workflow.context.beanBatchId);
       const last = sim.samples.at(-1);
       const id = nextShotId();
@@ -233,7 +236,7 @@ function makeDemoApi() {
     sim.state = next; sim.substate = "idle";
     sim.scaleFlow = 0;
     sim.live = { p: 0, f: 0, tp: 0, tf: 0, t: 0 };
-    snapshot(was === "espresso" && sim.samples.length > 20 ? shots.at(-1).id : null);
+    snapshot(saved ? shots.at(-1).id : null);
   }
 
   function run(state) {
@@ -243,7 +246,8 @@ function makeDemoApi() {
     sim.state = state; sim.samples = [];
     const target = Number(workflow.context.targetYield ?? 0);
     // The puck follows the loaded profile's steps.
-    const puck = state === "espresso" ? CE.shotSim(workflow.profile, { resistance: 0.92 + Math.random() * 0.16 }) : null;
+    const cleaning = CE.isFlushX5(workflow.profile);
+    const puck = state !== "espresso" ? null : cleaning ? CE.blindSim(workflow.profile) : CE.shotSim(workflow.profile, { resistance: 0.92 + Math.random() * 0.16 });
     sim.puck = puck;
     const limit = state === "steam" ? (wf.steamSettings.duration || 600) : state === "hotWater" ? wf.hotWaterData.volume / wf.hotWaterData.flow : state === "flush" ? wf.rinseData.duration : 120;
     let t = 0;
@@ -283,7 +287,7 @@ function makeDemoApi() {
           sim.substate = "pouringDone"; return stop("idle", "targetWeight");
         }
         if (puck.done && !manualKind(workflow.profile)) { sim.substate = "pouringDone"; return stop("idle", "machineEnded"); }
-        if (t > 120) { sim.substate = "pouringDone"; return stop("idle", "machineEnded"); }
+        if (t > 120 && !cleaning) { sim.substate = "pouringDone"; return stop("idle", "machineEnded"); }
       } else if (state === "steam") {
         p = 1.9 + Math.random() * 0.2; f = settings.steamFlow; sim.steamTemp = Math.max(135, sim.steamTemp - 0.08); sim.substate = "pouring";
         sim.live = { p, f, tp: 0, tf: 0, t };
@@ -435,7 +439,7 @@ function makeDemoApi() {
       const b = id ? byBag(id, batch) : null;
       const profile = demoProfiles.find((p) => recipe.profileId ? `demo:${p.title}` === recipe.profileId : p.title === recipe.profileTitle);
       if (!profile) throw new Error("The profile is not installed");
-      workflow = { profile: CE.withTemperature({ ...clone(profile), target_weight: recipe.yieldG }, recipe.tempC), context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile) ? 0 : null, beanBatchId: b?.batch ?? null, coffeeName: b?.info.name.value ?? null, coffeeRoaster: b?.info.roaster.value ?? null, grinderSetting: grinderSetting ?? null }, tempC: recipe.tempC, applied: true };
+      workflow = { profile: CE.withTemperature({ ...clone(profile), target_weight: recipe.yieldG }, recipe.tempC), context: { targetDoseWeight: recipe.doseG, targetYield: recipe.yieldG, targetWaterVolume: manualKind(profile) ? 0 : CE.volumeStop(profile, recipe.yieldG), beanBatchId: b?.batch ?? null, coffeeName: b?.info.name.value ?? null, coffeeRoaster: b?.info.roaster.value ?? null, grinderSetting: grinderSetting ?? null }, tempC: recipe.tempC, applied: true };
       sim.group = recipe.tempC;
       await wait(250);
       return clone(workflow);
@@ -548,6 +552,28 @@ function makeDemoApi() {
         if (!workflow.applied) return null; // the demo's starting workflow is a placeholder, not a load
         const c = workflow.context;
         return { profileTitle: workflow.profile.title, profileShape: brewProfileShape(workflow.profile), manual: manualKind(workflow.profile), coffeeName: c.coffeeName ?? null, coffeeRoaster: c.coffeeRoaster ?? null, doseG: c.targetDoseWeight, yieldG: c.targetYield, tempC: workflow.tempC ?? null, grind: String(c.grinderSetting ?? ""), batchId: c.beanBatchId ?? null, profile: clone(workflow.profile) };
+      },
+      flushX5: {
+        get: async () => clone(flushX5),
+        loaded: async () => CE.isFlushX5(workflow.profile),
+        async load() {
+          const profile = CE.flushX5Outline();
+          flushX5 = { ...CE.flushX5Record({ profile, workflow, existing: flushX5, now: new Date().toISOString() }), was: CE.isFlushX5(workflow.profile) ? flushX5?.was : clone(workflow) };
+          const load = CE.flushX5Load(profile);
+          workflow = { ...workflow, profile: clone(load.profile), context: { ...workflow.context, ...load.context } };
+          await wait(250);
+          return clone(flushX5);
+        },
+        async running() { if (flushX5) flushX5 = { ...flushX5, phase: "running", startedAt: new Date().toISOString() }; },
+        async restore() {
+          const rec = flushX5; flushX5 = null;
+          if (!rec || !CE.isFlushX5(workflow.profile)) return "replaced";
+          if (!rec.was) return "unknown";
+          workflow = rec.was;
+          await wait(150);
+          return "restored";
+        },
+        async clear() { flushX5 = null; },
       },
       workflowSettings: {
         get: async () => clone(wf),

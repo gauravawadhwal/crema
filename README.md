@@ -27,7 +27,7 @@ All from the demo: a 1340 × 800 landscape tablet (the DE1 tablet size) and an i
 | | |
 |---|---|
 | ![Home screen](docs/screenshots/tablet-home.png) **Home screen.** The next shot with its matched profile and recipe, the live chart, and the machine controls. | ![After a shot](docs/screenshots/tablet-after-shot.png) **After a shot.** Metrics, a too-fast/slow check for the profile, optional taste feedback and a saved shot review. |
-| ![Profiles](docs/screenshots/tablet-profiles.png) **Profiles.** The AI's pick for this coffee with its reasons, the rules' ranking, and 31 community profiles. | ![Add a coffee](docs/screenshots/tablet-add-coffee.png) **Add a coffee.** Every fact is tagged as from the bag, the web, or a guess to check. |
+| ![Profiles](docs/screenshots/tablet-profiles.png) **Profiles.** The AI's pick for this coffee with its reasons, the rules' ranking, and 34 community profiles. | ![Add a coffee](docs/screenshots/tablet-add-coffee.png) **Add a coffee.** Every fact is tagged as from the bag, the web, or a guess to check. |
 | ![Shelf](docs/screenshots/tablet-shelf.png) **Shelf.** Rest window, grams left and a reorder nudge for each bag. | ![Shots](docs/screenshots/tablet-shots.png) **Shots.** History with metrics, and one shot overlaid on another. |
 | ![Steam](docs/screenshots/tablet-steam.png) **Steam.** Jug presets, a countdown and a big Stop button. | ![Settings](docs/screenshots/tablet-settings.png) **Settings.** Your setup, steam and water, wake schedules, display and maintenance. |
 
@@ -60,10 +60,10 @@ To build it locally, run `node scripts/build-site.mjs`; the site goes in `_site/
 
 ## Features
 
-- **A full home screen for the machine.** It has Espresso, Steam, Hot water, Flush and Stop with presets, live pressure, flow, weight and temperature with profile targets, a reference-shot overlay, a swipeable favourites carousel, the water tank, the scale, sleep and wake, and "ready in N minutes". It fits a 1340 × 800 tablet in one screen. See [docs/parity.md](docs/parity.md) for the full comparison with the Decent app.
+- **A full home screen for the machine.** It has Espresso, Steam, Hot water, Flush (once, or ×5 with a blind basket to clean the group) and Stop with presets, live pressure, flow, weight and temperature with profile targets, a reference-shot overlay, a swipeable favourites carousel, the water tank, the scale, sleep and wake, and "ready in N minutes". It fits a 1340 × 800 tablet in one screen. See [docs/parity.md](docs/parity.md) for the full comparison with the Decent app.
 - **Add a coffee** by photographing the bag, searching, or pasting the roaster's link (with the AI server). Crema reads the bag (including the roast date), finds the roaster's page and product photo, and tags every fact with where it came from. Without AI, type in the details from the bag.
-- **Profile recommendations from the coffee's description.** It ranks 31 community profiles (Adaptive, D-Flow, A-Flow, Londonium, Extractamundo Dos, allongés, turbo shots and more, described from their authors' own notes) against what the roaster and bag say. It also takes your setup into account (milk or straight, scale, burrs, experience). With AI on, the AI then picks one of the top matches and explains why in plain words.
-- **Dial in**: rate a shot (sour ↔ bitter, thin ↔ heavy, stars) and get the one change to make next. Shots outside the profile's time window are flagged.
+- **Profile recommendations from the coffee's description.** It ranks 34 community profiles (Adaptive, D-Flow, A-Flow, Londonium, Extractamundo Dos, allongés, turbo shots and more, described from their authors' own notes) against what the roaster and bag say. It also takes your setup into account (milk or straight, scale, burrs, experience). With AI on, the AI then picks one of the top matches and explains why in plain words.
+- **Dial in**: rate a shot (sour ↔ bitter, thin ↔ heavy, stars) and get the one change to make next. Crema judges the shot by what its profile's author watches (end flow, peak pressure, drips or time), and leaves a balanced shot alone however fast it ran. Shots outside the profile's time window are flagged.
 - **Shelf**: rest window, grams left (from shot doses), reorder nudges, freeze and finish.
 - **Shots**: history with metrics, side-by-side comparison, ratings and tasting notes. Tap any number of tasting pills after a pour or in Shots, and add extra notes if you like.
 - **Settings**: your setup, steam, water and flush, machine, wake schedules, display, and descale and backflush reminders.

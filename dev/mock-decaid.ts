@@ -15,7 +15,8 @@ import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { findProfile } from "../server/profiles/catalog.js";
-import { outlineProfile, shotSim } from "../server/profiles/curve.js";
+import { blindSim, outlineProfile, shotSim } from "../server/profiles/curve.js";
+import { flushX5Outline } from "../server/control/flush-x5.js";
 import { CHARGING_MODES, NIGHT_MINUTE_MAX, NIGHT_MINUTE_MIN, SCALE_POWER_MODES } from "../server/control/decaid-settings.js";
 
 type Json = Record<string, any>;
@@ -40,6 +41,9 @@ const profiles = PROFILE_TITLES.map((title, i) => ({
 
 // Decaid 0.9.1 bundled profile data; used only by the simulators/demo.
 profiles.push(...JSON.parse(readFileSync(new URL("../samples/manual-profiles.json", import.meta.url), "utf8")).map((profile: Json, i: number) => ({ id: `manual-${i}`, profile, visibility: "visible", isDefault: true })));
+
+// A cleaning profile, like the ones Decaid bundles; Crema runs it as the ×5 flush.
+profiles.push({ id: "cleaning-x5", profile: flushX5Outline() as Json as (typeof profiles)[number]["profile"], visibility: "visible", isDefault: true });
 
 const beans: Json[] = [];
 const kv: Record<string, Record<string, unknown>> = {};
@@ -138,7 +142,7 @@ const sim = {
   live: { pressure: 0, flow: 0, targetPressure: 0, targetFlow: 0, elapsed: 0, profileFrame: 0 } as Json,
   timer: null as NodeJS.Timeout | null,
   /** The running shot's puck, for skipStep. */
-  puck: null as ReturnType<typeof shotSim> | null,
+  puck: null as ReturnType<typeof shotSim> | ReturnType<typeof blindSim> | null,
   samples: [] as Json[],
   lastActive: Date.now(),
 };
@@ -147,7 +151,14 @@ const sim = {
 function stop(next = "idle", stopReason = "apiStop") {
   if (sim.timer) clearInterval(sim.timer);
   sim.timer = null;
-  if (sim.state === "espresso" && sim.samples.length > 10) recordShot(stopReason);
+  if (sim.state === "espresso" && sim.samples.length > 10) {
+    // Like Decaid: a cleaning profile isn't saved as a shot. It looks at the workflow when
+    // it closes the run, up to 4 s after the machine stops, so an espresso profile written
+    // before then files the cleaning run as a coffee.
+    if (workflow.profile?.beverage_type === "cleaning") {
+      setTimeout(() => { if (workflow.profile?.beverage_type !== "cleaning") recordShot(stopReason); }, 4000);
+    } else recordShot(stopReason);
+  }
   sim.state = next;
   sim.substate = next === "idle" ? "idle" : next;
   sim.scaleFlow = 0;
@@ -167,7 +178,8 @@ function run(state: string) {
   const ctx = workflow.context ?? {};
   const target = Number(ctx.targetYield ?? 36);
   // The puck follows the loaded profile's steps; resistance varies like grind does.
-  const puck = state === "espresso" ? shotSim(workflow.profile ?? {}, { resistance: 0.9 + Math.random() * 0.2 }) : null;
+  const cleaning = workflow.profile?.beverage_type === "cleaning";
+  const puck = state !== "espresso" ? null : cleaning ? blindSim(workflow.profile) : shotSim(workflow.profile ?? {}, { resistance: 0.9 + Math.random() * 0.2 });
   sim.puck = puck;
   const limit =
     state === "steam" ? Number(shotSettings.targetSteamDuration || 600) :
@@ -198,7 +210,7 @@ function run(state: string) {
       // Stop at weight using Decaid's `weightFlowMultiplier`, followed by realistic post-stop drip settling (only while a scale is connected).
       const mult = Number(reaSettings.weightFlowMultiplier ?? 1.0);
       const reachedWeight = sim.scaleConnected && target > 0 && cupW + wf * mult >= target;
-      if (reachedWeight || (puck!.done && workflow.profile?.beverage_type !== "manual") || t >= 120) {
+      if (reachedWeight || (puck!.done && workflow.profile?.beverage_type !== "manual") || (t >= 120 && !cleaning)) {
         if (reachedWeight) {
           const drip = 0.25 + wf * 1.15;
           for (let k = 1; k <= 4; k++) {
@@ -596,7 +608,15 @@ const server = createServer(async (req, res) => {
       return send(res, 200, kv[ns][key]);
     }
     // library
-    if (m === "GET" && p === "/api/v1/profiles") return send(res, 200, profiles);
+    if (m === "GET" && p === "/api/v1/profiles") return send(res, 200, profiles.filter((x) => url.searchParams.get("includeHidden") === "true" || x.visibility === "visible"));
+    // dev helper: hide or purge a profile by title, as someone can in Decaid
+    if (m === "POST" && p === "/dev/profiles") {
+      const b = await body(req);
+      const i = profiles.findIndex((x) => x.profile.title === b.title);
+      if (i < 0) return send(res, 404, { error: "not found" });
+      if (b.purge) profiles.splice(i, 1); else profiles[i].visibility = b.visibility ?? "visible";
+      return send(res, 200, { ok: true });
+    }
     if (m === "GET" && p === "/api/v1/beans") return send(res, 200, beans.filter((b) => url.searchParams.get("includeArchived") === "true" || !b.archived));
     if (m === "POST" && p === "/api/v1/beans") {
       const b = { id: randomUUID(), archived: false, createdAt: new Date().toISOString(), ...(await body(req)) };

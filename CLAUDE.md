@@ -21,7 +21,7 @@ Crema is a custom home screen and companion app for the **Decent DE1** espresso 
 | `server/control/` | Pure machine decisions and shared record logic (reconcile, load-hold, shot state, bag weight, record merges). Bundled into `skin/engine.js` |
 | `server/shared/defaults.ts` | Defaults for Crema records in Decaid's key-value store |
 | `server/llm/` | AI provider chain: `claude-cli`, `codex-cli`, `anthropic-api`, `gemini-api`, `mock` |
-| `server/profiles/` | `catalog.ts` (31 community profiles), `match.ts` (ranking), `curve.ts` (profile steps and puck simulation) |
+| `server/profiles/` | `catalog.ts` (34 community profiles), `match.ts` (ranking), `dial.ts` (reads a shot by the signal its profile is steered by), `curve.ts` (profile steps and puck simulation) |
 | `server/recommend/` | `rules.ts` (baseline rules), `local.ts` (rules recipe and dial-in), `index.ts` (AI choice and dial-in) |
 | `server/identify.ts`, `images.ts` | Coffee identification and roaster product photos |
 | `server/safe-fetch.ts` | Safe outbound URL fetching (public IPs only, DNS/redirect checks, size and time limits) |

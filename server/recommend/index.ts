@@ -1,11 +1,12 @@
 import type { ProviderChain } from "../llm/index.js";
-import { findProfile } from "../profiles/catalog.js";
+import { findProfile, type CatalogProfile } from "../profiles/catalog.js";
+import { dialTarget } from "../profiles/dial.js";
 import { rankProfiles, type Candidate, type Preferences } from "../profiles/match.js";
 import { DialInAdvice, Recipe, type BeanInfo, type TasteFeedback } from "../schema.js";
 import { baseline, type Baseline } from "./rules.js";
 import { rulesDialIn, rulesRecipe, strip, type PastShot, type RecommendInput } from "./local.js";
 
-export { rulesDialIn, rulesRecipe, toPastShot, withTemperature, type PastShot, type RecommendInput } from "./local.js";
+export { rulesDialIn, rulesRecipe, toPastShot, volumeStop, withTemperature, type PastShot, type RecommendInput } from "./local.js";
 
 export interface RecommendOutput {
   recipe: Recipe;
@@ -24,9 +25,15 @@ How to choose:
 - Past shots outrank everything: repeat what scored well, and move away from what didn't.
 - profileTitle MUST be one of the candidate titles, copied exactly.
 - Keep dose, yield and temperature close to that candidate's suggested recipe unless you have a reason (a roaster recipe, past shots, the milk preference).
-- dialIn: specific guidance for this coffee on this profile (targets like dripping weight, flow rate or shot time, and which way to grind first).
+- dialIn: specific guidance for this coffee on this profile. Each candidate's steerBy names the reading its author judges the shot by (endFlow in ml/s, peakPressure in bar, dripWeight in g before the ramp, or time), its target range, and whether to correct taste with grind or yield first. Build the guidance on that, not on shot time alone. Give numbers only from the candidate's own guidance and steerBy.
 - rationale: 2–4 short bullets in plain words that connect the coffee's description to the profile. alternatives: up to 2 other candidates worth trying next, each with a one-line reason.
 - grindHint is relative guidance; you don't know the user's grinder numbers unless past shots include them.`;
+
+/** The dial-in target as the prompts show it, without the step number only the app needs. */
+function steerBy(p: CatalogProfile | null) {
+  const d = dialTarget(p);
+  return { signal: d.signal, ...(d.signal === "time" ? {} : { target: d.range }), correctTasteWith: d.first };
+}
 
 export async function recommend(llm: ProviderChain, input: RecommendInput): Promise<RecommendOutput> {
   const b = baseline(input.bean, { doseG: input.preferences?.basketDoseG });
@@ -49,6 +56,7 @@ export async function recommend(llm: ProviderChain, input: RecommendInput): Prom
     emphasises: c.profile.emphasises,
     character: c.profile.character,
     authorGuidance: c.profile.dialIn,
+    steerBy: steerBy(c.profile),
     rulesScore: c.score,
     reasons: c.reasons,
     cautions: c.cautions,
@@ -75,7 +83,7 @@ export async function recommend(llm: ProviderChain, input: RecommendInput): Prom
   }
 }
 
-const DIAL_SYSTEM = `You help dial in espresso on a Decent DE1. Suggest exactly ONE change for the next shot, the one most likely to improve it. Use the profile author's own dial-in guidance when it's given. The taste feedback scales: sourBitter runs from -2 (very sour) through 0 (balanced) to +2 (very bitter); body from -2 (thin) through 0 to +2 (heavy); enjoyment from 0 to 10 (the user's star rating in half stars, so 10 is five stars; missing or null means they didn't rate it). Read the notes too. Standard logic: sour/thin/fast means under-extracted (grind finer, or raise yield or temperature); bitter/harsh/slow means over-extracted (grind coarser, or lower yield or temperature). Prefer grind changes first, then yield, then temperature. Suggest switching profiles only after several shots that aren't working.`;
+const DIAL_SYSTEM = `You help dial in espresso on a Decent DE1. Suggest exactly ONE change for the next shot, the one most likely to improve it. Use the profile author's own dial-in guidance when it's given. The taste feedback scales: sourBitter runs from -2 (very sour) through 0 (balanced) to +2 (very bitter); body from -2 (thin) through 0 to +2 (heavy); enjoyment from 0 to 10 (the user's star rating in half stars, so 10 is five stars; missing or null means they didn't rate it). Read the notes too. Standard logic: sour/thin means under-extracted (grind finer, or raise yield or temperature); bitter/harsh means over-extracted (grind coarser, or lower yield or temperature). Taste comes before time: a shot that tastes balanced and was enjoyed is not wrong because it ran fast or slow. steerBy names the reading this profile is judged by and its target; the shots carry it as endFlowMlS, peakPressureBar or dripsG when it was recorded, and shot time stands in when it wasn't. Get that reading into range with the grind first. Once it is, correct the taste with what steerBy names, then the other, then temperature. Suggest switching profiles only after several shots that aren't working.`;
 
 export async function dialIn(
   llm: ProviderChain,
@@ -89,10 +97,10 @@ export async function dialInWithSource(
   input: { bean: BeanInfo; recipe: Recipe; shot: PastShot; feedback: TasteFeedback; history?: PastShot[] },
 ): Promise<{ advice: DialInAdvice; source: string }> {
   try {
-    const guidance = findProfile(input.recipe.profileTitle)?.dialIn ?? null;
+    const profile = findProfile(input.recipe.profileTitle);
     const { value: advice, provider } = await llm.structuredWithProvider({
       system: DIAL_SYSTEM,
-      prompt: JSON.stringify({ ...input, profileAuthorGuidance: guidance }),
+      prompt: JSON.stringify({ ...input, profileAuthorGuidance: profile?.dialIn ?? null, steerBy: steerBy(profile) }),
       schema: DialInAdvice,
       schemaName: "DialInAdvice",
     });
