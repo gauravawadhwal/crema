@@ -9,6 +9,13 @@
  *
  *   npm run mock:decaid      # listens on :8080 like the real thing
  *   curl -X PUT localhost:8080/api/v1/machine/state/espresso
+ *
+ * It reports no group-head controls, so a start from a screen works. With them
+ * (MOCK_GHC=1, or POST /dev/machine/ghc {"present":true}) it ignores those starts, as the
+ * DE1's firmware does, and POST /dev/machine/press {"state":"espresso"} is the group head.
+ * Like Decaid, it saves a shot a few seconds after the machine stops, under the workflow
+ * it holds by then, and says so on ws/v1/machine/shotState (MOCK_SHOT_STATE=0: it has no
+ * such stream).
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -140,6 +147,10 @@ const sim = {
   scaleFlow: 0,
   scaleBattery: 86,
   live: { pressure: 0, flow: 0, targetPressure: 0, targetFlow: 0, elapsed: 0, profileFrame: 0 } as Json,
+  /** Group-head controls: the machine reports them and then only starts there. */
+  ghc: process.env.MOCK_GHC === "1",
+  /** What ws/v1/machine/shotState last said. */
+  shotState: "idle",
   timer: null as NodeJS.Timeout | null,
   /** The running shot's puck, for skipStep. */
   puck: null as ReturnType<typeof shotSim> | ReturnType<typeof blindSim> | null,
@@ -148,16 +159,30 @@ const sim = {
 };
 
 
+/** How long Decaid waits for the scale to settle before it saves a shot (its own limit). */
+const SAVE_DELAY_MS = 4000;
+const shotStateSockets = new Set<WebSocket>();
+function setShotState(state: string) {
+  sim.shotState = state;
+  for (const ws of shotStateSockets) if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(shotStateFrame()));
+}
+const shotStateFrame = () => ({ event: "state", timestamp: new Date().toISOString(), state: sim.shotState, machineState: sim.state, decision: null });
+
 function stop(next = "idle", stopReason = "apiStop") {
   if (sim.timer) clearInterval(sim.timer);
   sim.timer = null;
-  if (sim.state === "espresso" && sim.samples.length > 10) {
-    // Like Decaid: a cleaning profile isn't saved as a shot. It looks at the workflow when
-    // it closes the run, up to 4 s after the machine stops, so an espresso profile written
-    // before then files the cleaning run as a coffee.
-    if (workflow.profile?.beverage_type === "cleaning") {
-      setTimeout(() => { if (workflow.profile?.beverage_type !== "cleaning") recordShot(stopReason); }, 4000);
-    } else recordShot(stopReason);
+  if (sim.state === "espresso") {
+    // Like Decaid: it closes the run up to 4 s after the machine stops (at once with no
+    // scale) and builds the record from the workflow it holds then. A recipe written
+    // before that gets the shot. A cleaning profile isn't saved, but one replaced by an
+    // espresso profile too soon is filed as a coffee.
+    const samples = sim.samples, cup = sim.scaleConnected ? sim.scaleWeight - sim.scaleOffset : null, endedAt = Date.now();
+    const close = () => {
+      if (samples.length > 10 && workflow.profile?.beverage_type !== "cleaning") recordShot(stopReason, samples, cup, endedAt);
+      setShotState("finished");
+      setShotState(sim.state === "espresso" ? "pouring" : "idle"); // the next shot may be running already
+    };
+    if (cup != null) { setShotState("stopping"); setTimeout(close, SAVE_DELAY_MS); } else close();
   }
   sim.state = next;
   sim.substate = next === "idle" ? "idle" : next;
@@ -173,6 +198,7 @@ function run(state: string) {
   }
   if (sim.timer) stop();
   sim.state = state;
+  if (state === "espresso") setShotState("pouring");
   sim.lastActive = Date.now();
   sim.samples = [];
   const ctx = workflow.context ?? {};
@@ -239,14 +265,14 @@ function run(state: string) {
   }, 100);
 }
 
-function recordShot(stopReason: string | null = null) {
+function recordShot(stopReason: string | null = null, samples = sim.samples, cup: number | null = sim.scaleWeight - sim.scaleOffset, endedAt = Date.now()) {
   const ctx = workflow.context ?? {};
-  const start = Date.now() - sim.samples.length * 100;
+  const start = endedAt - samples.length * 100;
   const shot = {
     id: `shot-${new Date().toISOString().replace(/[:.]/g, "-")}`,
-    timestamp: new Date().toISOString(),
+    timestamp: new Date(endedAt).toISOString(),
     stopReason,
-    measurements: sim.samples.filter((_, i) => i % 2 === 0 || i === sim.samples.length - 1).map((s) => ({
+    measurements: samples.filter((_, i) => i % 2 === 0 || i === samples.length - 1).map((s) => ({
       machine: { timestamp: new Date(start + s.t * 1000).toISOString(), state: { state: "espresso", substate: s.substate ?? "pouring" },
         flow: +s.f.toFixed(2), pressure: +s.p.toFixed(2), targetFlow: s.tf, targetPressure: s.tp, profileFrame: s.frame,
         mixTemperature: +(s.temp - 0.3).toFixed(1), groupTemperature: +s.temp.toFixed(1),
@@ -255,7 +281,7 @@ function recordShot(stopReason: string | null = null) {
       volume: s.volume,
     })),
     workflow: { name: workflow.name, profile: structuredClone(workflow.profile), context: { ...ctx } },
-    annotations: { actualDoseWeight: ctx.targetDoseWeight ?? 18, actualYield: sim.scaleConnected ? +(sim.scaleWeight - sim.scaleOffset).toFixed(1) : null },
+    annotations: { actualDoseWeight: ctx.targetDoseWeight ?? 18, actualYield: cup == null ? null : +cup.toFixed(1) },
   };
   shots.unshift(shot);
   return shot;
@@ -409,10 +435,13 @@ const server = createServer(async (req, res) => {
       sim.connectionError = b.kind ? connectionError(b.kind, b.severity ?? "error", b.message ?? b.kind, b.suggestion ?? null) : null;
       return devicesChanged(res);
     }
+    // The group head itself: fit or remove its controls, and press one.
+    if (m === "POST" && p === "/dev/machine/ghc") { sim.ghc = !!(await body(req)).present; return send(res, 200, { present: sim.ghc }); }
+    if (m === "POST" && p === "/dev/machine/press") { sim.lastActive = Date.now(); run((await body(req)).state ?? "espresso"); return send(res, 200, snapshot()); }
     // machine
     if (p.startsWith("/api/v1/machine/") && !sim.machineConnected && m !== "GET") return send(res, 503, { error: "No machine connected" });
     if (m === "GET" && p === "/api/v1/machine/state") return send(res, 200, snapshot());
-    if (m === "GET" && p === "/api/v1/machine/info") return send(res, 200, { model: "DE1+ (simulated)", serialNumber: "SIM-0001", GHC: true, firmwareVersion: "1352" });
+    if (m === "GET" && p === "/api/v1/machine/info") return send(res, 200, { model: "DE1+ (simulated)", serialNumber: "SIM-0001", GHC: sim.ghc, firmwareVersion: "1352" });
     if ((match = p.match(/^\/api\/v1\/machine\/state\/(\w+)$/)) && m === "PUT") {
       const next = match[1];
       sim.lastActive = Date.now();
@@ -424,14 +453,17 @@ const server = createServer(async (req, res) => {
       } else if (next === "skipStep") {
         // Like Decaid's simulated DE1: one step on, still in espresso; nothing outside a shot.
         if (sim.state === "espresso") sim.puck?.skip();
-      } else if (["espresso", "steam", "hotWater", "flush"].includes(next)) run(next);
+      } else if (["espresso", "steam", "hotWater", "flush"].includes(next)) {
+        // With group-head controls the firmware takes no start from an app, and Decaid's answer doesn't say so.
+        if (!sim.ghc) run(next);
+      }
       else return send(res, 400, { error: `unsupported state ${next}` });
       return send(res, 200, snapshot());
     }
     // Older Crema/mock form, kept for the tests: PUT /machine/state {state}
     if (p === "/api/v1/machine/state" && (m === "PUT" || m === "POST")) {
       const { state } = await body(req);
-      if (state === "espresso") run("espresso");
+      if (state === "espresso" && !sim.ghc) run("espresso");
       return send(res, 200, snapshot());
     }
     // Like Decaid 0.9.1: no GET (read ws/v1/machine/shotSettings instead), and a
@@ -785,6 +817,7 @@ const streams: Record<string, { hz: number; frame: () => unknown }> = {
   "/ws/v1/devices": { hz: 0, frame: () => devices() },
   "/ws/v1/machine/snapshot": { hz: 10, frame: snapshot },
   "/ws/v1/scale/snapshot": { hz: 10, frame: () => ({ timestamp: new Date().toISOString(), weight: +(sim.scaleWeight - sim.scaleOffset).toFixed(2), flow: +sim.scaleFlow.toFixed(2), batteryLevel: sim.scaleBattery }) },
+  "/ws/v1/machine/shotState": { hz: 0, frame: shotStateFrame },
   "/ws/v1/machine/waterLevels": { hz: 1, frame: () => ({ currentLevel: Math.round(sim.water), refillLevel: sim.refill }) },
   "/ws/v1/machine/shotSettings": { hz: 0.5, frame: () => shotSettings },
   "/ws/v1/plugins/time-to-ready.reaplugin/timeToReady": {
@@ -794,6 +827,7 @@ const streams: Record<string, { hz: number; frame: () => unknown }> = {
       : { status: sim.state === "sleeping" ? "not_heating" : "reached", remainingTimeMs: 0 },
   },
 };
+if (process.env.MOCK_SHOT_STATE === "0") delete streams["/ws/v1/machine/shotState"];
 let refuseSockets = false;
 const wss = new WebSocketServer({ noServer: true });
 const liveSockets = new Set<WebSocket & { path: string; frozen?: boolean }>();
@@ -818,6 +852,13 @@ server.on("upgrade", (req, socket, head) => {
         } catch {}
       });
       ws.on("close", () => devicesSockets.delete(ws));
+      return;
+    }
+    if (path === "/ws/v1/machine/shotState") {
+      // The current state on connect, then every change; no timer.
+      shotStateSockets.add(ws);
+      ws.send(JSON.stringify(shotStateFrame()));
+      ws.on("close", () => shotStateSockets.delete(ws));
       return;
     }
     if (path === "/ws/v1/scale/snapshot") {
