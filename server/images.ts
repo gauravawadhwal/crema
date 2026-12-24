@@ -13,10 +13,17 @@ import { isSafeUrl, PAGE_ACCEPT, safeFetch, UnsafeAddressError, warnFetchFailure
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif" };
+// A page can list several pictures. Try a few, and don't start another one late: the
+// app gives a refetch 30 seconds, and one download can take 12 of them.
+const MAX_CANDIDATES = 3;
+const LAST_START_MS = 15_000;
 const IMAGE_ACCEPT = "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8";
 
 type ProductPhoto = { status: "found"; imageUrl: string; path: string } | { status: "missing" | "failed" | "unchecked" };
-class UnexpectedStatusError extends Error {}
+class UnexpectedStatusError extends Error {
+  readonly status: number;
+  constructor(status: number) { super(`HTTP ${status}`); this.status = status; }
+}
 class UnexpectedMediaTypeError extends Error {}
 
 export const imageDir = () => path.resolve(process.env.CREMA_IMAGES ?? "data/images");
@@ -39,8 +46,11 @@ export function isPlaceholderImage(raw: string): boolean {
 
 const decode = (s: string) => s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
-/** Find the main product image URL in a product page's HTML. */
-export function productImageFromHtml(html: string, pageUrl: string): string | null {
+/** The main product image URL in a product page's HTML. */
+export const productImageFromHtml = (html: string, pageUrl: string): string | null => productImagesFromHtml(html, pageUrl)[0] ?? null;
+
+/** Every usable product image URL in a product page's HTML, best first. */
+export function productImagesFromHtml(html: string, pageUrl: string): string[] {
   const metas = [...html.matchAll(/<meta\s+[^>]*>/gi)].map((m) => m[0]);
   const attr = (tag: string, name: string) => tag.match(new RegExp(`${name}\\s*=\\s*["']([^"']+)["']`, "i"))?.[1];
   const candidates: string[] = [];
@@ -79,6 +89,7 @@ export function productImageFromHtml(html: string, pageUrl: string): string | nu
   }
 
   let blocked = false;
+  const usable = new Map<string, string>();
   for (const c of candidates) {
     let abs: string;
     try {
@@ -87,43 +98,48 @@ export function productImageFromHtml(html: string, pageUrl: string): string | nu
       continue;
     }
     if (isPlaceholderImage(abs)) continue;
-    if (isSafeUrl(abs)) return abs;
-    blocked = true;
+    if (!isSafeUrl(abs)) { blocked = true; continue; }
+    // Shopify lists one picture under http and https; keep the first.
+    const key = abs.replace(/^https?:/, "");
+    if (!usable.has(key)) usable.set(key, abs);
   }
-  if (blocked) throw new UnsafeAddressError("no public image candidate");
-  return null;
+  if (blocked && !usable.size) throw new UnsafeAddressError("no public image candidate");
+  return [...usable.values()];
 }
 
 async function fetchLimited(url: string, accept: string) {
   const res = await safeFetch(url, { accept, maxBytes: MAX_BYTES, timeoutMs: 12_000 });
-  if (res.status < 200 || res.status >= 300) throw new UnexpectedStatusError(`HTTP ${res.status}`);
+  if (res.status < 200 || res.status >= 300) throw new UnexpectedStatusError(res.status);
   return res;
 }
 
-/** Look up the product image on a roaster's page. Returns null when there isn't one. */
-async function findProductImage(productUrl: string): Promise<string | null> {
+/** Look up the product images on a roaster's page, best first. Empty when there aren't any. */
+async function findProductImages(productUrl: string): Promise<string[]> {
   const { body, type, url } = await fetchLimited(productUrl, PAGE_ACCEPT);
   if (type && !type.includes("html")) throw new UnexpectedMediaTypeError();
-  return productImageFromHtml(body.toString("utf8"), url);
+  return productImagesFromHtml(body.toString("utf8"), url);
 }
 
 /** A lookup is successful only when Crema can serve the image from its cache. */
 export async function fetchProductPhoto(pages: string[], fallback: string | null = null): Promise<ProductPhoto> {
   let failed = false;
-  let imageUrl: string | null = null;
+  const lastStart = Date.now() + LAST_START_MS;
+  let candidates: string[] = [];
   for (const page of pages) {
     try {
-      imageUrl = await findProductImage(page);
-      if (imageUrl) break;
+      candidates = (await findProductImages(page)).slice(0, MAX_CANDIDATES);
+      if (candidates.length) break;
     } catch (error) {
       warnFetchFailure("Product image lookup failed", page, error);
       failed = true;
     }
   }
-  imageUrl ??= fallback && !isPlaceholderImage(fallback) ? fallback : null;
-  if (imageUrl) {
+  if (!candidates.length && fallback && !isPlaceholderImage(fallback)) candidates = [fallback];
+  for (const [i, imageUrl] of candidates.entries()) {
+    if (i && Date.now() > lastStart) break;
     const cached = await cacheImage(imageUrl);
-    return cached ? { status: "found", imageUrl, path: cached } : { status: "failed" };
+    if (cached) return { status: "found", imageUrl, path: cached };
+    failed = true;
   }
   return { status: failed ? "failed" : pages.length ? "missing" : "unchecked" };
 }
