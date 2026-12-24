@@ -37,6 +37,8 @@ Steps 1–2 make real AI calls (cost and time); the rest are free and local. Run
    ```
    Updates `docs/media/walkthrough.webp` (the README animation, about 5–6 MB) and `walkthrough.mp4`. Needs ffmpeg with `libwebp_anim` and `libx264`.
 
+   No browser here? The **Screenshots** workflow (`.github/workflows/screenshots.yml`) runs steps 4 and 5 on GitHub and keeps the results as a download. It commits nothing: look at each picture, then copy them into `docs/`.
+
 6. **Publish**: push to `main`. `.github/workflows/pages.yml` rebuilds `_site/` and deploys it to the repository's GitHub Pages site (`https://<owner>.github.io/<repo>/`). Check the run with:
    ```bash
    gh run list --workflow pages.yml --limit 1

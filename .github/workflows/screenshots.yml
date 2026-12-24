@@ -1,0 +1,48 @@
+# Takes the README screenshots and records the walkthrough in a real Chromium, and
+# keeps them as a download (Actions → the run → Artifacts). It never commits: check
+# each picture, then copy them into docs/. Run it by hand after a UI change; it also
+# runs on pull requests that change what it captures with.
+name: Screenshots
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/screenshots.cjs
+      - scripts/record-walkthrough.cjs
+      - demo/walkthrough.html
+      - .github/workflows/screenshots.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: ffmpeg, for the walkthrough
+        run: sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+      - run: node scripts/screenshots.cjs
+      - run: node scripts/build-site.mjs && node scripts/record-walkthrough.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: readme-screenshots
+          path: |
+            docs/screenshots/
+            docs/media/
+          retention-days: 7

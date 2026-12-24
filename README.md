@@ -39,7 +39,7 @@ All from the demo: a 1340 × 800 landscape tablet (the DE1 tablet size) and an i
 
 **On a phone:** the same app, laid out for a narrow screen.
 
-Regenerate these with `node scripts/screenshots.cjs` (needs Playwright). `node scripts/check-tablet-fit.cjs` checks that the home screen fits the tablet without scrolling: at 1340 × 800 and the scaled sizes Android may use, with and without the navigation bar, before and after a shot.
+Regenerate these with `node scripts/screenshots.cjs` (needs Playwright), or run the **Screenshots** workflow on GitHub and download its pictures. `node scripts/check-tablet-fit.cjs` checks that the home screen fits the tablet without scrolling: at 1340 × 800 and the scaled sizes Android may use, with and without the navigation bar, before and after a shot.
 
 ## Themes
 
