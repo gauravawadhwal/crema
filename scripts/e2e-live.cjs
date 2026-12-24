@@ -814,7 +814,8 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
       // Keep a second device open before the addition: a reload mustn't be needed.
       const tablet = await browser.newPage({ viewport: { width: 1340, height: 800 } });
       await tablet.goto(`http://localhost:${SKIN}/?full&decaid=http://localhost:${MOCK}#shelf`);
-      await tablet.waitForFunction(() => S.shelfLoaded && S.current?.recipe, null, { timeout: 15000 });
+      // The recipe panel is drawn once the reference shot has been read, a moment after the coffee is chosen.
+      await tablet.waitForFunction(() => S.shelfLoaded && S.current?.recipe && document.querySelector('[data-value="dose"]'), null, { timeout: 15000 });
       await tablet.evaluate(() => { (document.querySelector('[data-value="dose"]').click(), document.querySelector('#valuePlus').click(), document.querySelector('#valueSet').click()); });
       const editedDose = await tablet.evaluate(() => S.next.doseG);
       // A decision made while Crema is still opening (here, held at the ×5 flush check) isn't
