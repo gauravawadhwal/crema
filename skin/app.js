@@ -943,6 +943,33 @@ function makeLiveApi(conn) {
           profile: w.profile ?? null, // its steps name what pour mode shows
         };
       },
+      // The ×5 flush: Decaid's own cleaning profile in place of the coffee's, and a record
+      // (server/control/flush-x5.ts) of what to put back.
+      flushX5: {
+        async get() { const r = await kvGet("flushX5", null); return r?.armedAt ? r : null; },
+        loaded: async () => E.isFlushX5((await j(D("/workflow"))).profile),
+        async load() {
+          // Hiding a bundled profile in Decaid keeps it, so ask for hidden ones too.
+          const [profiles, workflow, existing] = await Promise.all([j(D("/profiles?includeHidden=true")), j(D("/workflow")), this.get()]);
+          const found = E.findFlushX5(profiles);
+          if (!found) throw new Error(`"${E.FLUSH_X5_TITLE}" isn't in Decaid's profiles. Restore it there first`);
+          const record = E.flushX5Record({ profile: found.profile, workflow, existing, now: new Date().toISOString() });
+          // The record goes first: with no way back, nothing is loaded.
+          await kvSet("flushX5", record);
+          await put(D("/workflow"), E.flushX5Load(found.profile));
+          return record;
+        },
+        async running() { const r = await this.get(); if (r) await kvSet("flushX5", { ...r, phase: "running", startedAt: new Date().toISOString() }); },
+        // Reads first: another device, or another skin, may have changed the recipe since.
+        async restore() {
+          const [record, there] = await Promise.all([this.get(), this.loaded()]);
+          const outcome = !there ? "replaced" : !record?.previous ? "unknown" : "restored";
+          if (outcome === "restored") await put(D("/workflow"), record.previous);
+          await this.clear().catch(() => {}); // left behind, it is dropped at the next check
+          return outcome;
+        },
+        clear: () => kvSet("flushX5", {}),
+      },
       settings: { get: () => j(D("/machine/settings")), set: (p) => post(D("/machine/settings"), p) },
       decaidSettings: { get: () => j(D("/settings")), set: (p) => post(D("/settings"), p) },
       // `mm` is already validated and clamped by the settings view.
@@ -1036,6 +1063,7 @@ const S = {
   appSettings: null, // S.api.settings, once read
   stopTuning: null, stopTuneLastChange: null, stopTuneLastWritten: null, decaidWeightFlowMultiplier: null,
   live: [], ghost: null, lastShotId: null, opStart: 0, opKind: null, starting: null,
+  flushX5: null, // the ×5 flush on the machine: its record, `live` while it runs, `endAt` once the recipe may go back
   catalog: null, ranking: null, ghc: local.get("ghc", false), saver: local.get("saver", true), holdWake: local.get("holdWake", false), chime: local.get("chime", false),
   shots: [], selShot: null, cmpShot: null, reviewPending: new Set(), afterViewToken: 0,
   skinVersion: null, updateReady: null, updateStatus: null,
@@ -1555,12 +1583,12 @@ function syncScaleReconnect() {
 function renderStatus() {
   const s = unlinked() ? null : S.snap, st = s?.state?.state || "unknown";
   const busy = ["espresso", "steam", "hotWater", "flush"].includes(st);
-  const pouring = shotRunning();
+  const pouring = shotRunning(), x5 = !!S.flushX5?.live;
   const linkLost = pouring && (!s || S.shotAcross);
   const tank = S.water ? clamp(((S.water.currentLevel - S.water.refillLevel) / Math.max(1, 58 - S.water.refillLevel)) * 100, 0, 100) : null;
   const low = S.water && S.water.currentLevel <= S.water.refillLevel;
   const readyTxt = st === "heating" && S.ready?.remainingTimeMs ? ` · ready in ${Math.max(1, Math.round(S.ready.remainingTimeMs / 60000))} min` : "";
-  const stateTxt = linkLost ? "No link, still pouring" : pouring ? "Pouring" : s ? (STATE_LABEL[st] || st) : unlinked() ? "Machine disconnected" : "Machine offline";
+  const stateTxt = linkLost ? `No link, still ${x5 ? "flushing" : "pouring"}` : pouring ? x5 ? "Flushing ×5" : "Pouring" : s ? (STATE_LABEL[st] || st) : unlinked() ? "Machine disconnected" : "Machine offline";
   const sv = currentScaleView();
   const scaleChipHtml = sv.phase === "connected"
     ? `<span class="chip" id="scaleChip"><span class="dot ok"></span><span class="muted">Scale</span><span class="num">${fmt1(S.scale.weight)} g</span>${S.scale.batteryLevel != null ? `<span class="muted small">${Math.round(S.scale.batteryLevel)}%</span>` : ""}</span>`
@@ -1609,12 +1637,21 @@ function renderAlerts() {
   } else if (showLinkBanner && !S.snap && !S.api.demo) a.push(`<div class="banner bad"><span><b>Can't reach the machine.</b> Check that Decaid is running on the tablet and on the same network.</span></div>`);
   if (err?.kind === "profileUploadFailed") a.push(`<div class="banner warn"><span><b>The recipe hasn't reached the machine yet.</b> Decaid is trying again. Wait before pulling a shot.</span></div>`);
   else if (err && !/^(scale|machine)/.test(err.kind) && err.severity === "error") a.push(`<div class="banner bad"><span><b>${esc(failText(err))}</b>${err.suggestion ? ` ${esc(err.suggestion)}` : ""}</span>${exit}</div>`);
+  const x5 = S.flushX5;
+  if (x5 && !x5.live && !isStarting() && !unlinked()) {
+    // The simulated machine has no group head to press.
+    a.push(x5.endAt != null
+      ? `<div class="banner" id="x5Banner"><span><b>Putting your recipe back.</b> Wait a few seconds before pulling a shot.</span></div>`
+      : `<div class="banner warn" id="x5Banner"><span><b>×5 flush is loaded.</b> Lock in a blind basket, then ${startsAtGroupHead() ? "press espresso on the group head" : "start it"}.</span>${S.api.demo || !startsAtGroupHead() ? `<button class="btn small" type="button" id="x5Start">Start${S.api.demo ? " (demo)" : ""}</button>` : ""}<button class="btn small" type="button" id="x5Cancel">Cancel</button></div>`);
+  }
   const sv = currentScaleView();
   if (sv.banner && !unlinked()) {
     a.push(`<div class="banner" id="scaleCapBanner"><span><b>${esc(sv.banner.title)}</b> ${esc(sv.banner.body)}</span><button class="btn small" type="button" data-scale-reconnect>${esc(sv.banner.action)}</button></div>`);
   }
   $("#alerts").innerHTML = a.join("");
   $$("[data-exit-dash]").forEach((b) => (b.onclick = exitToDashboard));
+  if ($("#x5Start")) $("#x5Start").onclick = () => startOp("espresso", { x5: true, here: true });
+  if ($("#x5Cancel")) $("#x5Cancel").onclick = () => cancelFlushX5();
   const r = $("#refillBtn"); if (r) r.onclick = () => S.api.machine.refill();
 }
 async function tare() {
@@ -1886,6 +1923,8 @@ function loadOntoMachine(silent = false) {
   return run;
 }
 async function loadNow(silent, queued) {
+  // Decaid may still be closing a ×5 flush; see FLUSH_X5_SETTLE_MS.
+  while (S.flushX5?.endAt > Date.now()) await new Promise((r) => setTimeout(r, S.flushX5.endAt - Date.now()));
   const n = S.next, b = S.current;
   if (!n) return false;
   const decision = E.loadDecision({ shotRunning: shotRunning(), queued, loaded: S.loaded });
@@ -1903,6 +1942,7 @@ async function loadNow(silent, queued) {
     const workflow = await S.api.apply(b?.id ?? null, recipe, n.grind || undefined, b?.batch ?? null);
     S.loadedRecipe = JSON.parse(JSON.stringify({ ...recipe, profileShape: workflow?.profile ? brewProfileShape(workflow.profile) : recipe.profileShape, batchId: b?.batch ?? null, coffeeName: workflow?.context?.coffeeName ?? null, coffeeRoaster: workflow?.context?.coffeeRoaster ?? null, profile: workflow?.profile ?? null }));
     wfWrites++;
+    if (S.flushX5 && !S.flushX5.live) { setFlushX5(null); S.api.machine.flushX5.clear().catch(() => {}); } // this recipe took its place
     S.loaded = S.next === n && S.current === b && JSON.stringify(n) === draft;
     if (S.loaded) { n.profileShape = S.loadedRecipe.profileShape; saveBrewChoice(); }
     renderNextShot();
@@ -1932,6 +1972,8 @@ let wfWrites = 0, wfReading = null;
 // near, sameGrind and recipeMatches live in server/control/workflow.ts (E.recipeMatches).
 function reconcileWorkflow({ adopt = true, boot = false } = {}) {
   if (!S.api?.machine.recipe || shotRunning() || unlinked()) return Promise.resolve(null);
+  // While the ×5 flush is loaded the workflow isn't a recipe; it is read once that's back.
+  if (S.flushX5) { if (boot) flushX5Boot = JSON.stringify(S.next); return Promise.resolve(null); }
   if (wfReading) return wfReading;
   const writesBefore = wfWrites, choiceBefore = JSON.stringify(S.next);
   const timeout = new Promise((_, no) => setTimeout(() => no(new Error("timed out")), 4000));
@@ -2276,7 +2318,7 @@ async function skipStep() {
 }
 function renderControls() {
   syncExitButton();
-  const pouring = shotRunning() && document.body.classList.contains("on-brew");
+  const pouring = pouringShot() && document.body.classList.contains("on-brew");
   document.body.classList.toggle("pouring", pouring);
   $("#pourTop").hidden = !pouring;
   $("#pourLeft").hidden = !pouring;
@@ -2331,7 +2373,8 @@ function renderControls() {
 }
 function openPresetSheet(kind) {
   const title = { steam: "Steam", water: "Hot water", flush: "Flush" }[kind];
-  openSheet(`<h2>${title} preset</h2><div class="stack">${S.presets[kind].map((p, i) => `<button class="btn preset-choice" data-preset="${kind}:${i}" aria-pressed="${S.presets.selected[kind] === i}"><span>${esc(p.label)}</span><span class="num">${kind === "water" ? `${p.ml} ml` : p.seconds ? `${p.seconds} s` : "Until stopped"}</span></button>`).join("")}</div>`);
+  openSheet(`<h2>${title} preset</h2><div class="stack">${S.presets[kind].map((p, i) => `<button class="btn preset-choice" data-preset="${kind}:${i}" aria-pressed="${S.presets.selected[kind] === i}"><span>${esc(p.label)}</span><span class="num">${kind === "water" ? `${p.ml} ml` : p.seconds ? `${p.seconds} s` : "Until stopped"}</span></button>`).join("")}${kind === "flush" ? `<button class="btn preset-choice" id="flushX5"><span>×5</span><span class="num">Blind basket · 2½ min</span></button><p class="muted small">×5 builds pressure and lets it go five times, to clean the group. The others run water once.</p>` : ""}</div>`);
+  if ($("#flushX5")) $("#flushX5").onclick = chooseFlushX5;
   $$("[data-preset]").forEach((b) => (b.onclick = async () => {
     const [k, idx] = b.dataset.preset.split(":");
     S.presets.selected[k] = Number(idx); closeSheet(); renderControls();
@@ -2372,7 +2415,8 @@ let opGen = 0; // S.starting is { kind, until } while a start is under way
 const isStarting = () => E.isStarting(S.starting, Date.now());
 // The states in which nothing new should start (Stop is never blocked) are in server/control/start.ts.
 const NOT_READY = E.NOT_READY;
-async function startOp(kind) {
+// `x5` runs the ×5 flush; `here` starts it from this screen even where the group head usually does.
+async function startOp(kind, { x5 = false, here = false } = {}) {
   const st = S.snap?.state?.state;
   const refused = E.startGate({ starting: S.starting, now: Date.now(), unlinked: unlinked(), state: st });
   if (refused) {
@@ -2386,10 +2430,15 @@ async function startOp(kind) {
   renderControls();
   let sent = false;
   try {
-    const steps = E.startSteps(kind, S.loaded);
+    if (x5) {
+      if (!(await loadFlushX5())) return;
+      if (!current()) { cancelFlushX5(); return; }
+      if (startsAtGroupHead() && !here) return; // loaded; the banner says what to press
+    }
+    const steps = x5 ? {} : E.startSteps(kind, S.loaded);
     if (steps.reconcileFirst) await reconcileWorkflow({ adopt: false }); // still on the machine?
     if (!current()) return;
-    if (E.startSteps(kind, S.loaded).loadFirst) { const ok = await loadOntoMachine(true); if (!ok) return; }
+    if (!x5 && E.startSteps(kind, S.loaded).loadFirst) { const ok = await loadOntoMachine(true); if (!ok) return; }
     if (steps.presets) await pushPresetSettings(steps.presets);
     if (!current()) return;
     await S.api.machine.setState(kind);
@@ -2400,12 +2449,13 @@ async function startOp(kind) {
     S.api.machine.heartbeat();
   } catch (e) {
     if (current()) toast(`Couldn't start: ${failText(e)}`);
+    if (x5) cancelFlushX5();
   } finally {
     const settled = E.startSettled({ stillCurrent: current(), sent, kind, now: Date.now() });
     if (settled.update) {
       S.starting = settled.starting;
-      if (settled.redrawLater) setTimeout(renderControls, 3100);
-      renderControls();
+      if (settled.redrawLater) setTimeout(() => { renderControls(); renderAlerts(); }, 3100);
+      renderControls(); if (x5) renderAlerts();
     }
   }
 }
@@ -2423,9 +2473,120 @@ function exitToDashboard() {
   S.api.host.exitToDashboard();
 }
 function stopMachine() {
+  if (S.flushX5 && !S.flushX5.live) cancelFlushX5(isStarting());
   cancelStart();
   renderControls();
   return S.api.machine.setState("idle").catch((e) => toast(`Couldn't stop: ${failText(e)}`));
+}
+
+/* ================= the ×5 flush ================= */
+// Decaid's "Cleaning/Forward Flush x5" profile, from the Flush menu. It runs as an
+// espresso profile, so it takes the recipe's place on the machine: Crema loads it, has it
+// started, and puts the recipe back when it ends, is stopped, is cancelled or is never
+// started. The record of what to put back is in Decaid's store, so a reload or another
+// device picks it up (syncFlushX5). The timing rules are in server/control/flush-x5.ts.
+let flushX5Timer = null, flushX5Boot = null;
+const pouringShot = () => shotRunning() && !S.flushX5?.live;
+// With a group-head controller the machine's firmware ignores a start sent by the tablet.
+const startsAtGroupHead = () => S.ghc || S.machineInfo?.GHC === true;
+function setFlushX5(next) {
+  S.flushX5 = next;
+  if (next) S.loaded = false;
+  renderAlerts(); renderNextShot(); renderControls();
+  tickFlushX5();
+}
+async function chooseFlushX5() {
+  S.machineInfo ??= await S.api.machine.info().catch(() => null);
+  // Pressing espresso on the group head is a deliberate start; from the screen, ask first.
+  if (startsAtGroupHead()) { closeSheet(); return startOp("espresso", { x5: true }); }
+  openSheet(`<h2>Flush ×5</h2><p>Lock in a portafilter with a <b>blind basket</b>, the one with no holes. The machine builds pressure and lets it go five times, in about 2½ minutes.</p><p class="muted small">Your recipe goes back on the machine afterwards.</p><div class="row"><button class="btn primary" id="x5Go">Start ×5</button></div>`);
+  $("#x5Go").onclick = () => { closeSheet(); startOp("espresso", { x5: true }); };
+}
+// On the recipe loads' queue, so the two never write over each other.
+function onLoadQueue(fn) {
+  loadsPending++;
+  const run = loadChain.then(async () => { wfWrites++; try { return await fn(); } finally { wfWrites++; } }).finally(() => { loadsPending--; });
+  loadChain = run.catch(() => {});
+  return run;
+}
+const loadFlushX5 = () => onLoadQueue(async () => {
+  if (shotRunning()) { toast("Stop the current operation before starting another"); return false; }
+  setFlushX5({ ...await S.api.machine.flushX5.load(), live: false, endAt: null });
+  return true;
+});
+// `started`: a start may have reached the machine, so let that run close first.
+function cancelFlushX5(started = false) {
+  // Loading can fail after the machine took it; the check finds out.
+  if (!S.flushX5) return void syncFlushX5().then(() => S.flushX5 && cancelFlushX5());
+  if (S.flushX5.live || S.flushX5.endAt != null) return;
+  setFlushX5({ ...S.flushX5, endAt: Date.now() + (started ? E.FLUSH_X5_SETTLE_MS : 0) });
+}
+function onFlushX5Start() {
+  S.opStart = Date.now();
+  Object.assign(S.flushX5, { live: true, endAt: null });
+  const x5 = S.flushX5;
+  // Another device may have loaded a coffee since: then this is a shot after all.
+  S.api.machine.flushX5.loaded().then((there) => {
+    if (there) return S.api.machine.flushX5.running();
+    if (S.flushX5 !== x5 || !shotRunning()) return;
+    S.flushX5 = null; opOverlay(); onShotStart(); renderControls();
+  }).catch(() => {});
+}
+function onFlushX5End() { setFlushX5({ ...S.flushX5, live: false, endAt: Date.now() + E.FLUSH_X5_SETTLE_MS, ran: true }); }
+function tickFlushX5() {
+  clearTimeout(flushX5Timer);
+  const x5 = S.flushX5;
+  if (!x5) return;
+  const next = E.flushX5Next({ armedAt: x5.armedAt, endAt: x5.endAt, now: Date.now(), busy: x5.live || shotRunning(), linked: !!S.snap && !unlinked() });
+  if (!next.restore) { if (next.waitMs != null) flushX5Timer = setTimeout(tickFlushX5, next.waitMs); return; }
+  if (isStarting()) { flushX5Timer = setTimeout(tickFlushX5, 1000); return; }
+  // What follows reads the workflow, and a read that overlaps the queue's write is dropped.
+  void onLoadQueue(restoreAfterFlushX5).then((then) => then?.());
+}
+// Returns what to do once the write has left the queue.
+async function restoreAfterFlushX5() {
+  const x5 = S.flushX5;
+  if (!x5 || x5.live || shotRunning()) return;
+  let outcome;
+  try { outcome = await S.api.machine.flushX5.restore(); }
+  catch (e) {
+    if (S.flushX5 !== x5) return;
+    if (!x5.failed) toast(`Couldn't put your recipe back yet: ${failText(e)}. Trying again`);
+    setFlushX5({ ...x5, failed: true, endAt: Date.now() + 5000 });
+    return;
+  }
+  if (S.flushX5 !== x5) return; // started again, or a recipe was loaded, meanwhile
+  const boot = flushX5Boot != null && flushX5Boot === JSON.stringify(S.next);
+  flushX5Boot = null;
+  setFlushX5(null);
+  const title = x5.previous?.profile?.title;
+  if (outcome === "restored") toast(`${x5.ran ? "×5 flush done. " : x5.endAt == null ? "×5 flush wasn't started. " : ""}${title || "Your recipe"} is back on the machine`);
+  // Nothing recorded to go back to (it was loaded by another skin): use the recipe on the screen.
+  return outcome === "unknown" ? () => loadOntoMachine(true) : async () => { await wfReading; return reconcileWorkflow({ boot }); };
+}
+// Pick up a ×5 flush this page doesn't know about: after a reload, or from another device.
+async function syncFlushX5() {
+  const api = S.api?.machine.flushX5;
+  if (!api || loadsPending) return;
+  const writes = wfWrites, stale = () => writes !== wfWrites || loadsPending > 0;
+  let record, there;
+  try { record = await api.get(); there = record && await api.loaded(); } catch { return; }
+  if (stale()) return;
+  if (!record || !there) {
+    if (record) api.clear().catch(() => {}); // something else was loaded over it
+    if (S.flushX5 && !S.flushX5.live) setFlushX5(null);
+    return;
+  }
+  const mine = S.flushX5?.armedAt === record.armedAt ? S.flushX5 : null;
+  if (mine?.live || mine?.endAt != null) return;
+  const running = shotRunning(), started = Date.parse(record.startedAt ?? "");
+  if (running) {
+    S.live = []; S.shotContext = null;
+    S.opStart = Date.now() - started >= 0 && Date.now() - started < 300000 ? started : Date.now();
+  }
+  // It ran, and nobody was there to see it end.
+  setFlushX5({ ...record, live: running, ran: record.phase === "running", endAt: !running && record.phase === "running" ? Date.now() + E.FLUSH_X5_SETTLE_MS : null });
+  if (running) { opOverlay(); renderStatus(); }
 }
 
 /* ================= live panel + running overlay ================= */
@@ -2567,15 +2728,15 @@ function renderReadouts() {
   if (s.state?.state === "steam") items.push(["Steam", s.steamTemperature, "°C", "--muted"]);
   $("#readouts").style.setProperty("--cols", items.length);
   patchHtml($("#readouts"), items.map(([k, v, u, c]) => `<div class="readout" ${k === "Weight" ? 'id="weightReadout"' : ""}><span class="k label"><span class="swatch" style="background:var(${c})"></span>${k}</span><span class="v">${v == null ? "–" : fmt1(v)}<small>${u}</small></span></div>`).join(""));
-  $("#readouts").hidden = !shotRunning() && !["steam", "hotWater", "flush"].includes(s.state?.state) && !S.live.length;
+  $("#readouts").hidden = !pouringShot() && !["steam", "hotWater", "flush"].includes(s.state?.state) && !S.live.length;
   $("#shotClock").hidden = $("#readouts").hidden;
   renderScaleTile();
-  if (shotRunning() && !$("#view-brew").hidden) renderPour();
+  if (pouringShot() && !$("#view-brew").hidden) renderPour();
 }
 function renderLive() {
-  const target = shotRunning() ? S.shotContext?.yieldG ?? 0 : S.next?.yieldG ?? 36;
+  const target = pouringShot() ? S.shotContext?.yieldG ?? 0 : S.next?.yieldG ?? 36;
   const pts = S.live;
-  const pouring = shotRunning();
+  const pouring = pouringShot();
   if (pouring) {
     const prog = renderPour();
     const prof = activeProfile();
@@ -2620,8 +2781,8 @@ function renderLive() {
   patchHtml($("#legend"), legendHtml(!!S.ghost, !!plan, !!S.current?.bestShotId, true));
   const clear = $("#clearRef");
   if (clear) clear.onclick = () => setReference(S.current, null);
-  $("#phase").textContent = unlinked() ? "Disconnected" : st === "espresso" ? (PHASE[S.snap.state.substate] || "Espresso") : STATE_LABEL[st] || "Ready";
-  $("#phaseSub").textContent = st === "espresso" && S.next ? `${S.next.profileTitle} · target ${fmt1(target)} g` : "";
+  $("#phase").textContent = unlinked() ? "Disconnected" : S.flushX5?.live ? "Flushing ×5" : st === "espresso" ? (PHASE[S.snap.state.substate] || "Espresso") : STATE_LABEL[st] || "Ready";
+  $("#phaseSub").textContent = st === "espresso" && !S.flushX5?.live && S.next ? `${S.next.profileTitle} · target ${fmt1(target)} g` : "";
 }
 // A stream that closes means Decaid can't be reached: drop what it last said rather
 // than show it as live. The socket reconnects on its own.
@@ -2668,12 +2829,16 @@ function onSnapshot(s) {
   const d = E.snapshotDecision({ prevState, state: st, shotAcross: S.shotAcross, heldLoad: S.heldLoad, startingKind: S.starting?.kind });
   S.shotAcross = false;
   if (d.clearStarting) S.starting = null; // the machine has picked up the start
+  const x5Start = d.shotStart && !!S.flushX5, x5End = !!S.flushX5?.live && st !== "espresso";
+  if (x5Start) onFlushX5Start();
+  if (x5End) onFlushX5End();
   if (d.changed) {
     if (prevState === "sleeping" && st && st !== "sleeping") resetScaleReconnect();
     syncScaleReconnect();
-    renderControls(); renderAlerts(); updateSaver(); chimeFor(prevState, st, d.endedAway); if (d.shotStart) onShotStart(); opOverlay(); maybeCheckUpdateOnWake(prevState, st);
+    renderControls(); renderAlerts(); updateSaver(); chimeFor(prevState, st, d.endedAway); if (d.shotStart && !x5Start) onShotStart(); opOverlay(); maybeCheckUpdateOnWake(prevState, st);
   }
-  if (st === "espresso") {
+  if (S.flushX5?.live) opOverlay();
+  else if (st === "espresso") {
     // Decaid's snapshot has no timer; the simulators send one. Ignore a stale
     // value carried over from the previous operation on the first frame.
     const local = (Date.now() - S.opStart) / 1000;
@@ -2685,7 +2850,7 @@ function onSnapshot(s) {
   } else if (["steam", "hotWater", "flush"].includes(st)) {
     opOverlay();
   }
-  if (s.finished) onShotEnd(s.finished);
+  if (s.finished && !x5End) onShotEnd(s.finished);
   if (d.sendHeldLoad) {
     loadOntoMachine(true).then((ok) => ok === true && toast(`Loaded ${S.next.profileTitle} for the next shot`));
   }
@@ -2703,7 +2868,9 @@ function onShotStart() {
   const context = JSON.parse(JSON.stringify(S.loadedRecipe || {}));
   S.shotContext = context;
   refreshShotTiming(context);
-  S.api.machine.recipe().then((r) => { if (r && S.shotContext === context) { Object.assign(context, JSON.parse(JSON.stringify(r))); refreshShotTiming(context); if (shotRunning() && !$("#view-brew").hidden) renderLive(); } }, () => {});
+  S.api.machine.recipe().then((r) => { if (r && S.shotContext === context) { Object.assign(context, JSON.parse(JSON.stringify(r))); refreshShotTiming(context); if (shotRunning() && !$("#view-brew").hidden) renderLive(); }
+    if (E.isFlushX5(r?.profile)) void syncFlushX5(); // started on another device
+  }, () => {});
   // Which shot was newest before this one, so the end can tell when Decaid has saved it.
   S.shotBefore = undefined;
   S.api.latestShot().then((s) => { S.shotBefore = s?.id ?? null; }, () => {});
@@ -3079,6 +3246,16 @@ function showAfterShot(shot, pts, context = {}) {
 }
 function opOverlay() {
   const st = S.snap?.state?.state, o = $("#opOverlay");
+  if (S.flushX5?.live) {
+    if (S.opKind !== "flushX5") { S.opKind = "flushX5"; suspendAsk(); }
+    const g = E.flushX5Progress(S.flushX5.steps, S.snap?.profileFrame), s = (Date.now() - S.opStart) / 1000;
+    o.hidden = false;
+    patchHtml($("#opCard"), `<span class="label">Flushing ×5</span><div class="op-time">${g.pulse}<small style="font-size:1.4rem" class="muted"> of ${g.pulses}</small></div>
+      <div class="op-bar"><div style="width:${clamp((s / (g.totalS || 1)) * 100, 0, 100)}%"></div></div><div class="muted">${g.resting ? "Letting the pressure go" : "Building pressure"} · ${s.toFixed(0)} s</div>
+      <div>${fmt1(S.snap?.pressure)} bar</div><button class="stop-btn active" id="opStop">STOP</button>`);
+    $("#opStop").onclick = stopMachine;
+    return;
+  }
   const kind = ["steam", "hotWater", "flush"].includes(st) ? st : null;
   if (!kind) { o.hidden = true; S.opKind = null; return; }
   if (S.opKind !== kind) { S.opKind = kind; S.opStart = Date.now(); suspendAsk(); }
@@ -3347,6 +3524,7 @@ async function retryShelf() {
   await refreshShelf().then(() => (S.shelfError = null), (e) => { S.shelf = []; S.shelfError = e.message; });
   S.shelfLoaded = true;
   await selectBean(local.get("current", null) || S.shelf[0]?.key, { quiet: true });
+  await syncFlushX5();
   await reconcileWorkflow({ boot: true });
 }
 
@@ -4940,7 +5118,7 @@ function route(scroll = true) {
   VIEWS.forEach((n) => ($(`#view-${n}`).hidden = n !== v));
   document.body.classList.toggle("on-brew", v === "brew");
   document.body.classList.toggle("on-shots", v === "shots");
-  document.body.classList.toggle("pouring", v === "brew" && shotRunning());
+  document.body.classList.toggle("pouring", v === "brew" && pouringShot());
   $$(".tab[data-view]").forEach((t) => (t.dataset.view === v || (v === "add" && t.dataset.view === "shelf") ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current")));
   if (v === "ask") showAsk();
   if (v === "brew") { renderNextShot(); renderFavs(); renderControls(); renderReadouts(); requestAnimationFrame(renderLive); }
@@ -5032,14 +5210,15 @@ async function boot() {
   const onMachine = await S.api.machine.recipe?.().catch(() => null);
   const machineBean = onMachine?.batchId && S.shelf.find((b) => b.batch === onMachine.batchId);
   await selectBean(local.get("current", null) === NO_BAG ? NO_BAG : machineBean?.key || local.get("current", null) || S.shelf[0]?.key, { quiet: true });
+  await syncFlushX5();
   await reconcileWorkflow({ boot: true });
   const recheck = () => {
     if (document.visibilityState !== "visible") return;
     void syncShelf(true);
-    if (S.api.demo) void reconcileWorkflow();
+    if (S.api.demo) void syncFlushX5().then(() => reconcileWorkflow());
     else {
       void S.api.refreshConfig?.().catch(() => {});
-      void S.api.settings.get().then(applyAppSettings).catch(() => {}).then(() => reconcileWorkflow());
+      void S.api.settings.get().then(applyAppSettings).catch(() => {}).then(syncFlushX5).then(() => reconcileWorkflow());
     }
   };
   document.addEventListener("visibilitychange", recheck);

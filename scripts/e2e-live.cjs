@@ -767,11 +767,13 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
     // Profiles: the library is what's installed in Decaid; Crema's guide only adds notes.
     {
       const profilesUrl = /\/api\/v1\/profiles\?visibility=visible/;
-      const installed = await (await fetch(`http://localhost:${MOCK}/api/v1/profiles?visibility=visible`)).json();
+      const all = await (await fetch(`http://localhost:${MOCK}/api/v1/profiles?visibility=visible`)).json();
+      const installed = all.filter((p) => p.profile.beverage_type !== "cleaning"); // cleaning profiles aren't for brewing
+      check(installed.length === all.length - 1, "the simulator has one cleaning profile, which the library leaves out");
       await page.goto(`http://localhost:${SKIN}/?full#brew`); await page.goto(`http://localhost:${SKIN}/?full#profiles`);
       await page.waitForFunction(() => /on this machine/.test(document.querySelector("#catCount")?.textContent || ""), null, { timeout: 15000 }).catch(() => {});
       const lib = await S(() => ({ count: document.querySelector("#catCount").textContent, unknown: [...document.querySelectorAll(".cat-card")].filter((c) => /Not in Crema's guide/.test(c.textContent)).length, size: S.library?.length }));
-      check(lib.size === installed.length && new RegExp(`of ${installed.length} on this machine`).test(lib.count) && lib.unknown > 0, `the library lists every installed profile, including ones Crema's guide doesn't know (${JSON.stringify(lib)})`);
+      check(lib.size === installed.length && new RegExp(`of ${installed.length} on this machine`).test(lib.count) && lib.unknown > 0, `the library lists every installed brewing profile, including ones Crema's guide doesn't know (${JSON.stringify(lib)})`);
       // One the guide doesn't know can be chosen and loaded.
       const pick = await S(() => S.library.find((p) => !p.guide));
       await page.click(`.cat-card[data-p="${pick.id}"]`); await page.click("#useProfile");

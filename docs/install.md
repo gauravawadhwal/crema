@@ -238,6 +238,14 @@ defaults. Tapping a preset or starting that operation from Crema applies its
 duration/volume, while keeping the workflow's temperature and flow settings.
 The manual steam preset uses a 255-second cap, not unlimited steaming.
 
+**×5** at the end of the Flush menu cleans the group: it runs Decaid's own
+`Cleaning/Forward Flush x5` profile, which builds pressure and lets it go five times
+in about 2½ minutes. It needs a blind basket (one with no holes). On a machine with
+group-head controls Crema loads it and you press espresso on the group head;
+otherwise you start it from the screen. Crema puts your recipe back a few seconds
+after it ends, is stopped or is cancelled, or after 10 minutes if you don't start it.
+It doesn't reset the backflush reminder; tap Done today in Settings for that.
+
 “Use only the machine's start buttons” is a preference for this device: it
 disables Crema's Espresso, Steam, Hot water and Flush start buttons and leaves Stop
 available. It does not change the physical group-head controls. Theme and clock
