@@ -43,12 +43,13 @@ Regenerate these with `node scripts/screenshots.cjs` (needs Playwright). `node s
 
 ## Themes
 
-Six themes, chosen in Settings → Display and remembered per device. Verde is the default. The layout stays flat and the chart colours stay readable in every one.
+Seven themes, chosen in Settings → Display and remembered per device. Verde is the default. The layout stays flat and the chart colours stay readable in every one.
 
 | | | |
 |---|---|---|
 | ![Verde](docs/screenshots/theme-verde.png) **Verde (default).** Vintage Italian café: bottle green and brass. | ![Crema](docs/screenshots/theme-crema.png) **Crema.** Roasted brown and crema gold. Follows light or dark. | ![Rosso](docs/screenshots/theme-rosso.png) **Rosso.** Italian bar-machine red lacquer on polished steel. |
 | ![Acciaio](docs/screenshots/theme-acciaio.png) **Acciaio.** Industrial black and steel, like the DE1 itself. | ![Nordic](docs/screenshots/theme-nordic.png) **Nordic.** A light-roast café: birch, ink and fjord blue. | ![Notte](docs/screenshots/theme-notte.png) **Notte.** True black and dim amber for the first shot of the day. |
+| ![Cobalto](docs/screenshots/theme-cobalto.png) **Cobalto.** A Napoli bar machine: maritime navy and electric cyan. | | |
 
 ## The demo site
 
@@ -67,7 +68,7 @@ To build it locally, run `node scripts/build-site.mjs`; the site goes in `_site/
 - **Shelf**: rest window, grams left (from shot doses), reorder nudges, freeze and finish.
 - **Shots**: history with metrics, side-by-side comparison, ratings and tasting notes. Tap any number of tasting pills after a pour or in Shots, and add extra notes if you like.
 - **Settings**: your setup, steam, water and flush, machine, wake schedules, display, and descale and backflush reminders.
-- **Six themes**: Verde (the default), Crema, Rosso, Acciaio, Nordic and Notte (see below).
+- **Seven themes**: Verde (the default), Crema, Rosso, Acciaio, Nordic, Notte and Cobalto (see below).
 
 Research and design decisions: [docs/investigation.md](docs/investigation.md).
 

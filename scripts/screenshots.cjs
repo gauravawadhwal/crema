@@ -1,7 +1,10 @@
 // Takes the README screenshots from the demo: a 1340×800 landscape tablet
-// (the DE1 tablet size) and an iPhone. Needs Playwright.
+// (the DE1 tablet size) and an iPhone. Ask Crema needs a server, so that one runs
+// against dev/mock-decaid.ts with one of the demo's shots. Needs Playwright.
 //   node scripts/screenshots.cjs            → docs/screenshots/*.png
 const { chromium } = require("playwright");
+const { spawn } = require("child_process");
+const { once } = require("events");
 const path = require("path");
 
 const url = "file://" + path.resolve(__dirname, "../skin/index.html") + "?demo&full";
@@ -16,6 +19,40 @@ async function mark(p, name, selector) {
     const x = Math.max(0, r.x), y = Math.max(0, r.y);
     boxes[name] = { x: x / vp.width * 100, y: y / vp.height * 100, w: Math.max(0, Math.min(vp.width, r.x + r.width) - x) / vp.width * 100, h: Math.max(0, Math.min(vp.height, r.y + r.height) - y) / vp.height * 100 };
   }
+}
+
+// The phone's Ask Crema screen: the simulator plus the real server. The Gemini key only
+// switches the screen on. Nothing is asked, so nothing is sent.
+async function askCrema(b, demoShot, shot) {
+  const root = path.resolve(__dirname, ".."), sim = 28080, web = 28787;
+  const run = (file, env) => spawn(process.execPath, ["--import", "tsx", file],
+    { cwd: root, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "inherit"] });
+  const decaid = run("dev/mock-decaid.ts", { PORT: String(sim) });
+  const server = run("server/main.ts", { PORT: String(web), HOST: "127.0.0.1", DECAID_URL: `http://127.0.0.1:${sim}`, LLM_PROVIDERS: "mock", GEMINI_API_KEY: "screenshots-only" });
+  try {
+    await Promise.all([decaid, server].map((child) => once(child.stdout, "data", { signal: AbortSignal.timeout(15000) })));
+    const start = Date.parse(demoShot.timestamp);
+    const record = {
+      id: "readme", timestamp: demoShot.timestamp,
+      workflow: { profile: demoShot.profile, context: { coffeeName: demoShot.coffee, coffeeRoaster: demoShot.roaster, grinderSetting: demoShot.grinderSetting, targetDoseWeight: demoShot.doseG, targetYield: demoShot.targetYieldG } },
+      measurements: demoShot.points.map((x) => ({
+        machine: { timestamp: new Date(start + x.t * 1000).toISOString(), pressure: x.p, flow: x.f, state: { state: "espresso", substate: x.substate ?? "pouring" } },
+        scale: { weight: x.w },
+      })),
+      annotations: { actualDoseWeight: demoShot.doseG, actualYield: demoShot.yieldG, enjoyment: demoShot.enjoyment, extras: { crema: { review: demoShot.review } } },
+    };
+    const res = await fetch(`http://127.0.0.1:${sim}/dev/shots/seed`, { method: "POST", body: JSON.stringify({ shots: [record] }) });
+    if (!res.ok) throw new Error(`could not seed the simulator: ${res.status}`);
+    const p = await b.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", isMobile: true, hasTouch: true });
+    await p.goto(`http://localhost:${web}/`);
+    const ask = p.frameLocator("#askFrame");
+    await ask.locator("#latest").click();
+    await ask.locator("#cards").getByText(demoShot.coffee).first().waitFor();
+    await p.locator("#toast").waitFor({ state: "hidden" });
+    await p.waitForTimeout(800);
+    await shot(p, "phone-ask");
+    await p.close();
+  } finally { decaid.kill(); server.kill(); }
 }
 
 (async () => {
@@ -46,6 +83,11 @@ async function mark(p, name, selector) {
   await tablet.goto(url + "#shots"); await tablet.waitForTimeout(900);
   await tablet.click("[data-cmp]:not([disabled]) >> nth=1"); await tablet.waitForTimeout(500);
   await shot(tablet, "tablet-shots"); await mark(tablet, "tablet-shots", "#shotDetail .chart-box");
+  // The review saved with the shot pulled above.
+  await tablet.click("[data-cmp]:checked"); await tablet.waitForSelector("#detailReview .coach-review");
+  const pulled = await tablet.evaluate(() => S.shots.find((x) => x.id === S.selShot));
+  await tablet.locator("#detailReview").evaluate((el) => el.scrollIntoView({ block: "start" })); await tablet.waitForTimeout(500);
+  await shot(tablet, "tablet-review"); await mark(tablet, "tablet-review", "#detailReview .coach-review");
   await tablet.goto(url + "#add"); await tablet.waitForTimeout(400);
   await tablet.click("#mode-describe"); await tablet.fill("#describeInput", "ONA La Fincona"); await tablet.click("#identifyBtn");
   await tablet.waitForSelector("#saveBean", { timeout: 10000 });
@@ -62,8 +104,9 @@ async function mark(p, name, selector) {
   await shot(phone, "phone-shelf");
   await phone.goto(url + "#profiles"); await phone.waitForTimeout(1200);
   await shot(phone, "phone-profiles");
+  await askCrema(b, pulled, shot);
   // One after-shot home screen per theme, for the README and walkthrough.
-  for (const skin of ["verde", "crema", "rosso", "acciaio", "nordic", "notte"]) {
+  for (const skin of ["verde", "crema", "rosso", "acciaio", "nordic", "notte", "cobalto"]) {
     const p = await b.newPage({ viewport: { width: 1340, height: 800 }, deviceScaleFactor: 0.5, colorScheme: "dark" });
     await p.addInitScript((s) => { window.CREMA_SKIN = s; }, skin);
     await p.goto(url + "#brew"); await p.waitForTimeout(900);
