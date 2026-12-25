@@ -12764,13 +12764,16 @@ async function discoverConnections() {
   return conn;
 }
 
-// A real reload (a hash-only change wouldn't reload), without stale ?server= or ?decaid= in the address.
+// A real reload, without stale ?server= or ?decaid= in the address. location.reload() isn't
+// one inside Decaid on the tablet: its Android WebView turns a page's reload into loadUrl(same
+// address), and with a #view in the address that only scrolls to the element of that name. A
+// new ?_= makes it a different address, so it always loads. Decaid opens skins with one too.
 function reloadClean() {
   const u = new URL(location.href);
   u.searchParams.delete("server");
   u.searchParams.delete("decaid");
-  history.replaceState(null, "", u);
-  location.reload();
+  u.searchParams.set("_", Date.now());
+  location.replace(u);
 }
 
 function connectSheet(message = "") {
