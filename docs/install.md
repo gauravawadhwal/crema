@@ -16,11 +16,7 @@ Without the server, everything works except identifying coffees from photos, des
 
 1. Install and set up [Decaid](https://github.com/decentespresso/decaid) on the DE1's tablet, and connect it to the machine and scale. (Decaid was previously called REA, ReaPrime and Streamline Bridge.)
 2. Get the skin, either way:
-   - **From a GitHub release.** Pushing a version tag runs `.github/workflows/release.yml`, which runs the CI checks, builds `crema-skin.zip`, checks it, and attaches it to a release. If a check fails, nothing is published. If the repo has no release yet, publish one from `main`:
-
-     ```bash
-     git tag v0.1.0 && git push origin v0.1.0
-     ```
+   - **From a GitHub release.** If the repo has no release yet, [publish one](#publishing-a-release).
 
    - **As a ZIP you build.** Run `npm run package:skin`; the file lands in `dist/crema-skin.zip`. Copy it to the tablet.
 3. In Decaid, open the launcher, then **Skins → ⚙ → Install skin**. Choose **GitHub Release** and enter the repo (`gauravawadhwal/crema`, or your fork), or choose **ZIP file** and pick the ZIP. The repo must be public.
@@ -302,9 +298,22 @@ To get to Decaid's dashboard from Crema on the tablet, open **Settings → Decai
 
 None of these routes has been tested from Crema on a real tablet yet.
 
+## Publishing a release
+
+`.github/workflows/release.yml` runs the CI checks, then publishes `crema-skin.zip` and the server image together. If a check fails, nothing is published. Start it either way:
+
+- **On GitHub, from any browser:** open the repo's **Actions** tab, choose **Release**, then **Run workflow**. Leave the branch on `main`, type a version newer than the last one, such as `0.1.1`, and press **Run workflow**. It makes the version tag itself.
+- **From a computer**, on an up-to-date `main`:
+
+  ```bash
+  git tag v0.1.1 && git push origin v0.1.1
+  ```
+
+Don't use GitHub's own **Draft a new release** form: the workflow makes the release, and stops if one is already there.
+
 ## Updating
 
-- **Skin:** publish a new release (push a tag such as `v0.1.1` from `main`), then install it in Decaid again the same way, or install a newly built ZIP. Upgrades have been done repeatedly on a real tablet through Decaid's GitHub Release installer; Crema's data lives in Decaid and was unchanged each time. A WebView already showing the skin can keep the previous copy until the skin is reopened or reloaded.
+- **Skin:** [publish a new release](#publishing-a-release), then install it in Decaid again the same way, or install a newly built ZIP. Upgrades have been done repeatedly on a real tablet through Decaid's GitHub Release installer; Crema's data lives in Decaid and was unchanged each time. A WebView already showing the skin can keep the previous copy until the skin is reopened or reloaded.
 - **Server:** in the folder with `docker-compose.yml`:
 
   ```bash
