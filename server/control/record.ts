@@ -66,9 +66,10 @@ export function refetchImagePatch(fresh: Rec | null, productUrl: string, image: 
   return { info: { ...info, imageUrl: image.imageUrl }, productImage: image.path, art: "product" };
 }
 
-export function productImageMessage(status: "found" | "failed" | "missing" | "unchecked", useBagPhoto = false): string {
+export function productImageMessage(status: "found" | "failed" | "refused" | "missing" | "unchecked", useBagPhoto = false): string {
   if (status === "found") return "Roaster's photo found.";
   const message = status === "failed" ? "Couldn't load the roaster's photo." :
+    status === "refused" ? "The roaster's shop refused Crema's request for the photo." :
     status === "missing" ? "No product photo found on the roaster's page." : "";
   return [message, useBagPhoto ? "Your photo will be used." : ""].filter(Boolean).join(" ");
 }

@@ -669,7 +669,7 @@ function makeLiveApi(conn) {
       let image;
       try { image = await post(C("/api/images/refetch"), { url }, { timeoutMs: 30000 }); }
       catch { return "failed"; }
-      if (image?.status === "missing") return "missing";
+      if (image?.status === "missing" || image?.status === "refused") return image.status;
       if (image?.status !== "found") return "failed";
       const next = await patchRecord(beanId, (fresh) => E.refetchImagePatch(fresh, url, image));
       return next?.info?.productUrl === url ? "found" : "failed";

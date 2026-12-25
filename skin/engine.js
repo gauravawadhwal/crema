@@ -3916,7 +3916,7 @@ var CremaEngine = (() => {
   }
   function productImageMessage(status, useBagPhoto = false) {
     if (status === "found") return "Roaster's photo found.";
-    const message = status === "failed" ? "Couldn't load the roaster's photo." : status === "missing" ? "No product photo found on the roaster's page." : "";
+    const message = status === "failed" ? "Couldn't load the roaster's photo." : status === "refused" ? "The roaster's shop refused Crema's request for the photo." : status === "missing" ? "No product photo found on the roaster's page." : "";
     return [message, useBagPhoto ? "Your photo will be used." : ""].filter(Boolean).join(" ");
   }
 

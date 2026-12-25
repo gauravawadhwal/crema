@@ -66,11 +66,23 @@ describe("fetchProductPhoto", () => {
     expect(await fetchProductPhoto([page])).toEqual({ status: "failed" });
     fetch.mockResolvedValueOnce({ status: 200, url: page, type: "text/html", body: Buffer.from(`<meta property="og:image" content="${signed}">`) });
     fetch.mockResolvedValueOnce({ status: 403, url: signed, type: "text/html", body: Buffer.alloc(0) });
-    expect(await fetchProductPhoto([page])).toEqual({ status: "failed" });
+    expect(await fetchProductPhoto([page])).toEqual({ status: "refused" });
     expect(warn.mock.calls).toEqual([
       ["Product image lookup failed", "roaster.coffee", "ECONNRESET"],
       ["Image cache failed", "cdn.coffee", "HTTP 403"],
     ]);
+  });
+
+  it.each([403, 429])("says the shop refused when it answers %s", async (status) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(network, "safeFetch").mockImplementation(async (url) => ({ status, url, type: "text/html", body: Buffer.alloc(0) }));
+    expect(await fetchProductPhoto([page])).toEqual({ status: "refused" });
+  });
+
+  it("doesn't call a dead page a refusal", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(network, "safeFetch").mockImplementation(async (url) => ({ status: 404, url, type: "text/html", body: Buffer.alloc(0) }));
+    expect(await fetchProductPhoto([page])).toEqual({ status: "failed" });
   });
 
   it("tries the page's next picture when the first one can't be downloaded", async () => {

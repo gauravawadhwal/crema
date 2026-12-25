@@ -1239,12 +1239,14 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
     await refetch("No product photo found on the roaster's page.");
     refetchImage = { status: "failed" };
     await refetch("Couldn't load the roaster's photo.");
+    refetchImage = { status: "refused" };
+    await refetch("The roaster's shop refused Crema's request for the photo.");
     check((await storedImage()).art === "photo" && (await storedImage()).productImage === initialImage.path, "unsuccessful refetches leave the chosen art and cached image in place");
     refetchImage = { status: "found", imageUrl: "https://roaster.example/new.png", path: "/api/images/new.png" };
     await refetch("Roaster's photo found.");
     await refetch("Roaster's photo found.");
     check(JSON.stringify(await storedImage()) === JSON.stringify({ photo: pickedPhoto, productImage: refetchImage.path, art: "product", imageUrl: refetchImage.imageUrl }), "successful refetches update the cached image and keep the owner's photo");
-    check(refetchUrls.length === 4 && refetchUrls.every((url) => url === shop), "refetch uses the saved product URL on every attempt");
+    check(refetchUrls.length === 5 && refetchUrls.every((url) => url === shop), "refetch uses the saved product URL on every attempt");
     check((await card.locator(".bag img").getAttribute("src")) === `http://localhost:${CREMA}${refetchImage.path}`, "the tablet renders the refetched image from the Crema server");
     await page.click("#sheetClose");
     await page.unroute(identifyRoute); await page.unroute(refetchRoute); await page.unroute(photoRoute);

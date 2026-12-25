@@ -19,12 +19,14 @@ const MAX_CANDIDATES = 3;
 const LAST_START_MS = 15_000;
 const IMAGE_ACCEPT = "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8";
 
-type ProductPhoto = { status: "found"; imageUrl: string; path: string } | { status: "missing" | "failed" | "unchecked" };
+type ProductPhoto = { status: "found"; imageUrl: string; path: string } | { status: "missing" | "failed" | "refused" | "unchecked" };
 class UnexpectedStatusError extends Error {
   readonly status: number;
   constructor(status: number) { super(`HTTP ${status}`); this.status = status; }
 }
 class UnexpectedMediaTypeError extends Error {}
+/** The shop answered, but won't serve Crema: it isn't a broken link or a network fault. */
+const isRefusal = (error: unknown) => error instanceof UnexpectedStatusError && (error.status === 403 || error.status === 429);
 
 export const imageDir = () => path.resolve(process.env.CREMA_IMAGES ?? "data/images");
 
@@ -122,7 +124,7 @@ async function findProductImages(productUrl: string): Promise<string[]> {
 
 /** A lookup is successful only when Crema can serve the image from its cache. */
 export async function fetchProductPhoto(pages: string[], fallback: string | null = null): Promise<ProductPhoto> {
-  let failed = false;
+  let failed = false, refused = false;
   const lastStart = Date.now() + LAST_START_MS;
   let candidates: string[] = [];
   for (const page of pages) {
@@ -132,36 +134,46 @@ export async function fetchProductPhoto(pages: string[], fallback: string | null
     } catch (error) {
       warnFetchFailure("Product image lookup failed", page, error);
       failed = true;
+      refused ||= isRefusal(error);
     }
   }
   if (!candidates.length && fallback && !isPlaceholderImage(fallback)) candidates = [fallback];
   for (const [i, imageUrl] of candidates.entries()) {
     if (i && Date.now() > lastStart) break;
-    const cached = await cacheImage(imageUrl);
-    if (cached) return { status: "found", imageUrl, path: cached };
-    failed = true;
+    try {
+      return { status: "found", imageUrl, path: await saveImage(imageUrl) };
+    } catch (error) {
+      warnFetchFailure("Image cache failed", imageUrl, error);
+      failed = true;
+      refused ||= isRefusal(error);
+    }
   }
-  return { status: failed ? "failed" : pages.length ? "missing" : "unchecked" };
+  return { status: refused ? "refused" : failed ? "failed" : pages.length ? "missing" : "unchecked" };
 }
 
 /** Download an image into the local cache. Returns the URL path Crema serves it at. */
+async function saveImage(url: string): Promise<string> {
+  const { body, type } = await fetchLimited(url, IMAGE_ACCEPT);
+  const ext = TYPES[type];
+  if (!ext) throw new UnexpectedMediaTypeError();
+  // A same-URL replacement needs a new path because cached images are immutable.
+  const name = `${createHash("sha256").update(body).digest("hex").slice(0, 24)}.${ext}`;
+  const dir = imageDir(), temp = path.join(dir, `.${randomUUID()}.tmp`);
+  await mkdir(dir, { recursive: true });
+  try {
+    await writeFile(temp, body);
+    await rename(temp, path.join(dir, name));
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
+  return `/api/images/${name}`;
+}
+
+/** The same download, or null when it fails. */
 export async function cacheImage(url: string): Promise<string | null> {
   try {
-    const { body, type } = await fetchLimited(url, IMAGE_ACCEPT);
-    const ext = TYPES[type];
-    if (!ext) throw new UnexpectedMediaTypeError();
-    // A same-URL replacement needs a new path because cached images are immutable.
-    const name = `${createHash("sha256").update(body).digest("hex").slice(0, 24)}.${ext}`;
-    const dir = imageDir(), temp = path.join(dir, `.${randomUUID()}.tmp`);
-    await mkdir(dir, { recursive: true });
-    try {
-      await writeFile(temp, body);
-      await rename(temp, path.join(dir, name));
-    } catch (error) {
-      await rm(temp, { force: true }).catch(() => {});
-      throw error;
-    }
-    return `/api/images/${name}`;
+    return await saveImage(url);
   } catch (error) {
     warnFetchFailure("Image cache failed", url, error);
     return null;
