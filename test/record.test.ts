@@ -81,6 +81,7 @@ describe("product image messages", () => {
   it("distinguishes success, blocked or failed fetches, and pages without an image", () => {
     expect(productImageMessage("found", true)).toBe("Roaster's photo found.");
     expect(productImageMessage("failed", true)).toBe("Couldn't load the roaster's photo. Your photo will be used.");
+    expect(productImageMessage("refused", true)).toBe("The roaster's shop refused Crema's request for the photo. Your photo will be used.");
     expect(productImageMessage("missing", true)).toBe("No product photo found on the roaster's page. Your photo will be used.");
     expect(productImageMessage("unchecked")).toBe("");
   });

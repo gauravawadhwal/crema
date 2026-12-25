@@ -80,6 +80,40 @@ describe("safeFetch", () => {
     expect(s.seen).toHaveLength(2);
   });
 
+  it("asks once more as Crema when a shop answers 429 to the browser agent", async () => {
+    const agents: (string | undefined)[] = [];
+    const s = await serve((req, res) => {
+      agents.push(req.headers["user-agent"]);
+      res.writeHead(/^Crema\//.test(req.headers["user-agent"] ?? "") ? 200 : 429, { "retry-after": "60" });
+      res.end("page");
+    });
+    const r = await safeFetch(s.url("shop.coffee", "/bag"), net);
+    expect([r.status, r.body.toString()]).toEqual([200, "page"]);
+    expect(agents.map((a) => /^Crema\/\d/.test(a ?? ""))).toEqual([false, true]);
+  });
+
+  it("keeps one extra try for the whole request, redirects included", async () => {
+    let asked = 0;
+    const s = await serve((req, res) => {
+      if (++asked === 1 || req.url === "/new") { res.writeHead(429); return res.end(); }
+      res.writeHead(302, { location: "/new" }); res.end();
+    });
+    expect((await safeFetch(s.url("shop.coffee", "/old"), net)).status).toBe(429);
+    expect(s.seen).toEqual(["shop.coffee/old", "shop.coffee/old", "shop.coffee/new"]);
+  });
+
+  it("reports the 429 when the second try fails, inside the original deadline", async () => {
+    let asked = 0;
+    const drops = await serve((req, res) => { if (++asked > 1) return req.socket.destroy(); res.writeHead(429); res.end(); });
+    expect((await safeFetch(drops.url("shop.coffee"), net)).status).toBe(429);
+    expect(drops.seen).toHaveLength(2);
+    asked = 0;
+    const stalls = await serve((_, res) => { if (++asked > 1) return; res.writeHead(429); res.end(); });
+    const t = Date.now();
+    expect((await safeFetch(stalls.url("shop.coffee"), { ...net, timeoutMs: 300 })).status).toBe(429);
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
+
   it("does not retry an HTTP rejection", async () => {
     const s = await serve((_, res) => { res.writeHead(403); res.end(); });
     expect((await safeFetch(s.url("shop.coffee"), net)).status).toBe(403);

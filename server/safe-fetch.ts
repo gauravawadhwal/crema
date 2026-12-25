@@ -200,13 +200,20 @@ export async function safeFetch(start: string, opts: SafeFetchOptions = {}): Pro
   for (let hop = 0; hop <= o.maxRedirects; hop++) {
     if (!isSafeUrl(url)) throw new UnsafeAddressError(hop ? "redirected to a non-public address" : "not a public address");
     const target = new URL(url);
-    const res = await once(target, o, agent).catch((error: NodeJS.ErrnoException) => {
+    let res = await once(target, o, agent).catch((error: NodeJS.ErrnoException) => {
       if (agent !== BROWSER_AGENT || o.signal.aborted || !error?.code || !RETRY_CODES.has(error.code)) throw error;
       // Some hosts close the connection for a browser UA sent by a non-browser client.
       // Retry this hop once with a plain product token, inside the original deadline.
       agent = RETRY_AGENT;
       return once(target, o, agent);
     });
+    // Some shops answer 429 to a browser UA that isn't really a browser, however few requests
+    // they get. Ask once more as Crema, inside the original deadline, and take that answer.
+    if (res.status === 429 && agent === BROWSER_AGENT && !o.signal.aborted) {
+      agent = RETRY_AGENT;
+      const refused = res;
+      res = await once(target, o, agent).catch(() => refused);
+    }
     if (!res.location) return { status: res.status, url, type: res.type, body: res.body };
     url = new URL(res.location, url).toString();
   }
