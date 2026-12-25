@@ -26,6 +26,8 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY docker ./docker
 COPY server ./server
 COPY skin ./skin
+# Phones get their page from here, so it has to say which version it is.
+RUN node docker/stamp-version.mjs skin/index.html
 
 # /data keeps a cache of roaster product photos and the AI CLIs.
 # The Codex login folder is created here so a new named volume mounted on it

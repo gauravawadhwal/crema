@@ -12125,7 +12125,7 @@ function maybeCheckUpdateOnWake(prevState, state) {
 
 function updatesRowHtml() {
   if (!S.api.host.canCheckUpdate) {
-    return `<div class="set-row first" id="updatesRow"><span>Skin updates<span class="hint">Updates are checked on the tablet through Decaid. This page is served by your Crema server.</span></span></div>`;
+    return `<div class="set-row first" id="updatesRow"><span>Skin updates<span class="hint">Updates are checked on the tablet through Decaid. This page is ${S.skinVersion ? `v${esc(S.skinVersion)}, ` : ""}served by your Crema server.</span></span></div>`;
   }
   const ver = S.skinVersion ? `Running v${esc(S.skinVersion)}` : "";
   const statusText = S.updateReady

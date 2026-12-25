@@ -1475,8 +1475,17 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
       await phone.waitForFunction(() => S.snap?.state?.state !== "sleeping", null, { timeout: 5000 });
       await phone.waitForTimeout(400);
       check(phoneUpdateCalls === 0 && await phone.isHidden("#updateChip"), "NAS-served phone UI does not call /webui/skins/update on wake");
+      // The server image stamps its version into the page (docker/stamp-version.mjs); this one runs from source.
+      const home = (u) => u.port === String(CREMA) && u.pathname === "/";
+      await phone.route(home, async (route) => {
+        const res = await route.fetch();
+        await route.fulfill({ response: res, body: (await res.text()).replace("</head>", '<meta name="crema-version" content="9.8.7">\n</head>') });
+      });
+      await phone.goto("about:blank"); // from the same page, a new hash alone wouldn't load it again
       await phone.goto(`http://localhost:${CREMA}/?full#settings`);
       await phone.waitForSelector("#updatesRow", { timeout: 10000 });
+      check(/This page is v9\.8\.7, served by/.test(await phone.textContent("#updatesRow")), "NAS-served phone UI shows the version its server stamped");
+      await phone.unroute(home);
       check(await phone.locator("#checkUpdateBtn").count() === 0 && /served by your Crema server/i.test(await phone.textContent("#updatesRow")), "NAS-served phone UI explains why skin updates are on the tablet");
       const beforeStop = await phone.isChecked("#dStopWaterW");
       await phone.locator("#dStopWaterW").evaluate((el) => el.click());
