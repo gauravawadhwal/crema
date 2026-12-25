@@ -67,6 +67,7 @@ DECAID_URL=http://localhost:8080 LLM_PROVIDERS=mock npm start   # Run Crema serv
 - **`String.replace` expands `$$`, `$&`, `$'`**: `build-demo.mjs` inlines `app.js` (which contains `$$`); use replacer functions when injecting code.
 - **Never write workflow profile during a shot, or until Decaid has saved it**: Decaid immediately sends profiles to the DE1, and files a shot under the recipe it holds up to 4 s after the stop. Always route profile writes through `loadOntoMachine`, which holds loads for both (`S.heldLoad`, `shotSaving()`).
 - **Group-head machines ignore a start from an app**: use `startsHere()` for anything that starts the machine. The simulator does the same with `MOCK_GHC=1`; `POST /dev/machine/press` is its group head.
+- **`location.reload()` does nothing inside Decaid**: its Android WebView turns it into `loadUrl(same address)`, and with a `#view` in the address that only scrolls. Use `reloadClean()`, which changes the query.
 - **Recipe numbers have one set of limits**: `server/shared/recipe-limits.ts`. A new way to make or load a recipe must go through `recipeProblem`.
 - **`shotRunning()` during drops**: `shotRunning()` remains true even if machine socket disconnects mid-shot (`S.shotAcross`). Do not replace with a simple `state === "espresso"` check.
 - **Shared KV writes require read-and-merge**: Decaid KV has no concurrency checks. Always use `patchRecord` or `E.mergeRecord` (`server/control/record.ts`); never overwrite from stale state.

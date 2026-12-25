@@ -301,6 +301,34 @@ const check = (ok, label, detail = "") => { console.log(`${ok ? "ok  " : "FAIL"}
       // Settings reflects the ready update with a Reload button.
       await page.goto(`http://localhost:${SKIN}/?full#settings`); await page.waitForSelector("#reloadUpdateBtn", { timeout: 10000 });
       check(/0\.99\.0/.test(await page.textContent("#updateHint")), "Settings shows the newly installed skin version and Reload button");
+      // Pressing Reload really loads the page again, from both places. Decaid's Android WebView
+      // hands every load the page starts back to loadUrl(), reload() included, where the same
+      // address with a #view only scrolls; so do that here: stop the load, then go to its address.
+      {
+        const isPage = (u) => u.port === String(SKIN) && u.pathname === "/";
+        let handBack = true;
+        const likeDecaid = async (route) => {
+          if (!handBack || !route.request().isNavigationRequest()) return route.fallback();
+          handBack = false;
+          const to = route.request().url();
+          await route.abort("aborted");
+          await page.evaluate((u) => { location.href = u; }, to.split("#")[0] + new URL(page.url()).hash).catch(() => {});
+        };
+        const press = async (button) => {
+          await S(() => { window.beforeReload = true; });
+          handBack = true;
+          await page.click(button);
+          return page.waitForFunction(() => !window.beforeReload && typeof S !== "undefined" && S.shelfLoaded, null, { timeout: 15000 }).then(() => true, () => false);
+        };
+        await page.route(isPage, likeDecaid);
+        check(await press("#reloadUpdateBtn"), "Reload in Settings loads the page again, as Decaid's WebView handles it");
+        check(new URL(page.url()).hash === "#settings", "and comes back to Settings", page.url());
+        await page.waitForSelector("#checkUpdateBtn", { timeout: 10000 });
+        await S(() => { S.updateReady = { status: "update-ready", installedVersion: "0.99.0" }; renderUpdateChip(); });
+        check(await press("#updateChip"), "the 'Update ready - Reload' pill loads the page again too");
+        await page.unroute(isPage, likeDecaid);
+        await page.goto(`http://localhost:${SKIN}/?full#settings`); await page.waitForSelector("#checkUpdateBtn", { timeout: 10000 });
+      }
       // Restricted (403) error on manual check shows a clear plain-language explanation.
       await stageUpdate({ reset: true });
       await stageUpdate({ httpStatus: 403, error: "Origin not allowed" });
