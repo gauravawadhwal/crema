@@ -92,6 +92,12 @@ describe("safeFetch", () => {
     expect(agents.map((a) => /^Crema\/\d/.test(a ?? ""))).toEqual([false, true]);
   });
 
+  it("doesn't ask again when only the status is wanted", async () => {
+    const s = await serve((_, res) => { res.writeHead(429); res.end(); });
+    expect((await safeFetch(s.url("shop.coffee"), { ...net, readBody: false })).status).toBe(429);
+    expect(s.seen).toHaveLength(1);
+  });
+
   it("keeps one extra try for the whole request, redirects included", async () => {
     let asked = 0;
     const s = await serve((req, res) => {

@@ -209,7 +209,8 @@ export async function safeFetch(start: string, opts: SafeFetchOptions = {}): Pro
     });
     // Some shops answer 429 to a browser UA that isn't really a browser, however few requests
     // they get. Ask once more as Crema, inside the original deadline, and take that answer.
-    if (res.status === 429 && agent === BROWSER_AGENT && !o.signal.aborted) {
+    // A status-only link check doesn't need a second one: a 429 already says the shop is there.
+    if (res.status === 429 && o.readBody && agent === BROWSER_AGENT && !o.signal.aborted) {
       agent = RETRY_AGENT;
       const refused = res;
       res = await once(target, o, agent).catch(() => refused);
