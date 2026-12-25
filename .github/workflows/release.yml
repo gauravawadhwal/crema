@@ -1,32 +1,48 @@
 # Publishes the Decaid skin as a GitHub release asset, and the server as a container image,
-# when a version tag is pushed:
-#   git tag v0.1.0 && git push origin v0.1.0
+# in one of two ways:
+#   - On GitHub: Actions → Release → Run workflow, then type the version. It releases main,
+#     and makes the tag itself once everything has passed.
+#   - From a computer: git tag v0.1.0 && git push origin v0.1.0
 # On the tablet: Decaid → Launcher → Skins → ⚙ → Install skin → GitHub Release → <owner>/<repo>.
 # On the server: docker compose pull && docker compose up -d
-# The CI checks run first on the tagged commit; if any fails, nothing is published.
+# The CI checks run first on the commit being released; if any fails, nothing is published.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release from main, such as 0.17.0"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-jobs:
-  verify:
-    uses: ./.github/workflows/ci.yml
+# One release at a time, so the two ways can't publish over each other.
+concurrency:
+  group: release
 
+jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      number: ${{ steps.tag.outputs.number }}
+      number: ${{ steps.version.outputs.number }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Tag is a version
-        id: tag
-        run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$GITHUB_REF_NAME isn't a version tag like v0.1.0"; exit 1; }
-          echo "number=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - name: Check the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+        run: node scripts/release-version.mjs >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: version
+    uses: ./.github/workflows/ci.yml
 
   # Each processor type is built and tested on its own kind of machine, so nothing is
   # emulated, and what was tested is what gets pushed.
@@ -71,6 +87,7 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.version.outputs.number }}
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -81,10 +98,17 @@ jobs:
       - run: node scripts/package-skin.mjs
       - name: Check the ZIP that will be published
         run: node scripts/check-skin-zip.mjs "$VERSION"
+      # From the button there's no tag yet: the release makes it, on the commit that was checked.
+      # If someone pushed that tag meanwhile, it may be another commit, so stop.
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/crema-skin.zip --title "Crema $GITHUB_REF_NAME" --generate-notes
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            found=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq "[.[] | select(.ref == \"refs/tags/$TAG\")] | length")
+            [[ "$found" == 0 ]] || { echo "::error::$TAG was pushed while this ran, so it wasn't released from here"; exit 1; }
+          fi
+          gh release create "$TAG" dist/crema-skin.zip --target "$GITHUB_SHA" --title "Crema $TAG" --generate-notes
 
   # Servers follow these tags, so they move only once the release is out.
   image-tags:

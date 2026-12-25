@@ -320,8 +320,8 @@ mislabelled as AI answers.
 ## Packaging
 
 - `scripts/package-skin.mjs` → `dist/crema-skin.zip`, with `index.html` at the root (stamped with `<meta name="crema-version">`) and a `manifest.json` (skin id `crema`, version from `package.json`).
-- `.github/workflows/release.yml` builds that ZIP and attaches it to a GitHub release on every `v*` tag.
-- `Dockerfile` and `docker-compose.yml` run the server. `.github/workflows/release.yml` publishes the image, for Intel/AMD and ARM, when a version tag is pushed. It holds only code: settings come from the environment, and `docker/install-clis.mjs` fetches the AI CLIs into `/data` when the container starts. See `docs/install.md`.
+- `.github/workflows/release.yml` builds that ZIP and attaches it to a GitHub release, started by a `v*` tag or by its **Run workflow** button on GitHub. `scripts/release-version.mjs` checks the version first.
+- `Dockerfile` and `docker-compose.yml` run the server. `.github/workflows/release.yml` publishes the image, for Intel/AMD and ARM, with each release. It holds only code: settings come from the environment, and `docker/install-clis.mjs` fetches the AI CLIs into `/data` when the container starts. See `docs/install.md`.
 
 ## Demo and publishing pipeline
 
