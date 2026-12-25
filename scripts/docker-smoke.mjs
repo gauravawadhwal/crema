@@ -7,8 +7,10 @@
 //   node scripts/docker-smoke.mjs --no-build # test an image already built as crema-smoke
 //   node scripts/docker-smoke.mjs --clis     # also fetch the Claude and Codex CLIs, and start them
 import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
+const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 const IMAGE = "crema-smoke";
 const NAME = `crema-smoke-${process.pid}`;
 const MOCK = 18900 + Math.floor(Math.random() * 50);
@@ -56,6 +58,8 @@ if (up) {
   check(cfg.crema === true && cfg.providers?.some((p) => p.id === "mock") && cfg.decaidUrl?.includes(String(MOCK)), "config reports the mock AI and the Decaid address", JSON.stringify(cfg));
   const page = await get("/");
   check(page.status === 200 && /<title>Crema/.test(page.text), "serves the web app at /");
+  const stamped = page.text.match(/<meta name="crema-version" content="([^"]*)">/)?.[1];
+  check(stamped === version, `the web app says it's version ${version}`, `it says ${stamped ?? "nothing"}`);
   const js = await get("/app.js");
   check(js.status === 200 && /javascript/.test(js.type) && js.text.includes("makeLiveApi"), "serves the app's scripts", `${js.status} ${js.type}`);
   const proxied = await get("/decaid/api/v1/machine/info");
