@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://gauravawadhwal.github.io/crema/app/"><img src="docs/readme/banner.svg" width="100%" alt="Crema. Pull. Taste. Change one thing. Home screen and phone app for the Decent DE1."></a>
+  <a href="https://gauravawadhwal.github.io/crema/app/"><img src="docs/readme/banner.svg" width="100%" alt="Crema. From bag to better shot, with AI. Recipes, live charts, shot reviews and a voice assistant for your DE1."></a>
 </p>
 
 <p align="center">
@@ -9,22 +9,20 @@
   <a href="docs/tour.md">See every screen</a>
 </p>
 
-**Crema replaces the screen on your Decent DE1.** Show it a bag of coffee and it picks a profile to suit. Pull the shot and it checks what happened against the plan. Tell it how it tasted and it suggests one thing to change next.
+**Crema puts AI behind your Decent DE1.** Photograph a bag and it reads the label, looks up the coffee and picks an espresso profile, with its reasons. Pull a shot and it explains what happened and what to try next. Or just ask it, out loud, from your phone.
 
 ![Crema on the DE1's tablet, partway through a shot, with the time, weight and live curves. Next to it, a finished shot on a phone.](docs/readme/hero.png)
 
-## From bag to better shot
+## An AI that knows your coffee
 
 | | |
 |---|---|
-| ![A coffee with its matched profile, dose, yield and temperature, next to two other ranked profiles](docs/readme/recipe.png) | ![A finished shot's curves, with Sweet and Fruity tapped as tasting notes](docs/readme/taste.png) |
-| **Bag in, recipe out.** Photograph the bag, paste a link or type it in. Crema ranks 34 community profiles for that coffee and sets the dose, yield and temperature. | **Pull it, tap how it tasted.** Live pressure, flow, weight and temperature over the profile's targets. Then a few taps for taste, body and stars. |
+| ![The AI's pick for a washed Kenyan coffee: a profile, dose, yield and temperature, four reasons and dial-in tips](docs/readme/recipe.png) | ![A finished shot's curves, with Sweet and Fruity tapped as tasting notes](docs/readme/taste.png) |
+| **It picks the recipe and says why.** From a photo, a link or a few words, the AI identifies the coffee. Then it chooses a community profile and sets the dose, yield and temperature. | **A rich screen for every shot.** Live pressure, flow, weight and temperature over the profile's targets. Tap how it tasted, and that goes into the review. |
 | ![A shot review: start-up, finish and temperature on plan, and one suggestion to grind finer](docs/readme/review.png) | ![Ask Crema on a phone, with a push to talk button](docs/readme/ask.png) |
-| **One change, with a reason.** The review compares your recording with the profile's own plan, step by step, and suggests at most one change. One tap sets the new grind. | **Ask Crema.** Ask about your recent shots from your phone, by voice or typing, and dictate tasting notes. It can't start the machine. |
+| **It explains your shot.** Crema checks the recording against the profile's plan. The AI reads that with your taste notes and suggests at most one change. (Pictured: the built-in version, which needs no AI.) | **You can talk to it.** Ask about your recent shots, by voice or typing, and dictate tasting notes. It answers out loud. It can't start the machine. |
 
-**No server or AI account needed.** Profile matching, recipes and shot reviews run on the tablet with built-in rules. Add the optional server when you want bag photos, AI picks and Ask Crema.
-
-## Also in there
+## Rich in the details
 
 - **The whole machine.** Espresso, steam, hot water, flush and a Stop you can't miss, with presets, favourites and wake schedules.
 - **Stops closer to your target weight.** Crema learns how far each profile runs over and suggests the correction.
@@ -33,6 +31,8 @@
 - **Your grinder.** Its step size and which way is finer, so advice comes in your numbers.
 - **The same app on your phone.** Add it to the home screen. An early [iPhone app](ios/README.md) adds push-to-talk on your home network; you build it with Xcode.
 - **Quiet upkeep.** Scale reconnects, update checks, and backflush and descale reminders.
+
+**Works without AI too.** Profile matching, recipes and shot reviews also run on the tablet with built-in rules, covering 34 community profiles. The AI runs through a small optional server; if it's off or unreachable, the rules take over.
 
 ## Seven themes
 
