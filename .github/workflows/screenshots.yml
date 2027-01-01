@@ -1,4 +1,4 @@
-# Takes the README screenshots and records the walkthrough in a real Chromium, and
+# Takes the screenshots and records the walkthrough in a real Chromium, and
 # keeps them as a download (Actions → the run → Artifacts). It never commits: check
 # each picture, then copy them into docs/. Run it by hand after a UI change; it also
 # runs on pull requests that change what it captures with.

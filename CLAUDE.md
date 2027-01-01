@@ -9,6 +9,9 @@ Crema is a custom home screen and companion app for the **Decent DE1** espresso 
 - `docs/architecture.md`: Architecture, data ownership, API contract, and Decaid endpoints.
 - `docs/design.md`: Design system, layouts, themes, and copy guidelines.
 - `docs/install.md`: User-facing install guide (skin in Decaid, optional server, phone companion).
+- `docs/tour.md`: User-facing tour: every screen, theme and feature. The README is the short version; keep new features in both.
+- `docs/server.md`: AI providers and the server's API routes.
+- `docs/development.md`: Running against the simulator, checks, the demo site and the pictures.
 - `docs/investigation.md`: Background research and product design choices.
 - `docs/parity.md`: Feature checklist and source audit against stock Decent / Streamline.
 

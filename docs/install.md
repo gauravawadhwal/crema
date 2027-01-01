@@ -10,7 +10,7 @@ Crema has three parts. Only the first two are needed.
 
 Without the server, everything works except identifying coffees from photos, descriptions and links. You add coffees by typing the details from the bag, and Crema's rules pick the profile, recipe and dial-in changes. With the server connected, the AI does those, and if it stops answering, the rules take over again until it's back.
 
-> Crema is built against Decaid's documented API and tested with the simulator in this repo. It hasn't been tested on a real DE1 yet.
+> Crema is in daily use on one DE1. Its automated tests run against the simulator in this repo, so a different machine, scale or Decaid version may turn up something new.
 
 ## 1. The tablet
 

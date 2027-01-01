@@ -1,6 +1,6 @@
 ---
 name: refresh-demo-assets
-description: Regenerate Crema's demo assets after a UI or data change. Covers the sample coffees and AI recipes, skin/demo-data.js, the built single-file demo, README screenshots, the walkthrough's highlight boxes, the README animation and MP4, and the GitHub Pages site. Use when screenshots or the demo look out of date.
+description: Regenerate Crema's demo assets after a UI or data change. Covers the sample coffees and AI recipes, skin/demo-data.js, the built single-file demo, tour screenshots, the walkthrough's highlight boxes, the walkthrough animation and MP4, and the GitHub Pages site. Use when screenshots or the demo look out of date.
 ---
 
 # Refresh demo assets
@@ -35,7 +35,7 @@ Steps 1–2 make real AI calls (cost and time); the rest are free and local. Run
    ```bash
    node scripts/build-site.mjs && node scripts/record-walkthrough.cjs
    ```
-   Updates `docs/media/walkthrough.webp` (the README animation, about 5–6 MB) and `walkthrough.mp4`. Needs ffmpeg with `libwebp_anim` and `libx264`.
+   Updates `docs/media/walkthrough.webp` (the animation in `docs/tour.md`, about 5–6 MB) and `walkthrough.mp4`. Needs ffmpeg with `libwebp_anim` and `libx264`.
 
    No browser here? The **Screenshots** workflow (`.github/workflows/screenshots.yml`) runs steps 4 and 5 on GitHub and keeps the results as a download. It commits nothing: look at each picture, then copy them into `docs/`.
 
@@ -44,5 +44,7 @@ Steps 1–2 make real AI calls (cost and time); the rest are free and local. Run
    gh run list --workflow pages.yml --limit 1
    ```
    Anywhere else the single-file demo or walkthrough is hosted, republish `demo/crema-demo.html` and `demo/walkthrough.html` there too. The walkthrough needs `docs/screenshots/*.png` served at `shots/`.
+
+The README's own pictures in `docs/readme/` are not made by these scripts: see `docs/development.md`. Look at them after a UI change.
 
 Keep the sample data public-safe: roasters' public product information only. No personal data, addresses or account details.

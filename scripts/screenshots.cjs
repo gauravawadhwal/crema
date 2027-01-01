@@ -1,4 +1,4 @@
-// Takes the README screenshots from the demo: a 1340×800 landscape tablet
+// Takes the screenshots for docs/tour.md from the demo: a 1340×800 landscape tablet
 // (the DE1 tablet size) and an iPhone. Ask Crema needs a server, so that one runs
 // against dev/mock-decaid.ts with one of the demo's shots. Needs Playwright.
 //   node scripts/screenshots.cjs            → docs/screenshots/*.png
@@ -115,7 +115,7 @@ async function askCrema(b, demoShot, shot) {
   await phone.goto(url + "#profiles"); await phone.waitForTimeout(1200);
   await shot(phone, "phone-profiles");
   await askCrema(b, reviewed, shot);
-  // One after-shot home screen per theme, for the README and walkthrough.
+  // One after-shot home screen per theme, for the tour and walkthrough.
   for (const skin of ["verde", "crema", "rosso", "acciaio", "nordic", "notte", "cobalto"]) {
     const p = await b.newPage({ viewport: { width: 1340, height: 800 }, timezoneId, deviceScaleFactor: 0.5, colorScheme: "dark" });
     await p.addInitScript((s) => { window.CREMA_SKIN = s; }, skin);
